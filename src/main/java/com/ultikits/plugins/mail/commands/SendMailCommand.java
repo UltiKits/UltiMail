@@ -2,13 +2,16 @@ package com.ultikits.plugins.mail.commands;
 
 import com.ultikits.plugins.mail.gui.AttachmentSelectorPage;
 import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.plugins.mail.util.ItemReturns;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.abstracts.command.BaseCommandExecutor;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.command.*;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.ui.UiService;
 
-import org.bukkit.ChatColor;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.conversations.*;
 import org.bukkit.entity.Player;
@@ -21,13 +24,13 @@ import java.util.Arrays;
  * Send mail command executor.
  *
  * @author wisdomme
- * @version 1.0.0
+ * @version 2.0.0
  */
 @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
 @CmdExecutor(
     alias = {"sendmail", "sm"},
     permission = "ultimail.send",
-    description = "command_description_sendmail"
+    description = "mail.command.sendmail.description"
 )
 public class SendMailCommand extends BaseCommandExecutor {
 
@@ -51,8 +54,8 @@ public class SendMailCommand extends BaseCommandExecutor {
     /** Session key holding the {@link MailService} this conversation sends through. */
     private static final String SESSION_MAIL_SERVICE = "mailService";
 
-    /** Session key holding the module instance this conversation localises text with. */
-    private static final String SESSION_ULTI_PLUGIN = "ultiPlugin";
+    /** Session key holding the module's message service this conversation renders text with. */
+    private static final String SESSION_MESSAGES = "messages";
 
     /**
      * Session key set once the sender has been told the outcome of their send -- whether the mail
@@ -64,7 +67,13 @@ public class SendMailCommand extends BaseCommandExecutor {
     private static final String SESSION_OUTCOME_REPORTED = "outcomeReported";
 
     @Autowired
-    private UltiToolsPlugin ultiPlugin;
+    private Messages messages;
+
+    @Autowired
+    private UiService ui;
+
+    @Autowired
+    private Scheduler scheduler;
 
     private final MailService mailService;
     private final Plugin plugin;
@@ -73,7 +82,7 @@ public class SendMailCommand extends BaseCommandExecutor {
         this.mailService = mailService;
         this.plugin = plugin;
     }
-    
+
     /**
      * {@code /sendmail <player> <subject> [attach]}: the subject may hold several words. A final word
      * {@code attach} takes the attachment path and the words before it are the subject (see
@@ -107,12 +116,13 @@ public class SendMailCommand extends BaseCommandExecutor {
         // Check if admin has multi-attach permission
         if (sender.hasPermission(ADMIN_PERMISSION)) {
             // Open multi-attachment GUI for admins
-            sender.sendMessage(ChatColor.GREEN + i18n("attachment_gui_hint"));
-            
+            messages.send(sender, messages.key("mail.gui.selector.hint"));
+
             // The configured limit, which the send is checked against, so the selector's own
-            // shift-click and drag guard refuses exactly what the send would (UltiKits/UltiMail#32).
+            // confirm-time cap refuses exactly what the send would (UltiKits/UltiMail#32).
             int maxItems = mailService.getConfig().getMaxItems();
-            AttachmentSelectorPage gui = new AttachmentSelectorPage(sender, maxItems, ultiPlugin,
+            AttachmentSelectorPage gui = new AttachmentSelectorPage(ui, scheduler, messages,
+                sender, maxItems,
                 items -> {
                     // Filter out null items
                     if (items == null) {
@@ -122,7 +132,7 @@ public class SendMailCommand extends BaseCommandExecutor {
                     ItemStack[] validItems = Arrays.stream(items)
                         .filter(item -> item != null && !item.getType().isAir())
                         .toArray(ItemStack[]::new);
-                    
+
                     if (validItems.length == 0) {
                         // No items selected, send without attachment
                         startContentConversation(sender, receiver, subject, null);
@@ -131,25 +141,25 @@ public class SendMailCommand extends BaseCommandExecutor {
                     }
                 },
                 () -> {
-                    sender.sendMessage(ChatColor.YELLOW + i18n("send_cancelled"));
+                    messages.send(sender, messages.key("mail.send.cancelled"));
                 });
             gui.open();
         } else {
             // Regular players: use main hand item only
             ItemStack item = sender.getInventory().getItemInMainHand();
             if (item == null || item.getType().isAir()) {
-                sender.sendMessage(ChatColor.RED + i18n("error_no_item_in_hand"));
+                messages.send(sender, messages.key("mail.send.no_item_in_hand"));
                 return;
             }
-            
+
             // Start conversation with single attachment
             ItemStack[] items = new ItemStack[]{item.clone()};
             sender.getInventory().setItemInMainHand(null);
-            
+
             startContentConversation(sender, receiver, subject, items);
         }
     }
-    
+
     /**
      * Starts the conversation that asks for the mail's content, holding {@code items} (which may
      * be {@code null}) in the conversation's own session data until either the mail takes them or
@@ -165,12 +175,13 @@ public class SendMailCommand extends BaseCommandExecutor {
             .withFirstPrompt(new ContentPrompt(receiver, subject))
             .withEscapeSequence(CANCEL_WORD)
             .withTimeout(120)
-            .thatExcludesNonPlayersWithMessage(i18n("error_player_only"))
+            .thatExcludesNonPlayersWithMessage(PlainTextComponentSerializer.plainText().serialize(
+                messages.render(messages.key("mail.error.player_only"), Audience.empty())))
             .addConversationAbandonedListener(this::settleEndedConversation);
 
         Conversation conversation = factory.buildConversation(sender);
         conversation.getContext().setSessionData(SESSION_MAIL_SERVICE, mailService);
-        conversation.getContext().setSessionData(SESSION_ULTI_PLUGIN, ultiPlugin);
+        conversation.getContext().setSessionData(SESSION_MESSAGES, messages);
         conversation.getContext().setSessionData(SESSION_ATTACHMENT, items);
         conversation.begin();
     }
@@ -202,7 +213,7 @@ public class SendMailCommand extends BaseCommandExecutor {
      * <p>
      * Anything the sender's inventory can no longer hold -- they may well have filled it while
      * typing -- is dropped at their feet rather than discarded, see
-     * {@link ItemReturns#giveOrDrop}.
+     * {@link com.ultikits.plugins.mail.util.ItemReturns#giveOrDrop}.
      *
      * @param event the abandonment event Bukkit raised for the ended conversation
      */
@@ -210,14 +221,21 @@ public class SendMailCommand extends BaseCommandExecutor {
         ConversationContext context = event.getContext();
         ItemStack[] held = (ItemStack[]) context.getSessionData(SESSION_ATTACHMENT);
         context.setSessionData(SESSION_ATTACHMENT, null);
-        if (held != null && context.getForWhom() instanceof Player) {
-            ItemReturns.giveOrDrop((Player) context.getForWhom(), held);
+        if (held != null && context.getForWhom() instanceof Player player) {
+            com.ultikits.plugins.mail.util.ItemReturns.giveOrDrop(player, held);
         }
         if (context.getSessionData(SESSION_OUTCOME_REPORTED) == null) {
             // sendRawMessage, not sendMessage: see ContentPrompt.acceptInput's own note. A
             // conversation can be abandoned from inside Conversation.acceptInput, while the
             // sender is still counted as conversing modally.
-            context.getForWhom().sendRawMessage(ChatColor.RED + i18n("send_cancelled"));
+            Messages m = (Messages) context.getSessionData(SESSION_MESSAGES);
+            if (context.getForWhom() instanceof Player player) {
+                player.sendRawMessage(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
+                    .legacySection().serialize(m.render(m.key("mail.send.cancelled"), player)));
+            } else {
+                context.getForWhom().sendRawMessage(PlainTextComponentSerializer.plainText().serialize(
+                    m.render(m.key("mail.send.cancelled"), Audience.empty())));
+            }
         }
     }
 
@@ -225,23 +243,13 @@ public class SendMailCommand extends BaseCommandExecutor {
     public void help(@CmdSender Player player) {
         handleHelp(player);
     }
-    
+
     @Override
     protected void handleHelp(CommandSender sender) {
-        sender.sendMessage(ChatColor.GOLD + "=== " + i18n("help_sendmail_title") + " ===");
-        sender.sendMessage(ChatColor.YELLOW + "/sendmail <" + i18n("arg_player") + "> <" + i18n("arg_subject") + ">" 
-            + ChatColor.WHITE + " - " + i18n("help_sendmail_text"));
-        // help_sendmail_attach already holds the whole line ("/sendmail <player> <subject> attach - ..."),
-        // so it is shown once, the command part yellow and the description white.
-        String attach = i18n("help_sendmail_attach");
-        int dash = attach.indexOf(" - ");
-        sender.sendMessage(dash < 0 ? ChatColor.YELLOW + attach
-            : ChatColor.YELLOW + attach.substring(0, dash) + ChatColor.WHITE + attach.substring(dash));
-        sender.sendMessage(ChatColor.GRAY + i18n("help_cancel_hint"));
-    }
-    
-    private String i18n(String key) {
-        return ultiPlugin.i18n(key);
+        messages.send(sender, messages.key("mail.help.sendmail.header"));
+        messages.send(sender, messages.key("mail.help.sendmail.text"));
+        messages.send(sender, messages.key("mail.help.sendmail.attach"));
+        messages.send(sender, messages.key("mail.help.cancel_hint"));
     }
 
     /**
@@ -258,8 +266,13 @@ public class SendMailCommand extends BaseCommandExecutor {
 
         @Override
         public String getPromptText(ConversationContext context) {
-            UltiToolsPlugin p = (UltiToolsPlugin) context.getSessionData("ultiPlugin");
-            return ChatColor.YELLOW + p.i18n("input_content_prompt");
+            Messages m = (Messages) context.getSessionData(SESSION_MESSAGES);
+            if (context.getForWhom() instanceof Player player) {
+                return PlainTextComponentSerializer.plainText().serialize(
+                    m.render(m.key("mail.input.content_prompt"), player));
+            }
+            return PlainTextComponentSerializer.plainText().serialize(
+                m.render(m.key("mail.input.content_prompt"), Audience.empty()));
         }
 
         @Override
@@ -275,7 +288,7 @@ public class SendMailCommand extends BaseCommandExecutor {
             Player sender = (Player) context.getForWhom();
             MailService service = (MailService) context.getSessionData(SESSION_MAIL_SERVICE);
             ItemStack[] items = (ItemStack[]) context.getSessionData(SESSION_ATTACHMENT);
-            UltiToolsPlugin p = (UltiToolsPlugin) context.getSessionData(SESSION_ULTI_PLUGIN);
+            Messages m = (Messages) context.getSessionData(SESSION_MESSAGES);
 
             boolean success = service.sendMail(sender, receiver, subject, input, items);
 
@@ -289,19 +302,19 @@ public class SendMailCommand extends BaseCommandExecutor {
                 // this is the ONLY thing that stops settleEndedConversation handing a second copy
                 // back when this conversation ends a moment later. None of MailService.sendMail's
                 // refusal branches (cooldown, subject/content too long, unknown receiver, too many
-                // items) touches `items`, which is why custody is kept on a false return: the
-                // settlement returns them, dropping whatever no longer fits. The GUI attachment
-                // path offers 45 slots while MailConfig.maxItems defaults to 27, so selecting
-                // 28-45 items is guaranteed to hit the "too many items" refusal.
+                // items, unserializable attachment) touches `items`, which is why custody is kept
+                // on a false return: the settlement returns them, dropping whatever no longer fits.
+                // The GUI attachment path offers 45 slots while MailConfig.maxItems defaults to 27,
+                // so selecting more than the limit hits the confirm-time cap.
                 context.setSessionData(SESSION_ATTACHMENT, null);
 
                 // sendMessage(...) is a documented no-op while the player is still inside this
                 // modal conversation (acceptInput runs before Prompt.END_OF_CONVERSATION is
                 // processed) -- matching settleEndedConversation's own use of sendRawMessage, and
                 // required here for the same reason.
-                String msg = p.i18n("mail_sent_success")
-                    .replace("{RECEIVER}", receiver);
-                sender.sendRawMessage(ChatColor.GREEN + msg);
+                sender.sendRawMessage(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
+                    .legacySection().serialize(m.render(
+                        m.key("mail.sent.confirmation"), sender, Arg.string("receiver", receiver))));
             }
 
             return Prompt.END_OF_CONVERSATION;

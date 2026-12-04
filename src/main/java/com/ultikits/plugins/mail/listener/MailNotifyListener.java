@@ -2,27 +2,23 @@ package com.ultikits.plugins.mail.listener;
 
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.EventListener;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
 
-import net.md_5.bungee.api.ChatColor;
-import net.md_5.bungee.api.chat.BaseComponent;
-import net.md_5.bungee.api.chat.ClickEvent;
-import net.md_5.bungee.api.chat.HoverEvent;
-import net.md_5.bungee.api.chat.TextComponent;
-import net.md_5.bungee.api.chat.hover.content.Text;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.plugin.Plugin;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.time.Duration;
 
 /**
  * Listener for mail notifications with clickable messages.
@@ -33,80 +29,62 @@ import java.util.List;
 @EventListener
 public class MailNotifyListener implements Listener {
 
-    private Plugin bukkitPlugin;
-
     @Autowired
-    private UltiToolsPlugin plugin;
+    private Messages messages;
 
     @Autowired
     private MailService mailService;
 
     @Autowired
     private MailConfig config;
-    
+
+    @Autowired
+    private Scheduler scheduler;
+
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         if (!config.isNotifyOnJoin()) {
             return;
         }
-        
-        Player player = event.getPlayer();
-        
-        // Lazy init bukkitPlugin
-        if (bukkitPlugin == null) {
-            bukkitPlugin = Bukkit.getPluginManager().getPlugin("UltiTools");
-        }
 
-        // Delay notification
-        Bukkit.getScheduler().runTaskLater(bukkitPlugin, () -> {
+        Player player = event.getPlayer();
+
+        // Delayed notification on the player's own scheduling context; the module scheduler owns
+        // the task and cancels it on unload.
+        scheduler.entity(player).runLater(Duration.ofSeconds(config.getNotifyDelay()), () -> {
             if (!player.isOnline()) {
                 return;
             }
-            
+
             int unreadCount = mailService.getUnreadCount(player.getUniqueId());
             if (unreadCount > 0) {
                 sendClickableNotification(player, unreadCount);
             }
-        }, config.getNotifyDelay() * 20L);
+        });
     }
-    
+
     /**
-     * Send a clickable notification message using Spigot API.
+     * Send a clickable notification message.
      * <p>
-     * The text is the language file's: {@code notify_new_mail} with the unread count in its
-     * {@code {0}}, then {@code notify_click_to_view}, which carries its own brackets, as the
-     * clickable part. Both carry {@code &} colour codes, which are translated first and then turned
-     * into components, so they show as colour and not as characters (UltiKits/UltiMail#24).
+     * The text is the message catalogue's: {@code mail.notify.new_mail} with the unread count in
+     * its {@code <count>}, then {@code mail.notify.click_to_view}, which carries its own brackets
+     * and bold styling, as the clickable part. Both are rendered in the viewer's language; the
+     * clickable part runs {@code /mail read} and shows {@code mail.notify.hover_text} on hover.
      *
      * @param player the player to notify
      * @param unreadCount the number of unread mails
      */
     private void sendClickableNotification(Player player, int unreadCount) {
-        String messageText = ChatColor.translateAlternateColorCodes('&',
-                i18n("notify_new_mail").replace("{0}", String.valueOf(unreadCount)));
-        String clickText = ChatColor.translateAlternateColorCodes('&', i18n("notify_click_to_view"));
-        String hoverText = i18n("notify_hover_text");
+        Component message = messages.render(messages.key("mail.notify.new_mail"), player,
+                Arg.number("count", unreadCount));
+        Component hover = messages.render(messages.key("mail.notify.hover_text"), player);
+        Component clickable = messages.render(messages.key("mail.notify.click_to_view"), player)
+                .clickEvent(ClickEvent.runCommand("/mail read"))
+                .hoverEvent(HoverEvent.showText(hover));
 
-        // Build the main message using Spigot/BungeeCord Chat API
-        TextComponent prefix = new TextComponent("✉ ");
-        prefix.setColor(ChatColor.GOLD);
-
-        List<BaseComponent> parts = new ArrayList<>();
-        parts.add(prefix);
-        parts.addAll(Arrays.asList(TextComponent.fromLegacyText(messageText)));
-        parts.add(new TextComponent(" "));
-        for (BaseComponent clickable : TextComponent.fromLegacyText(clickText)) {
-            clickable.setBold(true);
-            clickable.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/mail read"));
-            clickable.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(hoverText)));
-            parts.add(clickable);
-        }
-
-        // Send the composed message
-        player.spigot().sendMessage(parts.toArray(new BaseComponent[0]));
-    }
-    
-    private String i18n(String key) {
-        return plugin.i18n(key);
+        player.sendMessage(Component.text("✉ ", NamedTextColor.GOLD)
+                .append(message)
+                .append(Component.space())
+                .append(clickable));
     }
 }

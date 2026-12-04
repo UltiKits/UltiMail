@@ -77,6 +77,11 @@ class MailServiceClaimItemsTest {
         mailService = new MailService();
         TestHelper.injectField(mailService, "plugin", plugin);
         TestHelper.injectField(mailService, "config", new MailConfig());
+        TestHelper.injectField(mailService, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(mailService, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(mailService, "clock", java.time.Clock.systemUTC());
         mailService.init();
     }
 
@@ -250,7 +255,7 @@ class MailServiceClaimItemsTest {
         assertThat(countInInventory(Material.DIAMOND)).isZero();
         assertThat(countDropped(Material.DIAMOND)).isZero();
         assertThat(mail.isClaimed()).isFalse();
-        verify(TestHelper.getMockPlugin().getLogger()).error(org.mockito.ArgumentMatchers.contains("log_claim_failed"));
+        verify(TestHelper.getMockPlugin().getLogger()).error(org.mockito.ArgumentMatchers.contains("mail.log.claim_failed"));
     }
 
     @Test

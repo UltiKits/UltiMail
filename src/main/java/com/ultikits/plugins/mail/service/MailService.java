@@ -2,9 +2,11 @@ package com.ultikits.plugins.mail.service;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import com.ultikits.plugins.mail.config.BuiltInTexts;
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.util.ItemReturns;
+import com.ultikits.plugins.mail.util.LegacyConfigText;
 import com.ultikits.plugins.mail.util.Placeholders;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
@@ -12,15 +14,17 @@ import com.ultikits.ultitools.annotations.PostConstruct;
 import com.ultikits.ultitools.annotations.Service;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
 
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.io.BukkitObjectInputStream;
 import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.yaml.snakeyaml.external.biz.base64Coder.Base64Coder;
@@ -28,8 +32,10 @@ import org.yaml.snakeyaml.external.biz.base64Coder.Base64Coder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Type;
+import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Service for managing mail system.
@@ -42,14 +48,22 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Service
 public class MailService {
-    
+
     @Autowired
     private UltiToolsPlugin plugin;
 
     @Autowired
     private MailConfig config;
 
-    private Plugin bukkitPlugin;
+    @Autowired
+    private Messages messages;
+
+    @Autowired
+    private Scheduler scheduler;
+
+    @Autowired
+    private Clock clock;
+
     private DataOperator<MailData> dataOperator;
 
     // Cooldown tracking
@@ -58,25 +72,27 @@ public class MailService {
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>(){}.getType();
 
+    /** The config path of the received-mail notice, for the built-in/operator split. */
+    static final String MAIL_RECEIVED_PATH = "messages.mail-received";
+
     /**
      * Initialize the mail service.
      */
     @PostConstruct
     public void init() {
         dataOperator = plugin.getDataOperator(MailData.class);
-        bukkitPlugin = Bukkit.getPluginManager().getPlugin("UltiTools");
     }
-    
+
     /**
      * Get the mail configuration.
      */
     public MailConfig getConfig() {
         return config;
     }
-    
+
     /**
      * Send a mail to a player.
-     * 
+     *
      * @param sender Sender player
      * @param receiverName Receiver name
      * @param subject Mail subject
@@ -87,11 +103,11 @@ public class MailService {
     public boolean sendMail(Player sender, String receiverName, String subject, String content, ItemStack[] items) {
         return sendMail(sender, receiverName, subject, content, items, null);
     }
-    
+
     /**
      * Send a mail to a player with optional commands.
      * This is the full API method for third-party plugins.
-     * 
+     *
      * @param sender Sender player
      * @param receiverName Receiver name
      * @param subject Mail subject
@@ -102,133 +118,201 @@ public class MailService {
      */
     public boolean sendMail(Player sender, String receiverName, String subject, String content,
                            ItemStack[] items, List<String> commands) {
-        // Every refusal below uses sendRawMessage rather than sendMessage: this method is called
+        // Every refusal below uses sendRawMessage rather than Messages#send: this method is called
         // from SendMailCommand.ContentPrompt.acceptInput while sender is still inside a modal
         // Bukkit conversation, and Player#sendMessage is a documented no-op in that state (only
-        // sendRawMessage always delivers). Unconditional for every caller, not just the
-        // conversation one: outside a conversation the two are behaviourally identical.
+        // sendRawMessage always delivers). The component is still rendered by the message engine
+        // in the sender's language. Unconditional for every caller, not just the conversation one:
+        // outside a conversation the two are behaviourally identical.
         // Check cooldown
         if (isOnCooldown(sender.getUniqueId())) {
-            sender.sendRawMessage(ChatColor.RED + i18n("send_cooldown"));
+            sendRaw(sender, "mail.send.cooldown");
             return false;
         }
-        
+
         // Validate subject and content
         if (subject.length() > config.getMaxSubjectLength()) {
-            sender.sendRawMessage(ChatColor.RED + i18n("send_subject_too_long")
-                .replace("{0}", String.valueOf(config.getMaxSubjectLength())));
+            sendRaw(sender, "mail.send.subject_too_long", Arg.number("max", config.getMaxSubjectLength()));
             return false;
         }
         if (content.length() > config.getMaxContentLength()) {
-            sender.sendRawMessage(ChatColor.RED + i18n("send_content_too_long")
-                .replace("{0}", String.valueOf(config.getMaxContentLength())));
+            sendRaw(sender, "mail.send.content_too_long", Arg.number("max", config.getMaxContentLength()));
             return false;
         }
-        
+
         // Get receiver UUID (may be offline)
         String receiverUuid = getPlayerUuid(receiverName);
         if (receiverUuid == null) {
-            sender.sendRawMessage(ChatColor.RED + i18n("send_player_not_found")
-                .replace("{0}", receiverName));
+            sendRaw(sender, "mail.send.player_not_found", Arg.string("player", receiverName));
             return false;
         }
-        
+
         // Create mail data
-        MailData mail = createMailData(sender.getUniqueId().toString(), sender.getName(),
-            receiverUuid, receiverName, subject, content, items, commands);
-        
-        if (mail == null) {
-            sender.sendRawMessage(ChatColor.RED + i18n("send_items_too_many")
-                .replace("{0}", String.valueOf(config.getMaxItems())));
+        MailData mail;
+        try {
+            mail = createMailData(sender.getUniqueId().toString(), sender.getName(),
+                receiverUuid, receiverName, subject, content, items, commands);
+        } catch (AttachmentPreparationFailure failure) {
+            sendRaw(sender, attachmentFailureKey(failure));
             return false;
         }
-        
+
         // Save to database
         dataOperator.insert(mail);
-        
+
         // Set cooldown
-        sendCooldowns.put(sender.getUniqueId(), System.currentTimeMillis());
-        
+        sendCooldowns.put(sender.getUniqueId(), clock.millis());
+
         // Notify receiver if online
         notifyReceiver(receiverName, sender.getName());
-        
+
         return true;
     }
-    
+
     /**
      * Send mail to all players (broadcast).
-     * 
+     *
      * @param sender Sender player
      * @param content Mail content
      * @param items Attached items (can be null, will be cloned for each player)
      */
     public void sendToAll(Player sender, String content, ItemStack[] items) {
-        String subject = i18n("sendall_success");
-        String senderUuid = sender.getUniqueId().toString();
+        queueBroadcast(sender, content, items, null);
+    }
+
+    /**
+     * Schedules the broadcast if at least one player other than the sender is known.
+     *
+     * @return whether the broadcast was scheduled and took custody of the supplied items
+     */
+    public boolean trySendToAll(Player sender, String content, ItemStack[] items) {
+        return queueBroadcast(sender, content, items, items);
+    }
+
+    private boolean queueBroadcast(Player sender, String content, ItemStack[] items, ItemStack[] refundable) {
+        UUID senderId = sender.getUniqueId();
+        OfflinePlayer[] players = Bukkit.getOfflinePlayers();
+        long recipients = Arrays.stream(players).filter(offline -> !senderId.equals(offline.getUniqueId())).count();
+        if (recipients == 0) {
+            messages.send(sender, messages.key("mail.sendall.no_recipients"));
+            return false;
+        }
+
+        // The stored subject is plain text rendered once in the sender's language, as in 6.x --
+        // every recipient's copy carries the same subject.
+        String subject = PlainTextComponentSerializer.plainText()
+            .serialize(messages.render(messages.key("mail.sendall.sent"), sender));
+        String senderUuid = senderId.toString();
         String senderName = sender.getName();
-        
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                OfflinePlayer[] players = Bukkit.getOfflinePlayers();
-                int total = players.length;
-                int sent = 0;
-                
-                for (OfflinePlayer offline : players) {
-                    if (offline.getUniqueId().equals(sender.getUniqueId())) {
-                        continue; // Skip sender
-                    }
-                    
-                    MailData mail = createMailData(senderUuid, senderName,
-                        offline.getUniqueId().toString(), 
-                        offline.getName() != null ? offline.getName() : "Unknown",
-                        subject, content, items, null);
-                    
-                    if (mail != null) {
+
+        scheduler.async().run(() -> {
+            String payload;
+            try {
+                payload = prepareAttachmentPayload(items);
+            } catch (AttachmentPreparationFailure failure) {
+                scheduleBroadcastFailure(sender, refundable, attachmentFailureKey(failure));
+                return;
+            }
+            int total = players.length;
+            int sent = 0;
+
+            for (OfflinePlayer offline : players) {
+                if (senderId.equals(offline.getUniqueId())) {
+                    continue; // Skip sender
+                }
+
+                MailData mail = createMailWithPayload(senderUuid, senderName,
+                    offline.getUniqueId().toString(),
+                    offline.getName() != null ? offline.getName() : "Unknown",
+                    subject, content, payload, null);
+                mail.setId(UUID.randomUUID().toString());
+                AtomicBoolean readyToCommit = new AtomicBoolean();
+                try {
+                    dataOperator.transaction(() -> {
                         dataOperator.insert(mail);
-                        sent++;
-                        
-                        // Notify if online
-                        if (offline.isOnline()) {
-                            Player onlinePlayer = offline.getPlayer();
-                            if (onlinePlayer != null) {
-                                notifyReceiver(onlinePlayer.getName(), senderName);
-                            }
-                        }
+                        readyToCommit.set(true);
+                        return null;
+                    });
+                } catch (Exception failure) {
+                    plugin.getLogger().error(failure, "Broadcast write failed for mail " + mail.getId()
+                        + " from " + senderUuid + " to " + mail.getReceiverUuid()
+                        + " (confirmed deliveries: " + sent + "/" + recipients + ")");
+                    if (readyToCommit.get() || failure.getSuppressed().length > 0) {
+                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_unknown",
+                            Arg.number("sent", sent), Arg.string("mail", mail.getId()));
+                    } else if (sent > 0) {
+                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_partial",
+                            Arg.number("sent", sent), Arg.number("total", recipients));
+                    } else {
+                        scheduleBroadcastFailure(sender, refundable, "mail.sendall.storage_failed");
                     }
-                    
-                    // Progress update every 50 players
-                    if (sent % 50 == 0) {
-                        final int currentSent = sent;
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                sender.sendMessage(ChatColor.YELLOW + i18n("sendall_progress")
-                                    .replace("{0}", String.valueOf(currentSent))
-                                    .replace("{1}", String.valueOf(total)));
-                            }
-                        }.runTask(bukkitPlugin);
+                    return;
+                }
+                sent++;
+
+                if (offline.isOnline()) {
+                    Player onlinePlayer = offline.getPlayer();
+                    if (onlinePlayer != null) {
+                        notifyReceiver(onlinePlayer.getName(), senderName);
                     }
                 }
-                
-                // Final notification
-                new BukkitRunnable() {
-                    @Override
-                    public void run() {
-                        sender.sendMessage(ChatColor.GREEN + i18n("sendall_success"));
-                    }
-                }.runTask(bukkitPlugin);
+
+                // Progress update every 50 players
+                if (sent % 50 == 0) {
+                    final int currentSent = sent;
+                    scheduler.entity(sender).run(() -> messages.send(sender,
+                        messages.key("mail.sendall.progress"),
+                        Arg.number("sent", currentSent), Arg.number("total", total)));
+                }
             }
-        }.runTaskAsynchronously(bukkitPlugin);
+
+            // Final notification
+            scheduler.entity(sender).run(() ->
+                messages.send(sender, messages.key("mail.sendall.sent")));
+        });
+        return true;
     }
-    
+
+    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, String noticeKey, Arg... args) {
+        scheduler.entity(sender).run(() -> {
+            if (returned != null) {
+                ItemReturns.giveOrDrop(sender, returned);
+            }
+            messages.send(sender, messages.key(noticeKey), args);
+        });
+    }
+
+    private static String attachmentFailureKey(AttachmentPreparationFailure failure) {
+        return failure.issue == AttachmentIssue.LIMIT
+            ? "mail.send.items_too_many"
+            : "mail.send.attachment_failed";
+    }
+
+    private enum AttachmentIssue { LIMIT, SERIALIZATION }
+
+    private static final class AttachmentPreparationFailure extends RuntimeException {
+        private final AttachmentIssue issue;
+
+        private AttachmentPreparationFailure(AttachmentIssue issue, Throwable cause) {
+            super(issue.name(), cause);
+            this.issue = issue;
+        }
+    }
+
     /**
      * Creates a MailData object with the given parameters.
      */
-    private MailData createMailData(String senderUuid, String senderName, 
+    private MailData createMailData(String senderUuid, String senderName,
                                     String receiverUuid, String receiverName,
                                     String subject, String content,
                                     ItemStack[] items, List<String> commands) {
+        return createMailWithPayload(senderUuid, senderName, receiverUuid, receiverName,
+            subject, content, prepareAttachmentPayload(items), commands);
+    }
+
+    private MailData createMailWithPayload(String senderUuid, String senderName,
+                                          String receiverUuid, String receiverName,
+                                          String subject, String content, String payload, List<String> commands) {
         MailData mail = new MailData();
         mail.setSenderUuid(senderUuid);
         mail.setSenderName(senderName);
@@ -236,45 +320,54 @@ public class MailService {
         mail.setReceiverName(receiverName);
         mail.setSubject(subject);
         mail.setContent(content);
-        mail.setSentTime(System.currentTimeMillis());
-        
-        // Serialize items if any
-        if (items != null && items.length > 0) {
-            List<ItemStack> validItems = new ArrayList<>();
-            for (ItemStack item : items) {
-                if (item != null && item.getType() != Material.AIR) {
-                    validItems.add(item);
-                }
-            }
-            if (!validItems.isEmpty()) {
-                if (validItems.size() > config.getMaxItems()) {
-                    return null; // Too many items
-                }
-                mail.setItems(serializeItems(validItems.toArray(new ItemStack[0])));
-            }
-        }
-        
+        mail.setSentTime(clock.millis());
+        mail.setItems(payload);
+
         // Serialize commands if any
         if (commands != null && !commands.isEmpty()) {
             mail.setCommands(GSON.toJson(commands));
         }
-        
+
         return mail;
     }
-    
+
+    private String prepareAttachmentPayload(ItemStack[] items) {
+        if (items == null || items.length == 0) {
+            return null;
+        }
+        List<ItemStack> validItems = new ArrayList<>();
+        for (ItemStack item : items) {
+            if (item != null && item.getType() != Material.AIR) {
+                validItems.add(item);
+            }
+        }
+        if (validItems.size() > config.getMaxItems()) {
+            throw new AttachmentPreparationFailure(AttachmentIssue.LIMIT, null);
+        }
+        return validItems.isEmpty() ? null : serializeItems(validItems.toArray(new ItemStack[0]));
+    }
+
     /**
      * Notify receiver about new mail.
+     * <p>
+     * The configured notice follows the message catalogue while it is still built-in text (each
+     * recipient sees it in their own language); an operator-edited value is used as written, its
+     * {@code &} colour codes and {@code {SENDER}} placeholder included.
      */
     private void notifyReceiver(String receiverName, String senderName) {
         Player receiver = Bukkit.getPlayerExact(receiverName);
         if (receiver != null && receiver.isOnline()) {
-            // The setting names the sender {SENDER}, and so does the text the module writes into it; a
-            // literal {0} in an operator's text is shown as written, as in every earlier version.
-            String message = config.getMailReceivedMessage().replace("{SENDER}", senderName);
-            receiver.sendMessage(ChatColor.translateAlternateColorCodes('&', message));
+            String configured = config.getMailReceivedMessage();
+            if (BuiltInTexts.isBuiltIn(MAIL_RECEIVED_PATH, configured)) {
+                messages.send(receiver, messages.key(BuiltInTexts.catalogueKey(MAIL_RECEIVED_PATH)),
+                    Arg.string("sender", senderName));
+            } else {
+                receiver.sendMessage(LegacyConfigText.text(
+                    Placeholders.fill(configured, "{SENDER}", senderName)));
+            }
         }
     }
-    
+
     /**
      * Get inbox mails for a player.
      *
@@ -298,7 +391,7 @@ public class MailService {
         result.sort((a, b) -> Long.compare(b.getSentTime(), a.getSentTime()));
         return result;
     }
-    
+
     /**
      * Get sent mails for a player.
      *
@@ -321,7 +414,7 @@ public class MailService {
         result.sort((a, b) -> Long.compare(b.getSentTime(), a.getSentTime()));
         return result;
     }
-    
+
     /**
      * Get unread mail count.
      */
@@ -335,7 +428,7 @@ public class MailService {
         }
         return count;
     }
-    
+
     /**
      * Mark mail as read.
      */
@@ -346,10 +439,10 @@ public class MailService {
         // reader needs to see during a storage outage (UltiKits/UltiMail#31).
         String failure = writeFailure(mail);
         if (failure != null) {
-            plugin.getLogger().error(plugin.i18n("log_mark_read_failed").replace("{ERROR}", failure));
+            logError("mail.log.mark_read_failed", Arg.string("error", failure));
         }
     }
-    
+
     /**
      * Get number of items in a mail.
      */
@@ -360,7 +453,7 @@ public class MailService {
         ItemStack[] items = deserializeItems(mail.getItems());
         return items != null ? items.length : 0;
     }
-    
+
     /**
      * Outcome of claiming a mail's attachment.
      * <p>
@@ -457,7 +550,7 @@ public class MailService {
         String failure = writeFailure(mail);
         if (failure != null) {
             mail.setClaimed(false);
-            plugin.getLogger().error(plugin.i18n("log_claim_failed").replace("{ERROR}", failure));
+            logError("mail.log.claim_failed", Arg.string("error", failure));
             return ClaimResult.notRecorded();
         }
 
@@ -545,9 +638,10 @@ public class MailService {
      * {@link #executeMailCommands}: the commands are parsed and the executed marker is written
      * <b>before</b> anything is scheduled, and when it cannot be written nothing is scheduled and the
      * reader is told (UltiKits/UltiMail#31). Only the dispatch loop moves, with its per-command guard and
-     * its rejected-command log line unchanged. When the scheduler refuses the task (the UltiTools plugin that
-     * owns it is disabled, so no server tick is left to run it) no command ran, so the marker is cleared again and the failure logged: the mail's commands
-     * run when it is read again, rather than being recorded as run and lost.
+     * its rejected-command log line unchanged. When the scheduler refuses the task (the module is
+     * unloaded, so no server tick is left to run it) no command ran, so the marker is cleared again and
+     * the failure logged: the mail's commands run when it is read again, rather than being recorded as
+     * run and lost.
      * <p>
      * 与 {@link #executeMailCommands} 相同，但命令本身推迟到下一个服务器 tick 执行，供在背包点击处理中调用。
      *
@@ -560,13 +654,13 @@ public class MailService {
             return;
         }
         try {
-            Bukkit.getScheduler().runTask(bukkitPlugin, () -> dispatchCommands(player, mail, commands));
+            scheduler.entity(player).run(() -> dispatchCommands(player, mail, commands));
         } catch (RuntimeException e) {
             mail.setCommandsExecuted(false);
             // Best effort: if this reset write fails too, the stored flag stays set and the line logged below
             // is the only trace.
             writeFailure(mail);
-            plugin.getLogger().error(plugin.i18n("log_mail_commands_failed").replace("{ERROR}", String.valueOf(e.getMessage())));
+            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
         }
     }
 
@@ -585,7 +679,7 @@ public class MailService {
         try {
             commands = GSON.fromJson(mail.getCommands(), STRING_LIST_TYPE);
         } catch (RuntimeException e) {
-            plugin.getLogger().error(plugin.i18n("log_mail_commands_failed").replace("{ERROR}", String.valueOf(e.getMessage())));
+            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
             return null;
         }
         if (commands == null || commands.isEmpty()) {
@@ -596,8 +690,8 @@ public class MailService {
         String failure = writeFailure(mail);
         if (failure != null) {
             mail.setCommandsExecuted(false);
-            plugin.getLogger().error(plugin.i18n("log_mail_commands_failed").replace("{ERROR}", failure));
-            player.sendMessage(ChatColor.RED + plugin.i18n("mail_commands_not_recorded"));
+            logError("mail.log.commands_failed", Arg.string("error", failure));
+            messages.send(player, messages.key("mail.commands.not_recorded"));
             return null;
         }
         return commands;
@@ -625,27 +719,19 @@ public class MailService {
                 // instead of throwing; it is not retried either, so it is logged the same way. A command
                 // that runs and fails without reporting it (a denied permission) answers true.
                 if (!ran) {
-                    plugin.getLogger().warn(fillOnce(plugin.i18n("log_mail_command_rejected"),
-                            "{MAIL}", String.valueOf(mail.getId()),
-                            "{COMMAND}", processedCmd));
+                    logWarn("mail.log.command_rejected",
+                        Arg.string("mail", String.valueOf(mail.getId())),
+                        Arg.string("command", processedCmd));
                 }
             } catch (RuntimeException e) {
-                plugin.getLogger().warn(fillOnce(plugin.i18n("log_mail_command_failed"),
-                        "{MAIL}", String.valueOf(mail.getId()),
-                        "{COMMAND}", processedCmd,
-                        "{ERROR}", String.valueOf(e.getMessage())));
+                logWarn("mail.log.command_failed",
+                    Arg.string("mail", String.valueOf(mail.getId())),
+                    Arg.string("command", processedCmd),
+                    Arg.string("error", String.valueOf(e.getMessage())));
             }
         }
     }
 
-    /**
-     * Fills {@code {NAME}} placeholders in one pass, so a value that itself contains a placeholder
-     * token (a command or an error text can) is inserted as written and not expanded again.
-     */
-    private static String fillOnce(String template, String... namesAndValues) {
-        return Placeholders.fill(template, namesAndValues);
-    }
-    
     /**
      * Delete mail (soft delete).
      * <p>
@@ -659,7 +745,7 @@ public class MailService {
     /**
      * Deletes a mail for {@code playerUuid} (soft delete; removed for good once both sides deleted it).
      * <p>
-     * A write the storage cannot make is caught, logged with {@code log_update_mail_failed} and
+     * A write the storage cannot make is caught, logged with {@code mail.log.update_failed} and
      * reported as not recorded, and the mail keeps the flags it had, so it is still there and can be
      * deleted again. A failed write is caught: the unchecked {@link DataAccessException} the relational
      * backends throw on any SQL error ({@code updateCounted} wraps the {@code IllegalAccessException} that
@@ -693,7 +779,7 @@ public class MailService {
         if (failure != null) {
             mail.setDeletedBySender(wasDeletedBySender);
             mail.setDeletedByReceiver(wasDeletedByReceiver);
-            plugin.getLogger().error(plugin.i18n("log_update_mail_failed").replace("{ERROR}", failure));
+            logError("mail.log.update_failed", Arg.string("error", failure));
             return false;
         }
         return true;
@@ -799,11 +885,11 @@ public class MailService {
     public MailData getMail(String id) {
         return dataOperator.getById(id);
     }
-    
+
     /**
      * Internal method for sending mail programmatically without player sender.
      * Used by GameMailService integration for cross-module mail.
-     * 
+     *
      * @param senderUuid Sender UUID (can be null for system mail)
      * @param senderName Sender name
      * @param receiverName Receiver name
@@ -812,39 +898,34 @@ public class MailService {
      * @param items Attached items (can be null)
      * @return true if sent successfully
      */
-    public boolean sendMailInternal(UUID senderUuid, String senderName, String receiverName, 
+    public boolean sendMailInternal(UUID senderUuid, String senderName, String receiverName,
                                     String subject, String content, ItemStack[] items) {
         // Get receiver UUID (may be offline)
         String receiverUuid = getPlayerUuid(receiverName);
         if (receiverUuid == null) {
             return false;
         }
-        
+
         // Create mail data
-        MailData mail = createMailData(
-            senderUuid != null ? senderUuid.toString() : null,
-            senderName,
-            receiverUuid, 
-            receiverName, 
-            subject, 
-            content, 
-            items, 
-            null
-        );
-        
-        if (mail == null) {
+        MailData mail;
+        try {
+            mail = createMailData(senderUuid != null ? senderUuid.toString() : null, senderName,
+                receiverUuid, receiverName, subject, content, items, null);
+        } catch (AttachmentPreparationFailure failure) {
+            // No player to tell: serializeItems already logged the reason when the payload failed,
+            // and the caller (GameMailService) keeps its items. Same silence as 6.x.
             return false;
         }
-        
+
         // Save to database
         dataOperator.insert(mail);
-        
+
         // Notify receiver if online
         notifyReceiver(receiverName, senderName);
-        
+
         return true;
     }
-    
+
     /**
      * Check if player is on send cooldown.
      */
@@ -853,9 +934,9 @@ public class MailService {
         if (lastSend == null) {
             return false;
         }
-        return System.currentTimeMillis() - lastSend < config.getSendCooldown() * 1000L;
+        return clock.millis() - lastSend < config.getSendCooldown() * 1000L;
     }
-    
+
     /**
      * Get player UUID by name (handles offline players).
      */
@@ -865,38 +946,42 @@ public class MailService {
         if (player != null) {
             return player.getUniqueId().toString();
         }
-        
+
         // Check offline
         @SuppressWarnings("deprecation")
         OfflinePlayer offline = Bukkit.getOfflinePlayer(name);
         if (offline.hasPlayedBefore() || offline.isOnline()) {
             return offline.getUniqueId().toString();
         }
-        
+
         return null;
     }
-    
+
     /**
      * Serialize ItemStack array to Base64.
+     * <p>
+     * The module's own {@code BukkitObjectOutputStream} format is kept unchanged: attachments
+     * stored by 6.x read back byte-for-byte identical on 7.x, and what 7.x writes stays readable
+     * by 6.x.
      */
     private String serializeItems(ItemStack[] items) {
         try {
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             BukkitObjectOutputStream dataOutput = new BukkitObjectOutputStream(outputStream);
-            
+
             dataOutput.writeInt(items.length);
             for (ItemStack item : items) {
                 dataOutput.writeObject(item);
             }
             dataOutput.close();
-            
+
             return Base64Coder.encodeLines(outputStream.toByteArray());
         } catch (Exception e) {
-            plugin.getLogger().warn(plugin.i18n("log_serialize_failed").replace("{ERROR}", String.valueOf(e.getMessage())));
-            return null;
+            logWarn("mail.log.serialize_failed", Arg.string("error", String.valueOf(e.getMessage())));
+            throw new AttachmentPreparationFailure(AttachmentIssue.SERIALIZATION, e);
         }
     }
-    
+
     /**
      * Deserialize ItemStack array from Base64.
      */
@@ -904,25 +989,44 @@ public class MailService {
         try {
             ByteArrayInputStream inputStream = new ByteArrayInputStream(Base64Coder.decodeLines(data));
             BukkitObjectInputStream dataInput = new BukkitObjectInputStream(inputStream);
-            
+
             int length = dataInput.readInt();
             ItemStack[] items = new ItemStack[length];
             for (int i = 0; i < length; i++) {
                 items[i] = (ItemStack) dataInput.readObject();
             }
             dataInput.close();
-            
+
             return items;
         } catch (Exception e) {
-            plugin.getLogger().warn(plugin.i18n("log_deserialize_failed").replace("{ERROR}", String.valueOf(e.getMessage())));
+            logWarn("mail.log.deserialize_failed", Arg.string("error", String.valueOf(e.getMessage())));
             return new ItemStack[0];
         }
     }
-    
+
     /**
-     * Shortcut for i18n.
+     * Sends a rendered catalogue line with {@code sendRawMessage} (delivers inside conversations).
+     * Paper 26.3's {@code Player#sendRawMessage} takes a legacy string, so the rendered component
+     * is serialised with the section-code serialiser; the colours still show, as with the 6.x
+     * {@code ChatColor.RED + ...} strings this replaces.
      */
-    private String i18n(String key) {
-        return plugin.i18n(key);
+    private void sendRaw(Player player, String key, Arg... args) {
+        player.sendRawMessage(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
+            .legacySection().serialize(messages.render(messages.key(key), player, args)));
     }
+
+    private void logError(String key, Arg... args) {
+        plugin.getLogger().error(renderLog(key, args));
+    }
+
+    private void logWarn(String key, Arg... args) {
+        plugin.getLogger().warn(renderLog(key, args));
+    }
+
+    /** Renders a console-log catalogue line to plain text in the fallback language. */
+    private String renderLog(String key, Arg... args) {
+        return PlainTextComponentSerializer.plainText()
+            .serialize(messages.render(messages.key(key), Audience.empty(), args));
+    }
+
 }

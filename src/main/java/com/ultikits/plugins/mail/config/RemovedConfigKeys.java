@@ -3,8 +3,9 @@ package com.ultikits.plugins.mail.config;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import com.ultikits.plugins.mail.util.Placeholders;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.text.Messages;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
 import java.io.File;
 import java.io.IOException;
@@ -39,9 +40,9 @@ public final class RemovedConfigKeys {
 
     static {
         Map<String, String> removed = new LinkedHashMap<String, String>();
-        removed.put("mail-expire-days", "removed_key_reason_mail_expire_days");
-        removed.put("messages.new-mail", "removed_key_reason_new_mail");
-        removed.put("messages.mail-sent", "removed_key_reason_mail_sent");
+        removed.put("mail-expire-days", "mail.removed_key.reason_expire_days");
+        removed.put("messages.new-mail", "mail.removed_key.reason_new_mail");
+        removed.put("messages.mail-sent", "mail.removed_key.reason_mail_sent");
         REMOVED = Collections.unmodifiableMap(removed);
     }
 
@@ -50,21 +51,22 @@ public final class RemovedConfigKeys {
     }
 
     /**
-     * The guidance printed for one removed key, from the language file. Each removed key names its
-     * own entry here, so a key added to {@link #REMOVED} without a case fails loudly instead of being
-     * given another key's explanation.
+     * The guidance printed for one removed key, from the message catalogue. Each removed key names
+     * its own entry here, so a key added to {@link #REMOVED} without a case fails loudly instead of
+     * being given another key's explanation.
      */
-    private static String reasonFor(String removedKey, UltiToolsPlugin plugin) {
-        switch (removedKey) {
-            case "mail-expire-days":
-                return plugin.i18n("removed_key_reason_mail_expire_days");
-            case "messages.new-mail":
-                return plugin.i18n("removed_key_reason_new_mail");
-            case "messages.mail-sent":
-                return plugin.i18n("removed_key_reason_mail_sent");
-            default:
-                throw new IllegalStateException("No guidance for removed key " + removedKey);
+    private static String reasonFor(String removedKey, Messages messages) {
+        String key = REMOVED.get(removedKey);
+        if (key == null) {
+            throw new IllegalStateException("No guidance for removed key " + removedKey);
         }
+        return renderPlain(messages, key);
+    }
+
+    /** Renders one catalogue entry to plain text in the fallback language, for console output. */
+    private static String renderPlain(Messages messages, String key) {
+        return PlainTextComponentSerializer.plainText()
+                .serialize(messages.render(messages.key(key), Audience.empty()));
     }
 
     /**
@@ -87,9 +89,9 @@ public final class RemovedConfigKeys {
      *
      * @param configFile the operator's {@code config/mail.yml}; may be {@code null}
      * @param warn       where to send each warning, normally the module logger's warn method
-     * @param plugin     the module, whose language file gives the warning its text
+     * @param messages   the module's message service, which gives the warning its text
      */
-    public static void warnAboutLeftovers(File configFile, Consumer<String> warn, UltiToolsPlugin plugin) {
+    public static void warnAboutLeftovers(File configFile, Consumer<String> warn, Messages messages) {
         if (configFile == null || !configFile.isFile()) {
             return;
         }
@@ -103,10 +105,12 @@ public final class RemovedConfigKeys {
             if (yaml.contains(entry.getKey())) {
                 // No "[UltiMail]" prefix: the module logger adds that itself, and the module is
                 // still named in the sentence for any consumer that does not.
-                warn.accept(Placeholders.fill(plugin.i18n("removed_key_warning"),
-                        "{FILE}", configFile.getPath(),
-                        "{REASON}", reasonFor(entry.getKey(), plugin),
-                        "{KEY}", entry.getKey()));
+                String line = PlainTextComponentSerializer.plainText().serialize(messages.render(
+                        messages.key("mail.removed_key.warning"), Audience.empty(),
+                        com.ultikits.ultitools.text.Arg.string("file", configFile.getPath()),
+                        com.ultikits.ultitools.text.Arg.string("key", entry.getKey()),
+                        com.ultikits.ultitools.text.Arg.string("reason", reasonFor(entry.getKey(), messages))));
+                warn.accept(line);
             }
         }
     }

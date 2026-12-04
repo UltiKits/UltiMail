@@ -50,6 +50,8 @@ class UltiMailGameMailServiceTest {
         // Create service and inject
         gameMailService = new UltiMailGameMailService();
         injectField(gameMailService, "mailService", mockMailService);
+        injectField(gameMailService, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
         // The notice comes from the module's language file (UltiKits/UltiMail#21): the module answers
         // from the real zh catalogue. A tree whose service has no plugin field yet is left as it is,
         // so the same tests run before and after the change.
@@ -274,10 +276,9 @@ class UltiMailGameMailServiceTest {
         @Test
         @DisplayName("under language: en the notice is the English catalogue text with the unread count (UltiKits/UltiMail#21)")
         void noticeFollowsTheLanguageSetting() {
-            when(plugin.i18n(ArgumentMatchers.anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(2);
-            String expected = org.bukkit.ChatColor.translateAlternateColorCodes('&',
-                    com.ultikits.plugins.mail.i18n.CatalogueText.text("en", "notify_unread_mail").replace("{COUNT}", "2"));
+            String expected = com.ultikits.plugins.mail.utils.TestMessages.forCode("en")
+                    .plain("mail.notify.unread", com.ultikits.ultitools.text.Arg.number("count", 2));
 
             gameMailService.notifyNewMail(player);
 

@@ -2,123 +2,133 @@ package com.ultikits.plugins.mail.gui;
 
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
-import com.ultikits.ultitools.abstracts.gui.BasePaginationPage;
-import com.ultikits.ultitools.entities.Colors;
-import mc.obliviate.inventory.Icon;
-import org.bukkit.ChatColor;
+import com.ultikits.ultitools.abstracts.gui.declarative.core.BuildContext;
+import com.ultikits.ultitools.abstracts.gui.declarative.core.Widget;
+import com.ultikits.ultitools.abstracts.gui.declarative.engine.DeclarativeGui;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.Container;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemDisplay;
+import com.ultikits.ultitools.item.ItemSpec;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.text.Text;
+import com.ultikits.ultitools.ui.UiService;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
-import org.jetbrains.annotations.NotNull;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 
 /**
- * GUI for displaying sent mails with pagination.
+ * Paginated screen for mails the viewer has sent.
+ * <p>
+ * Sent mails are read-only here: clicking one prints the mail's receiver and content to chat, as
+ * in 6.x. As of 7.x this is a {@link DeclarativeGui} with the same accepted default-click
+ * behaviour as the inbox.
  *
  * @author wisdomme
- * @version 1.0.0
+ * @version 2.0.0
  */
-public class SentboxGUI extends BasePaginationPage {
-    
-    private final MailService mailService;
-    private final UltiToolsPlugin plugin;
-    private final List<MailData> mails;
-    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+public class SentboxGUI extends DeclarativeGui {
 
-    public SentboxGUI(@NotNull Player player, MailService mailService, UltiToolsPlugin plugin) {
-        super(player, "sentbox-gui", plugin.i18n("sentbox_gui_title").replace("{0}", player.getName()), 6);
+    private static final int SLOTS_PER_PAGE = 45;
+    private static final Component DIVIDER = Component.text("---", NamedTextColor.GRAY);
+
+    private final MailService mailService;
+    private final Messages messages;
+    private int page;
+
+    public SentboxGUI(UiService ui, Scheduler scheduler, Messages messages,
+                      Player player, MailService mailService) {
+        super(ui, scheduler, player, "sentbox",
+                Text.of(messages.key("mail.gui.sent.title"), Arg.string("player", player.getName())), 6);
         this.mailService = mailService;
-        this.plugin = plugin;
-        this.mails = mailService.getSentMails(player.getUniqueId());
+        this.messages = messages;
     }
-    
+
     @Override
-    protected List<Icon> provideItems() {
-        List<Icon> icons = new ArrayList<>();
-        
-        for (MailData mail : mails) {
-            Icon icon = createMailIcon(mail);
-            icons.add(icon);
+    public Widget build(BuildContext context) {
+        List<MailData> mails = mailService.getSentMails(viewer().getUniqueId());
+        int pages = Math.max(1, (int) Math.ceil((double) mails.size() / SLOTS_PER_PAGE));
+        page = Math.clamp(page, 0, pages - 1);
+        int start = page * SLOTS_PER_PAGE;
+        int end = Math.min(start + SLOTS_PER_PAGE, mails.size());
+
+        var root = Container.builder();
+        if (mails.isEmpty()) {
+            root.child(ItemDisplay.builder(ItemSpec.builder(Material.PAPER)
+                    .name(Text.of(messages.key("mail.gui.empty"))).build()).slot(22).build());
         }
-        
-        return icons;
+        for (int index = start; index < end; index++) {
+            MailData mail = mails.get(index);
+            root.child(ItemDisplay.builder(mailIcon(mail)).slot(index - start)
+                    .onClick(click -> showMail(mail)).build());
+        }
+        addNavigation(root, pages);
+        return root.build();
     }
-    
-    /**
-     * Creates an icon for a sent mail item.
-     */
-    private Icon createMailIcon(MailData mail) {
-        // Sent mails use paper icon
+
+    /** Creates the icon for one sent mail (map when read, paper when unread). */
+    ItemSpec mailIcon(MailData mail) {
         Material material = mail.isRead() ? Material.MAP : Material.PAPER;
-        ItemStack itemStack = new ItemStack(material);
-        ItemMeta meta = itemStack.getItemMeta();
-        
-        if (meta != null) {
-            // Title with read status (by receiver)
-            String status = mail.isRead() ? 
-                ChatColor.GREEN + i18n("inbox_status_read") : 
-                ChatColor.GRAY + i18n("inbox_status_unread");
-            meta.setDisplayName(status + " " + ChatColor.WHITE + mail.getSubject());
-            
-            // Lore
-            List<String> lore = new ArrayList<>();
-            lore.add(ChatColor.GRAY + i18n("lore_to").replace("{0}", mail.getReceiverName()));
-            lore.add(ChatColor.GRAY + i18n("lore_time").replace("{0}", DATE_FORMAT.format(new Date(mail.getSentTime()))));
-            lore.add("");
-            
-            // Content preview
-            String contentPreview = mail.getContent();
-            if (contentPreview.length() > 30) {
-                contentPreview = contentPreview.substring(0, 30) + "...";
+        Text status = Text.of(messages.key(
+                mail.isRead() ? "mail.sent.status.read" : "mail.sent.status.unread"));
+        List<Text> lore = new ArrayList<>();
+        lore.add(Text.of(messages.key("mail.lore.to"), Arg.string("receiver", mail.getReceiverName())));
+        lore.add(Text.of(messages.key("mail.lore.time"),
+                Arg.string("time", MailboxGUI.formatTime(mail.getSentTime()))));
+        lore.add(Text.plain(""));
+        lore.add(Text.of(messages.key("mail.lore.content")));
+        lore.add(Text.of(messages.key("mail.lore.preview"),
+                Arg.string("preview", MailboxGUI.preview(mail.getContent()))));
+        if (mail.hasItems()) {
+            lore.add(Text.plain(""));
+            if (mail.isClaimed()) {
+                lore.add(Text.of(messages.key("mail.sent.status.claimed")));
+            } else {
+                lore.add(Text.of(messages.key("mail.sent.status.has_items")));
             }
-            lore.add(ChatColor.YELLOW + i18n("lore_content"));
-            lore.add(ChatColor.WHITE + contentPreview);
-            
-            // Items info
-            if (mail.hasItems()) {
-                lore.add("");
-                if (mail.isClaimed()) {
-                    lore.add(ChatColor.GREEN + i18n("inbox_status_claimed"));
-                } else {
-                    lore.add(ChatColor.GOLD + i18n("inbox_status_has_items"));
-                }
-            }
-            
-            meta.setLore(lore);
-            itemStack.setItemMeta(meta);
         }
-        
-        Icon icon = new Icon(itemStack);
-        // Sent mails are read-only in GUI
-        icon.onClick(e -> {
-            // Just show message, no action
-            player.sendMessage(ChatColor.GRAY + "---");
-            player.sendMessage(ChatColor.YELLOW + i18n("lore_to").replace("{0}", mail.getReceiverName()));
-            player.sendMessage(ChatColor.WHITE + mail.getContent());
-            player.sendMessage(ChatColor.GRAY + "---");
-        });
-        
-        return icon;
+        return ItemSpec.builder(material)
+                .name(Text.of(messages.key("mail.gui.mail.name"),
+                        Arg.text("status", status), Arg.string("subject", mail.getSubject())))
+                .lore(lore)
+                .build();
     }
-    
-    private String i18n(String key) {
-        return plugin.i18n(key);
+
+    /** Prints the mail's receiver and content to chat, as the 6.x click handler did. */
+    void showMail(MailData mail) {
+        Player player = viewer();
+        player.sendMessage(DIVIDER);
+        messages.send(player, messages.key("mail.lore.to"),
+                Arg.string("receiver", mail.getReceiverName()));
+        player.sendMessage(Component.text(String.valueOf(mail.getContent()), NamedTextColor.WHITE));
+        player.sendMessage(DIVIDER);
     }
-    
-    @Override
-    protected void setupNavigationButtons() {
-        super.setupNavigationButtons();
-        
-        // Add close button at center
-        Icon closeButton = createActionButton(Colors.RED, 
-            ChatColor.RED + i18n("gui_close"), 
-            e -> player.closeInventory());
-        addToBottomRow(4, closeButton);
+
+    private void addNavigation(Container.Builder root, int pages) {
+        var glass = ItemSpec.builder(Material.BLACK_STAINED_GLASS_PANE).name(Text.plain(" ")).build();
+        for (int slot = SLOTS_PER_PAGE; slot < 54; slot++) {
+            if (slot != 45 && slot != 49 && slot != 53) {
+                root.child(ItemDisplay.builder(glass).slot(slot).build());
+            }
+        }
+        if (page > 0) {
+            root.child(ItemDisplay.builder(ItemSpec.builder(Material.ARROW)
+                    .name(Text.of(messages.key("mail.gui.previous_page"))).build()).slot(45)
+                    .onClick(click -> setState(() -> page--)).build());
+        }
+        root.child(ItemDisplay.builder(ItemSpec.builder(Material.BARRIER)
+                .name(Text.of(messages.key("mail.gui.close"))).build()).slot(49)
+                .onClick(click -> click.session().close()).build());
+        if (page < pages - 1) {
+            root.child(ItemDisplay.builder(ItemSpec.builder(Material.ARROW)
+                    .name(Text.of(messages.key("mail.gui.next_page"))).build()).slot(53)
+                    .onClick(click -> setState(() -> page++)).build());
+        }
     }
 }

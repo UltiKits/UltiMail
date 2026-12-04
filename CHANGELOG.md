@@ -5,6 +5,58 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed
+
+- UltiMail 3.0.0 runs on UltiTools-API 7.1 (declared `api-version: 710`), Paper 26.3 and Java 25.
+  All player-facing text now goes through the framework's message catalogues: text is MiniMessage
+  with named arguments, shipped in `messages/en.yml` / `messages/zh.yml` inside the jar, and
+  overridable in `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`. The old
+  `plugins/UltiMail/lang/` folder and its `language` handling are gone; text settings that were
+  never edited follow the catalogue in each viewer's language, while operator-edited values
+  (`&`-codes, `{SERVER}`/`{SENDER}`/`{PLAYER}`) still win verbatim. Mailbox and sentbox GUIs and the
+  attachment selector are framework declarative pages; scheduling goes through the framework
+  scheduler; start-up now only requires UltiTools >= 7.1 (the Minecraft version floor is enforced by
+  `plugin.yml`'s `api-version`). See `docs/migration-6x-to-7x.md` for the full key map.
+- UltiMail 3.0.0 运行在 UltiTools-API 7.1（`api-version: 710`）、Paper 26.3 与 Java 25 上。
+  所有面向玩家的文本改由框架的消息目录渲染：MiniMessage + 具名参数，目录随 jar 内
+  `messages/en.yml` / `messages/zh.yml` 发布，可在 `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`
+  覆盖。旧的 `plugins/UltiMail/lang/` 目录及其语言处理已删除；未编辑过的文本设置按查看者语言自动跟随目录，
+  编辑过的设置（`&` 颜色码与 `{SERVER}`/`{SENDER}`/`{PLAYER}`）仍然原样生效。收件箱/发件箱/附件选择 GUI
+  改用框架声明式页面；任务调度改用框架调度器；启动检查只要求 UltiTools >= 7.1（Minecraft 版本下限由
+  `plugin.yml` 的 `api-version` 承担）。完整键映射见 `docs/migration-6x-to-7x.md`。
+
+### Removed
+
+- The `mail-expire-days`, `messages.new-mail` and `messages.mail-sent` settings of `config/mail.yml`
+  are removed. UltiMail warns once per leftover key at start and on reload, naming the file and why
+  the key is gone; deleting the key silences the warning. Mail expiry is configured solely by
+  `expiry.retention-days`; the join notification and the send confirmation take their text from the
+  message catalogue (UltiKits/UltiMail#23).
+- `config/mail.yml` 的 `mail-expire-days`、`messages.new-mail`、`messages.mail-sent` 三项已移除。
+  残留时启动与重载各提示一次并写明原因，删除该项即不再提示；邮件过期仅由 `expiry.retention-days` 配置，
+  上线通知与发送确认的文本改由消息目录提供（UltiKits/UltiMail#23）。
+
+### Fixed
+
+- Fixed a 6.x item-loss bug: `/mail sendall` now reports that no mail was sent when there are no
+  other recipients. If the sender selected attachments, they are returned unchanged, with anything
+  that does not fit dropped at the sender's feet. Broadcasts with recipients are unchanged.
+- 修复 6.x 的附件丢失问题：`/mail sendall` 没有其他收件人时会提示邮件未发送。已选的附件原样退回，
+  背包装不下的部分掉落在发件人脚下。有收件人的群发行为不变。
+- Fixed a 6.x item-loss bug: if attachments cannot be serialized, UltiMail refuses before writing any
+  mail. Players get their original items back, with overflow dropped at their feet. The programmatic
+  send returns failure and leaves the items with its caller. The attachment format is unchanged.
+- 修复 6.x 的附件丢失问题：附件无法打包时不写入邮件，提示失败并原样退回玩家的物品，背包装不下则脚下掉落。
+  程序化发送返回失败，物品仍归调用者。附件格式不变。
+- Fixed a 6.x item-loss bug: if a broadcast fails before any delivery is committed, UltiMail reports
+  the failure and returns the selected attachments. A partial delivery keeps the delivered mail and
+  reports the count without returning a copy. If the last write's result is unknown, UltiMail logs
+  the mail ID, warns the sender, and neither returns the attachments nor retries.
+- 修复 6.x 的附件丢失问题：群发写库失败且确认零封投递时提示失败并退回附件；部分投递时保留已投递邮件、
+  告知数量且不退另一份；投递结果不明时记录邮件 ID、提示发件人核对，不退附件、不重试。
+
 ## [2.1.0] - 2026-11-09
 
 ### Added

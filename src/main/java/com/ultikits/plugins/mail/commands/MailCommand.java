@@ -5,22 +5,20 @@ import com.ultikits.plugins.mail.gui.AttachmentSelectorPage;
 import com.ultikits.plugins.mail.gui.MailboxGUI;
 import com.ultikits.plugins.mail.gui.SentboxGUI;
 import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.abstracts.command.BaseCommandExecutor;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.command.*;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.text.Text;
+import com.ultikits.ultitools.ui.UiService;
 
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.scheduler.BukkitRunnable;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.List;
 
 /**
@@ -30,229 +28,233 @@ import java.util.List;
  * batch operations, and admin broadcast.
  *
  * @author wisdomme
- * @version 1.1.0
+ * @version 2.0.0
  */
 @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
 @CmdExecutor(
     alias = {"mail", "inbox"},
     permission = "ultimail.use",
-    description = "command_description_mail"
+    description = "mail.command.description"
 )
 public class MailCommand extends BaseCommandExecutor {
-    
+
     @Autowired
-    private UltiToolsPlugin plugin;
+    private Messages messages;
+
+    @Autowired
+    private UiService ui;
+
+    @Autowired
+    private Scheduler scheduler;
 
     private final MailService mailService;
-    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd HH:mm");
 
     public MailCommand(MailService mailService) {
         this.mailService = mailService;
     }
-    
+
     // ==================== GUI Commands ====================
-    
+
     /**
      * Open inbox GUI.
      */
     @CmdMapping(format = "read")
     public void openInboxGUI(@CmdSender Player player) {
-        new MailboxGUI(player, mailService, plugin).open();
+        new MailboxGUI(ui, scheduler, messages, player, mailService).open();
     }
-    
+
     /**
      * Open sentbox GUI.
      */
     @CmdMapping(format = "sentgui")
     public void openSentboxGUI(@CmdSender Player player) {
-        new SentboxGUI(player, mailService, plugin).open();
+        new SentboxGUI(ui, scheduler, messages, player, mailService).open();
     }
-    
+
     // ==================== Text Commands ====================
-    
+
     @CmdMapping(format = "inbox")
     public void inbox(@CmdSender Player player) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
-        
+
         if (mails.isEmpty()) {
-            player.sendMessage(ChatColor.YELLOW + i18n("inbox_empty"));
+            messages.send(player, messages.key("mail.inbox.empty"));
             return;
         }
-        
-        player.sendMessage(ChatColor.GOLD + i18n("inbox_title").replace("{0}", String.valueOf(mails.size())));
+
+        messages.send(player, messages.key("mail.inbox.header"), Arg.number("count", mails.size()));
         int index = 1;
         for (MailData mail : mails) {
-            String status = mail.isRead() ? 
-                ChatColor.GRAY + i18n("inbox_status_read") : 
-                ChatColor.GREEN + i18n("inbox_status_unread");
-            String hasItems = mail.hasItems() ? 
-                (mail.isClaimed() ? ChatColor.GRAY + i18n("inbox_status_claimed") : ChatColor.YELLOW + i18n("inbox_status_has_items")) : "";
-            
-            player.sendMessage(String.format("%s%d. %s %s%s %s- %s%s",
-                ChatColor.WHITE, index++,
-                status,
-                ChatColor.WHITE, mail.getSubject(),
-                hasItems,
-                ChatColor.GRAY, mail.getSenderName()
-            ));
+            messages.send(player, messages.key("mail.inbox.entry"),
+                Arg.number("index", index++),
+                Arg.text("status", Text.of(messages.key(mail.isRead()
+                    ? "mail.inbox.status.read" : "mail.inbox.status.unread"))),
+                Arg.string("subject", mail.getSubject()),
+                Arg.text("has_items", mail.hasItems()
+                    ? Text.of(messages.key(mail.isClaimed()
+                        ? "mail.inbox.status.claimed" : "mail.inbox.status.has_items"))
+                    : Text.plain("")),
+                Arg.string("sender", mail.getSenderName()));
         }
-        player.sendMessage(ChatColor.GRAY + i18n("inbox_hint"));
+        messages.send(player, messages.key("mail.inbox.hint"));
     }
-    
+
     @CmdMapping(format = "sent")
     public void sent(@CmdSender Player player) {
         List<MailData> mails = mailService.getSentMails(player.getUniqueId());
-        
+
         if (mails.isEmpty()) {
-            player.sendMessage(ChatColor.YELLOW + i18n("sentbox_empty"));
+            messages.send(player, messages.key("mail.sent.empty"));
             return;
         }
-        
-        player.sendMessage(ChatColor.GOLD + i18n("sentbox_title").replace("{0}", String.valueOf(mails.size())));
+
+        messages.send(player, messages.key("mail.sent.header"), Arg.number("count", mails.size()));
         int index = 1;
         for (MailData mail : mails) {
-            String status = mail.isRead() ? 
-                ChatColor.GREEN + i18n("inbox_status_read") : 
-                ChatColor.GRAY + i18n("inbox_status_unread");
-            
-            player.sendMessage(String.format("%s%d. %s %s%s %s- %s %s%s",
-                ChatColor.WHITE, index++,
-                status,
-                ChatColor.WHITE, mail.getSubject(),
-                ChatColor.GRAY,
-                i18n("sentbox_to"),
-                ChatColor.WHITE, mail.getReceiverName()
-            ));
+            messages.send(player, messages.key("mail.sent.entry"),
+                Arg.number("index", index++),
+                Arg.text("status", Text.of(messages.key(mail.isRead()
+                    ? "mail.sent.status.read" : "mail.sent.status.unread"))),
+                Arg.string("subject", mail.getSubject()),
+                Arg.text("to_label", Text.of(messages.key("mail.sent.to_label"))),
+                Arg.string("receiver", mail.getReceiverName()));
         }
     }
-    
+
     @CmdMapping(format = "read <index>")
     public void readByIndex(@CmdSender Player player, @CmdParam("index") int index) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
-        
+
         if (index < 1 || index > mails.size()) {
-            player.sendMessage(ChatColor.RED + i18n("error_invalid_index"));
+            messages.send(player, messages.key("mail.error.invalid_index"));
             return;
         }
-        
+
         MailData mail = mails.get(index - 1);
         mailService.markAsRead(mail);
-        
+
         // Execute commands if any
         if (mail.hasCommands() && !mail.isCommandsExecuted()) {
             mailService.executeMailCommands(player, mail);
         }
-        
-        player.sendMessage(ChatColor.GOLD + i18n("mail_detail_title"));
-        player.sendMessage(ChatColor.YELLOW + i18n("mail_detail_sender") + ChatColor.WHITE + mail.getSenderName());
-        player.sendMessage(ChatColor.YELLOW + i18n("mail_detail_subject") + ChatColor.WHITE + mail.getSubject());
-        player.sendMessage(ChatColor.YELLOW + i18n("mail_detail_time") + ChatColor.WHITE + DATE_FORMAT.format(new Date(mail.getSentTime())));
-        player.sendMessage(ChatColor.YELLOW + i18n("mail_detail_content"));
-        player.sendMessage(ChatColor.WHITE + mail.getContent());
-        
+
+        messages.send(player, messages.key("mail.detail.header"));
+        messages.send(player, messages.key("mail.detail.sender"),
+            Arg.string("sender", mail.getSenderName()));
+        messages.send(player, messages.key("mail.detail.subject"),
+            Arg.string("subject", mail.getSubject()));
+        messages.send(player, messages.key("mail.detail.time"),
+            Arg.string("time", com.ultikits.plugins.mail.gui.MailboxGUI.formatTime(mail.getSentTime())));
+        messages.send(player, messages.key("mail.detail.content_label"));
+        messages.send(player, messages.key("mail.detail.content"),
+            Arg.string("content", mail.getContent()));
+
         if (mail.hasItems()) {
             if (mail.isClaimed()) {
-                player.sendMessage(ChatColor.GRAY + i18n("mail_detail_items_claimed"));
+                messages.send(player, messages.key("mail.detail.items_claimed"));
             } else {
-                player.sendMessage(ChatColor.YELLOW + i18n("mail_detail_items_hint").replace("{0}", String.valueOf(index)));
+                messages.send(player, messages.key("mail.detail.items_hint"),
+                    Arg.number("index", index));
             }
         }
-        
-        player.sendMessage(ChatColor.GRAY + i18n("mail_detail_delete_hint").replace("{0}", String.valueOf(index)));
+
+        messages.send(player, messages.key("mail.detail.delete_hint"), Arg.number("index", index));
     }
-    
+
     @CmdMapping(format = "claim <index>")
     public void claim(@CmdSender Player player, @CmdParam("index") int index) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
-        
+
         if (index < 1 || index > mails.size()) {
-            player.sendMessage(ChatColor.RED + i18n("error_invalid_index"));
+            messages.send(player, messages.key("mail.error.invalid_index"));
             return;
         }
-        
+
         MailData mail = mails.get(index - 1);
-        
+
         if (mail.isClaimed()) {
-            player.sendMessage(ChatColor.RED + i18n("claim_already_claimed"));
+            messages.send(player, messages.key("mail.claim.already_claimed"));
             return;
         }
-        
+
         if (!mail.hasItems()) {
-            player.sendMessage(ChatColor.RED + i18n("claim_no_items"));
+            messages.send(player, messages.key("mail.claim.no_items"));
             return;
         }
-        
+
         // Check inventory space
         int requiredSlots = mailService.getItemCount(mail);
         int emptySlots = countEmptySlots(player);
-        
+
         if (emptySlots < requiredSlots) {
-            player.sendMessage(ChatColor.RED + i18n("claim_inventory_full")
-                .replace("{0}", String.valueOf(requiredSlots)));
+            messages.send(player, messages.key("mail.claim.inventory_full"),
+                Arg.number("slots", requiredSlots));
             return;
         }
-        
+
         MailService.ClaimResult result = mailService.claimAttachment(mail, player);
         switch (result.getStatus()) {
             case CLAIMED:
-                player.sendMessage(ChatColor.GREEN + i18n("claim_success")
-                    .replace("{0}", String.valueOf(result.getItems().length)));
+                messages.send(player, messages.key("mail.claim.success"),
+                    Arg.number("count", result.getItems().length));
                 break;
             case NOT_RECORDED:
                 // Nothing was handed over; the mail stays claimable (UltiKits/UltiMail#31).
-                player.sendMessage(ChatColor.RED + i18n("claim_not_recorded"));
+                messages.send(player, messages.key("mail.claim.not_recorded"));
                 break;
             default:
                 // The checks above already answered "claimed" and "no attachment"; what is left is an
                 // attachment that could not be read, which has nothing to hand over either.
-                player.sendMessage(ChatColor.RED + i18n("claim_no_items"));
+                messages.send(player, messages.key("mail.claim.no_items"));
                 break;
         }
     }
-    
+
     @CmdMapping(format = "delete <index>")
     public void delete(@CmdSender Player player, @CmdParam("index") int index) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
-        
+
         if (index < 1 || index > mails.size()) {
-            player.sendMessage(ChatColor.RED + i18n("error_invalid_index"));
+            messages.send(player, messages.key("mail.error.invalid_index"));
             return;
         }
-        
+
         MailData mail = mails.get(index - 1);
-        
+
         // Check if has unclaimed items
         if (mail.hasItems() && !mail.isClaimed()) {
-            player.sendMessage(ChatColor.RED + i18n("delete_claim_first"));
+            messages.send(player, messages.key("mail.delete.claim_first"));
             return;
         }
-        
+
         if (!mailService.recordDeletion(mail, player.getUniqueId())) {
-            player.sendMessage(ChatColor.RED + i18n("delete_not_recorded"));
+            messages.send(player, messages.key("mail.delete.not_recorded"));
             return;
         }
-        player.sendMessage(ChatColor.GREEN + i18n("delete_success"));
+        messages.send(player, messages.key("mail.delete.success"));
     }
-    
+
     // ==================== Batch Operations ====================
-    
+
     /**
      * Delete all mails.
      */
     @CmdMapping(format = "delall")
     public void deleteAll(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteAllFromInbox(player.getUniqueId());
-        player.sendMessage(ChatColor.GREEN + i18n("delete_all_success") + " (" + result.getDeleted() + ")");
+        messages.send(player, messages.key("mail.delete.all_success"),
+            Arg.number("count", result.getDeleted()));
         reportNotRecorded(player, result);
     }
-    
+
     /**
      * Delete all read mails.
      */
     @CmdMapping(format = "delread")
     public void deleteRead(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteReadFromInbox(player.getUniqueId());
-        player.sendMessage(ChatColor.GREEN + i18n("delete_read_success") + " (" + result.getDeleted() + ")");
+        messages.send(player, messages.key("mail.delete.read_success"),
+            Arg.number("count", result.getDeleted()));
         reportNotRecorded(player, result);
     }
 
@@ -262,13 +264,13 @@ public class MailCommand extends BaseCommandExecutor {
      */
     private void reportNotRecorded(Player player, MailService.DeleteResult result) {
         if (result.getNotRecorded() > 0) {
-            player.sendMessage(ChatColor.RED + i18n("delete_batch_not_recorded")
-                    .replace("{COUNT}", String.valueOf(result.getNotRecorded())));
+            messages.send(player, messages.key("mail.delete.batch_not_recorded"),
+                    Arg.number("count", result.getNotRecorded()));
         }
     }
-    
+
     // ==================== Admin Commands ====================
-    
+
     /**
      * {@code /mail sendall <content> [items]}: broadcast mail whose content may hold several words. A final word
      * {@code items} opens the attachment selector and the words before it are the content (see
@@ -278,7 +280,7 @@ public class MailCommand extends BaseCommandExecutor {
     public void sendAllFreeText(@CmdSender Player player, @CmdParam("content") String[] words) {
         TrailingFlag parsed = TrailingFlag.split(words, "items");
         if (parsed.getText().isEmpty()) {
-            player.sendMessage(helpLine(ChatColor.RED, i18n("help_sendall")));
+            messages.send(player, messages.key("mail.help.sendall"));
             return;
         }
         if (parsed.isFlagged()) {
@@ -294,69 +296,56 @@ public class MailCommand extends BaseCommandExecutor {
     public void sendAll(Player player, String content) {
         mailService.sendToAll(player, content, null);
     }
-    
+
     /**
      * Send mail to all players with attachments from GUI. Reached through {@link #sendAllFreeText}.
      */
     public void sendAllWithItems(Player player, String content) {
         int maxItems = mailService.getConfig().getMaxItems();
-        
-        new AttachmentSelectorPage(player, maxItems, plugin,
+
+        new AttachmentSelectorPage(ui, scheduler, messages, player, maxItems,
             items -> {
                 if (items != null && items.length > 0) {
-                    mailService.sendToAll(player, content, items);
-                    player.sendMessage(ChatColor.GREEN + i18n("send_attachment_added")
-                        .replace("{0}", String.valueOf(items.length)));
+                    if (mailService.trySendToAll(player, content, items)) {
+                        messages.send(player, messages.key("mail.send.attachment_added"),
+                            Arg.number("count", items.length));
+                    }
                 } else {
                     mailService.sendToAll(player, content, null);
                 }
             },
-            () -> player.sendMessage(ChatColor.YELLOW + i18n("send_cancelled"))
+            () -> messages.send(player, messages.key("mail.send.cancelled"))
         ).open();
     }
-    
+
     // ==================== Help ====================
-    
+
     @CmdMapping(format = "")
     public void help(@CmdSender Player player) {
         handleHelp(player);
     }
-    
+
     @Override
     protected void handleHelp(CommandSender sender) {
-        sender.sendMessage(ChatColor.GOLD + i18n("help_title"));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_read")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_inbox")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_sent")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_sentgui")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_read_index")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_claim")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_delete")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_delall")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_delread")));
-        sender.sendMessage(helpLine(ChatColor.YELLOW, i18n("help_sendmail")));
+        messages.send(sender, messages.key("mail.help.header"));
+        messages.send(sender, messages.key("mail.help.read"));
+        messages.send(sender, messages.key("mail.help.inbox"));
+        messages.send(sender, messages.key("mail.help.sent"));
+        messages.send(sender, messages.key("mail.help.sentgui"));
+        messages.send(sender, messages.key("mail.help.read_index"));
+        messages.send(sender, messages.key("mail.help.claim"));
+        messages.send(sender, messages.key("mail.help.delete"));
+        messages.send(sender, messages.key("mail.help.delall"));
+        messages.send(sender, messages.key("mail.help.delread"));
+        messages.send(sender, messages.key("mail.help.sendmail.line"));
 
         if (sender.hasPermission("ultimail.admin.sendall")) {
-            sender.sendMessage(helpLine(ChatColor.RED, i18n("help_sendall")));
+            messages.send(sender, messages.key("mail.help.sendall"));
         }
     }
 
-    /**
-     * One help line from the language file's text, which already holds the whole line
-     * ("{@code /mail inbox - View inbox}"): the command part in {@code commandColour} and the
-     * description after the first {@code " - "} in white. The command is not written again in
-     * front of it: it used to be, so every line showed the command twice.
-     */
-    private String helpLine(ChatColor commandColour, String text) {
-        int dash = text.indexOf(" - ");
-        if (dash < 0) {
-            return commandColour + text;
-        }
-        return commandColour + text.substring(0, dash) + ChatColor.WHITE + text.substring(dash);
-    }
-    
     // ==================== Utilities ====================
-    
+
     private int countEmptySlots(Player player) {
         int count = 0;
         for (ItemStack item : player.getInventory().getStorageContents()) {
@@ -365,9 +354,5 @@ public class MailCommand extends BaseCommandExecutor {
             }
         }
         return count;
-    }
-    
-    private String i18n(String key) {
-        return plugin.i18n(key);
     }
 }

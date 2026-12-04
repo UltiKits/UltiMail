@@ -59,6 +59,8 @@ class MailServiceDeferredCommandsTest {
     private BukkitScheduler scheduler;
     private MockedStatic<Bukkit> bukkit;
     private ConsoleCommandSender console;
+    private com.ultikits.plugins.mail.utils.TestScheduler testScheduler;
+    private final java.util.List<Runnable> deferred = new java.util.ArrayList<>();
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -79,7 +81,12 @@ class MailServiceDeferredCommandsTest {
         TestHelper.injectField(service, "plugin", plugin);
         TestHelper.injectField(service, "config", new MailConfig());
         TestHelper.injectField(service, "dataOperator", operator);
-        TestHelper.injectField(service, "bukkitPlugin", mock(Plugin.class));
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        testScheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
+        testScheduler.entityOverride = deferred::add;
+        TestHelper.injectField(service, "scheduler", testScheduler);
+        TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
     }
 
     @AfterEach
@@ -95,11 +102,10 @@ class MailServiceDeferredCommandsTest {
         return mail;
     }
 
-    /** The task the service handed to the scheduler, or a failure if it handed none. */
+    /** The task the service deferred through the injected 7.x scheduler, or a failure if it deferred none. */
     private Runnable scheduledTask() {
-        ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
-        verify(scheduler).runTask(any(Plugin.class), task.capture());
-        return task.getValue();
+        org.assertj.core.api.Assertions.assertThat(deferred).as("deferred tasks").hasSize(1);
+        return deferred.remove(0);
     }
 
     @Test
@@ -149,9 +155,9 @@ class MailServiceDeferredCommandsTest {
         service.executeMailCommandsDeferred(reader, mail);
 
         assertThat(mail.isCommandsExecuted()).isFalse();
-        verify(scheduler, never()).runTask(any(Plugin.class), any(Runnable.class));
+        assertThat(deferred).isEmpty();
         verify(reader, never()).performCommand(anyString());
-        verify(reader).sendMessage(contains("mail_commands_not_recorded"));
+        verify(reader).sendMessage(contains("[mail.commands.not_recorded]"));
     }
 
     @Test
@@ -163,9 +169,9 @@ class MailServiceDeferredCommandsTest {
         service.executeMailCommandsDeferred(reader, mail);
 
         assertThat(mail.isCommandsExecuted()).isFalse();
-        verify(scheduler, never()).runTask(any(Plugin.class), any(Runnable.class));
+        assertThat(deferred).isEmpty();
         verify(reader, never()).performCommand(anyString());
-        verify(reader).sendMessage(contains("mail_commands_not_recorded"));
+        verify(reader).sendMessage(contains("[mail.commands.not_recorded]"));
     }
 
     @Test
@@ -176,10 +182,10 @@ class MailServiceDeferredCommandsTest {
         MailData mail = mailWith("[\"unknown\",\"next\"]");
 
         service.executeMailCommandsDeferred(reader, mail);
-        verify(logger, never()).warn(contains("log_mail_command_rejected"));
+        verify(logger, never()).warn(contains("mail.log.command_rejected"));
         scheduledTask().run();
 
-        verify(logger).warn(contains("log_mail_command_rejected"));
+        verify(logger).warn(contains("mail.log.command_rejected"));
         verify(reader).performCommand("next");
     }
 
@@ -193,21 +199,22 @@ class MailServiceDeferredCommandsTest {
         service.executeMailCommandsDeferred(reader, mail);
         scheduledTask().run();
 
-        verify(logger).warn(contains("log_mail_command_failed"));
+        verify(logger).warn(contains("mail.log.command_failed"));
         verify(reader).performCommand("after");
     }
 
     @Test
     @DisplayName("a task the scheduler refuses is not claimed as run: the marker is cleared, the failure logged, and nothing ran")
     void refusedSchedulingClearsTheMarker() throws Exception {
-        when(scheduler.runTask(any(Plugin.class), any(Runnable.class)))
-                .thenThrow(new IllegalPluginAccessException("Plugin attempted to register task while disabled"));
+        testScheduler.entityOverride = task -> {
+            throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+        };
         MailData mail = mailWith("[\"give %player% diamond 1\"]");
 
         service.executeMailCommandsDeferred(reader, mail);
 
         assertThat(mail.isCommandsExecuted()).as("a later read must be able to run the commands").isFalse();
-        verify(logger).error(contains("log_mail_commands_failed"));
+        verify(logger).error(contains("mail.log.commands_failed"));
         verify(reader, never()).performCommand(anyString());
         verify(operator, times(2)).updateCounted(mail);
     }
@@ -224,7 +231,7 @@ class MailServiceDeferredCommandsTest {
         service.executeMailCommandsDeferred(reader, empty);
         service.executeMailCommandsDeferred(reader, done);
 
-        verify(scheduler, never()).runTask(any(Plugin.class), any(Runnable.class));
+        assertThat(deferred).isEmpty();
         verify(operator, never()).updateCounted(any(MailData.class));
     }
 
@@ -237,6 +244,6 @@ class MailServiceDeferredCommandsTest {
         service.executeMailCommands(reader, mail);
 
         verify(reader).performCommand("give Reader diamond 1");
-        verify(scheduler, never()).runTask(any(Plugin.class), any(Runnable.class));
+        assertThat(deferred).isEmpty();
     }
 }

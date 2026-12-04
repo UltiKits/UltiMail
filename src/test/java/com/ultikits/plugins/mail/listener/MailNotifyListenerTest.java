@@ -62,6 +62,8 @@ class MailNotifyListenerTest {
 
     private MockedStatic<Bukkit> mockedBukkit;
 
+    private com.ultikits.plugins.mail.utils.TestScheduler testScheduler;
+
     private UUID playerUuid;
 
     private UltiToolsPlugin mockPlugin;
@@ -98,7 +100,10 @@ class MailNotifyListenerTest {
         listener = new MailNotifyListener();
         TestHelper.injectField(listener, "mailService", mockMailService);
         TestHelper.injectField(listener, "config", config);
-        TestHelper.injectField(listener, "plugin", mockPlugin);
+        TestHelper.injectField(listener, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        testScheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
+        TestHelper.injectField(listener, "scheduler", testScheduler);
     }
 
     @AfterEach
@@ -153,8 +158,8 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            // Notification is sent via spigot API (sendMessage with TextComponents)
-            verify(mockSpigot).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            // 7.x: the notification goes out as one adventure Component on the player.
+            verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
 
         @Test
@@ -166,8 +171,7 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            // No spigot message should be sent
-            verify(mockSpigot, never()).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            verify(player, never()).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
     }
 
@@ -206,8 +210,9 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            // Verify runTaskLater was called with delay of 5 * 20 = 100 ticks
-            verify(mockScheduler).runTaskLater(any(), any(Runnable.class), eq(100L));
+            // 7.x: the listener schedules through the injected Scheduler, in real time units.
+            assertThat(testScheduler.laterDelays)
+                    .containsExactly(java.time.Duration.ofSeconds(5));
         }
 
         @Test
@@ -220,7 +225,8 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            verify(mockScheduler).runTaskLater(any(), any(Runnable.class), eq(0L));
+            assertThat(testScheduler.laterDelays)
+                    .containsExactly(java.time.Duration.ZERO);
         }
     }
 
@@ -245,14 +251,12 @@ class MailNotifyListenerTest {
 
             listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
 
-            ArgumentCaptor<net.md_5.bungee.api.chat.BaseComponent[]> sent =
-                    ArgumentCaptor.forClass(net.md_5.bungee.api.chat.BaseComponent[].class);
-            verify(mockSpigot).sendMessage(sent.capture());
-            StringBuilder text = new StringBuilder();
-            for (net.md_5.bungee.api.chat.BaseComponent component : sent.getValue()) {
-                text.append(component.toPlainText());
-            }
-            assertThat(text.toString()).contains("[notify_new_mail]");
+            ArgumentCaptor<net.kyori.adventure.text.Component> sent =
+                    ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(player).sendMessage(sent.capture());
+            String text = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+                    .plainText().serialize(sent.getValue());
+            assertThat(text).contains("[mail.notify.new_mail]");
         }
 
         /**
@@ -262,27 +266,20 @@ class MailNotifyListenerTest {
          */
         @Test
         @DisplayName("the join notification shows the count, one pair of brackets, no raw colour code, and still opens the inbox")
-        void notificationIsWellFormed() {
+        void notificationIsWellFormed() throws Exception {
             config.setNotifyOnJoin(true);
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(3);
-            when(mockPlugin.i18n(anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
 
+            TestHelper.injectField(listener, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
             listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
 
-            ArgumentCaptor<net.md_5.bungee.api.chat.BaseComponent[]> sent =
-                    ArgumentCaptor.forClass(net.md_5.bungee.api.chat.BaseComponent[].class);
-            verify(mockSpigot).sendMessage(sent.capture());
-            StringBuilder plain = new StringBuilder();
-            boolean opensInbox = false;
-            for (net.md_5.bungee.api.chat.BaseComponent component : sent.getValue()) {
-                plain.append(component.toPlainText());
-                net.md_5.bungee.api.chat.ClickEvent click = component.getClickEvent();
-                if (click != null && "/mail read".equals(click.getValue())
-                        && component.toPlainText().contains("Click to view")) {
-                    opensInbox = true;
-                }
-            }
-            String text = plain.toString();
+            ArgumentCaptor<net.kyori.adventure.text.Component> sent =
+                    ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(player).sendMessage(sent.capture());
+            String text = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+                    .plainText().serialize(sent.getValue());
+            boolean opensInbox = hasMailReadClick(sent.getValue());
             assertThat(text).contains("You have 3 unread mail(s)!");
             assertThat(text).doesNotContain("{0}").doesNotContain("{COUNT}");
             assertThat(text.chars().filter(c -> c == '[').count()).as("opening brackets in %s", text).isEqualTo(2);
@@ -301,8 +298,7 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            // Verify spigot sendMessage was called with BaseComponent array
-            verify(mockSpigot).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
 
         @Test
@@ -317,7 +313,7 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event2 = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event2);
 
-            verify(mockSpigot, times(2)).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            verify(player, times(2)).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
 
         @Test
@@ -329,7 +325,7 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            verify(mockSpigot).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
 
         @Test
@@ -341,8 +337,16 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            verify(mockSpigot).sendMessage(any(net.md_5.bungee.api.chat.BaseComponent[].class));
+            verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
+    }
+
+    /** True when the component tree holds a node whose click runs /mail read (7.x adventure API). */
+    private static boolean hasMailReadClick(net.kyori.adventure.text.Component root) {
+        if (net.kyori.adventure.text.event.ClickEvent.runCommand("/mail read").equals(root.clickEvent())) {
+            return true;
+        }
+        return root.children().stream().anyMatch(MailNotifyListenerTest::hasMailReadClick);
     }
 
     // ==================== Lazy Init Tests ====================
@@ -352,31 +356,27 @@ class MailNotifyListenerTest {
     class LazyInitTests {
 
         @Test
-        @DisplayName("bukkitPlugin应在首次调用时初始化")
-        void shouldLazyInitBukkitPlugin() throws Exception {
+        @DisplayName("7.x: the join notification needs no Bukkit lookup -- the injected Scheduler does it")
+        void joinUsesInjectedSchedulerNotBukkitLookups() throws Exception {
             config.setNotifyOnJoin(true);
-            when(mockMailService.getUnreadCount(playerUuid)).thenReturn(0);
+            when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
-            PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
 
-            // Verify getPluginManager was called for lazy init
-            mockedBukkit.verify(Bukkit::getPluginManager);
+            assertThat(testScheduler.laterDelays).hasSize(1);
+            mockedBukkit.verifyNoInteractions();
         }
 
         @Test
-        @DisplayName("多次调用不应重复初始化")
-        void shouldNotReinitBukkitPlugin() throws Exception {
+        @DisplayName("7.x: every join schedules exactly one delayed notification")
+        void eachJoinSchedulesOneDelayedTask() throws Exception {
             config.setNotifyOnJoin(true);
-            when(mockMailService.getUnreadCount(playerUuid)).thenReturn(0);
+            when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
-            // First call
             listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
-            // Second call - bukkitPlugin already set
             listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
 
-            // getPluginManager should be called only once (for first lazy init)
-            mockedBukkit.verify(Bukkit::getPluginManager, times(1));
+            assertThat(testScheduler.laterDelays).hasSize(2);
         }
     }
 
@@ -396,7 +396,8 @@ class MailNotifyListenerTest {
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            verify(mockScheduler).runTaskLater(any(), any(Runnable.class), eq(60L));
+            assertThat(testScheduler.laterDelays)
+                    .containsExactly(java.time.Duration.ofSeconds(3));
         }
 
         @Test
@@ -413,16 +414,16 @@ class MailNotifyListenerTest {
     class I18nTests {
 
         @Test
-        @DisplayName("应该调用plugin.i18n获取翻译文本")
-        void shouldCallI18nForTranslation() {
+        @DisplayName("通知文本经消息服务发出")
+        void shouldSendNotificationText() {
             config.setNotifyOnJoin(true);
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(5);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
             listener.onPlayerJoin(event);
 
-            // i18n should be called for notification text
-            verify(mockPlugin, atLeast(1)).i18n(anyString());
+            // 7.x: notification text is sent through the message service as a component.
+            verify(player, atLeast(1)).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
     }
 

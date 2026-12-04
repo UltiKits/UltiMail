@@ -24,16 +24,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * or with the other language's text.
  * <p>
  * The readers of the two entries are pinned elsewhere: {@code MailNotifyListenerTest}
- * ({@code notify_new_mail}, the join notification) and {@code SendMailCommandTest} /
- * {@code SendMailCommandConversationIntegrationTest} ({@code mail_sent_success}).
+ * ({@code mail.notify.new_mail}, the join notification) and {@code SendMailCommandTest} /
+ * {@code SendMailCommandConversationIntegrationTest} ({@code mail.sent.confirmation}).
  */
 @DisplayName("the removed message keys' text lives in the language catalogue (UltiKits/UltiMail#23)")
 class RemovedMessageTextCatalogueTest {
 
     private static YamlConfiguration catalogue(String language) throws IOException {
         try (InputStream in = RemovedMessageTextCatalogueTest.class
-                .getResourceAsStream("/lang/" + language + ".yml")) {
-            assertThat(in).as("lang/%s.yml is packaged", language).isNotNull();
+                .getResourceAsStream("/messages/" + language + ".yml")) {
+            assertThat(in).as("messages/%s.yml is packaged", language).isNotNull();
             try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
                 return YamlConfiguration.loadConfiguration(reader);
             }
@@ -41,7 +41,7 @@ class RemovedMessageTextCatalogueTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"notify_new_mail", "mail_sent_success"})
+    @ValueSource(strings = {"mail.notify.new_mail", "mail.sent.confirmation"})
     @DisplayName("each replacement entry exists, non-blank, in en and zh, and the two differ")
     void presentInBothLanguages(String key) throws IOException {
         YamlConfiguration en = catalogue("en");

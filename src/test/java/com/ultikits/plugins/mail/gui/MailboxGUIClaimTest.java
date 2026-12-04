@@ -5,12 +5,17 @@ import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.MockBukkitHelper;
 import com.ultikits.plugins.mail.utils.TestHelper;
-import com.ultikits.ultitools.UltiTools;
+import com.ultikits.plugins.mail.utils.TestMessages;
+import com.ultikits.plugins.mail.utils.TestScheduler;
+import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
+import com.ultikits.ultitools.ui.UiService;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
@@ -20,9 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
-import org.mockito.MockedStatic;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -32,16 +35,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 /**
  * The mailbox GUI's click handler rendering the outcome of a claim, and re-running a mail's
  * attached commands after a refused record (UltiKits/UltiMail#31).
  * <p>
- * The handler is private and reached here by reflection, the same way a click reaches it through
- * the icon's callback; the player is a real MockBukkit player so the messages read are the ones the
- * player receives.
+ * On 7.x the click handler is package-private and called directly -- that is exactly what a grid
+ * action invokes. The player is a real MockBukkit player so the messages read are the ones the
+ * player receives, rendered from the module's real English catalogue.
  */
 @DisplayName("MailboxGUI claim rendering (UltiKits/UltiMail#31)")
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
@@ -50,62 +52,29 @@ class MailboxGUIClaimTest {
     private ServerMock server;
     private PlayerMock player;
     private MailService mailService;
+    private UiService ui;
+    private TestMessages messages;
     private MailboxGUI gui;
-    /** The page refresh after a click builds its navigation buttons through the framework instance. */
-    private MockedStatic<UltiTools> framework;
 
     @BeforeEach
     void setUp() {
         server = MockBukkitHelper.bootstrapServer();
-        UltiTools ultiTools = mock(UltiTools.class);
-        when(ultiTools.i18n(anyString())).thenAnswer(inv -> inv.getArgument(0));
-        framework = mockStatic(UltiTools.class);
-        framework.when(UltiTools::getInstance).thenReturn(ultiTools);
-        UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+        ui = mock(UiService.class);
+        messages = TestMessages.forCode("en");
         player = server.addPlayer("reader");
         mailService = mock(MailService.class);
         when(mailService.getInbox(any())).thenReturn(new ArrayList<>());
-        gui = new MailboxGUI(player, mailService, plugin);
-        injectInventory(gui);
-    }
-
-    /**
-     * The page is never opened here, so obliviate's {@code Gui} has no inventory yet; the refresh at
-     * the end of a click writes its navigation row into one. A mock inventory of the page's size is
-     * enough - these tests read what the player was told, not the rendered page.
-     */
-    @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
-    private static void injectInventory(Object page) {
-        org.bukkit.inventory.Inventory inventory = mock(org.bukkit.inventory.Inventory.class);
-        when(inventory.getSize()).thenReturn(54);
-        Class<?> type = page.getClass();
-        while (type != null) {
-            try {
-                java.lang.reflect.Field field = type.getDeclaredField("inventory");
-                field.setAccessible(true);
-                field.set(page, inventory);
-                return;
-            } catch (NoSuchFieldException e) {
-                type = type.getSuperclass();
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
-        }
-        throw new IllegalStateException("no inventory field on " + page.getClass());
+        gui = new MailboxGUI(ui, new TestScheduler(), messages, player, mailService);
     }
 
     @AfterEach
     void tearDown() {
-        framework.close();
         TestHelper.cleanupMocks();
         MockBukkitHelper.safeUnmock();
     }
 
-    @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
-    private void click(MailData mail) throws Exception {
-        Method handler = MailboxGUI.class.getDeclaredMethod("handleMailClick", MailData.class);
-        handler.setAccessible(true);
-        handler.invoke(gui, mail);
+    private void click(MailData mail) {
+        gui.handleMailClick(mail);
     }
 
     private List<String> messages() {
@@ -115,6 +84,12 @@ class MailboxGUIClaimTest {
             received.add(line);
         }
         return received;
+    }
+
+    /** The plain text of a rendered catalogue line, in the test's own catalogue. */
+    private String text(String key, com.ultikits.ultitools.text.Arg... args) {
+        return PlainTextComponentSerializer.plainText()
+                .serialize(messages.render(messages.key(key), (java.util.Locale) null, args));
     }
 
     private MailData unclaimedMailWithItems() {
@@ -128,7 +103,7 @@ class MailboxGUIClaimTest {
 
     @Test
     @DisplayName("a claim that could not be recorded is reported as refused, never as a success")
-    void aClaimThatCouldNotBeRecordedIsReportedAsRefused() throws Exception {
+    void aClaimThatCouldNotBeRecordedIsReportedAsRefused() {
         MailData mail = unclaimedMailWithItems();
         when(mailService.getItemCount(mail)).thenReturn(1);
         when(mailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
@@ -136,13 +111,14 @@ class MailboxGUIClaimTest {
         click(mail);
 
         List<String> received = messages();
-        assertThat(received).anyMatch(m -> m.contains("[claim_not_recorded]"));
-        assertThat(received).noneMatch(m -> m.contains("[claim_success]"));
+        assertThat(received).anyMatch(m -> m.contains(text("mail.claim.not_recorded")));
+        assertThat(received).noneMatch(m -> m.contains(text("mail.claim.success",
+                com.ultikits.ultitools.text.Arg.number("count", 1))));
     }
 
     @Test
     @DisplayName("control: a recorded claim still reports its success with the item count")
-    void aRecordedClaimReportsSuccess() throws Exception {
+    void aRecordedClaimReportsSuccess() {
         MailData mail = unclaimedMailWithItems();
         when(mailService.getItemCount(mail)).thenReturn(1);
         when(mailService.claimAttachment(mail, player))
@@ -150,14 +126,31 @@ class MailboxGUIClaimTest {
 
         click(mail);
 
-        assertThat(messages()).anyMatch(m -> m.contains("[claim_success]"));
+        assertThat(messages()).anyMatch(m ->
+                m.contains(text("mail.claim.success", com.ultikits.ultitools.text.Arg.number("count", 1))));
+    }
+
+    /** Wires a real MailService over the mocked storage for the deferred-command tests. */
+    private MailService realService(UltiToolsPlugin plugin) throws Exception {
+        return realService(plugin, new TestScheduler());
+    }
+
+    private MailService realService(UltiToolsPlugin plugin, Scheduler scheduler) throws Exception {
+        MailService service = new MailService();
+        TestHelper.injectField(service, "plugin", plugin);
+        TestHelper.injectField(service, "config", new MailConfig());
+        TestHelper.injectField(service, "messages", TestMessages.forCode("en"));
+        TestHelper.injectField(service, "scheduler", scheduler);
+        TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
+        service.init();
+        return service;
     }
 
     /**
      * After a refused marker write the reader is told nothing ran and to read the mail again - which
      * has to be true in the GUI as well. So this drives a real {@link MailService} over a storage
      * stub and a player that records the commands it runs, and reads the commands that ran and the
-     * mail's own flag: the first click's marker write fails, the second succeeds, a third click must
+     * mail's own flag: the first click's marker write fails, the second succeeds; a third click must
      * not run anything again.
      */
     @Test
@@ -188,30 +181,19 @@ class MailboxGUIClaimTest {
             return 1;
         }).when(operator).updateCounted(any(MailData.class));
         when(plugin.getDataOperator(any())).thenReturn((DataOperator) operator);
-        MailService service = new MailService();
-        TestHelper.injectField(service, "plugin", plugin);
-        TestHelper.injectField(service, "config", new MailConfig());
-        service.init();
-        // init() looks the framework plugin up by name, which a MockBukkit server does not have; the
-        // scheduler needs a plugin to run the deferred commands for.
-        TestHelper.injectField(service, "bukkitPlugin", server.getPluginManager().getPlugins()[0]);
-        MailboxGUI page = new MailboxGUI(reader, service, plugin);
-        injectInventory(page);
-        Method handler = MailboxGUI.class.getDeclaredMethod("handleMailClick", MailData.class);
-        handler.setAccessible(true); // NOPMD - the click handler is private; a click reaches it the same way
+        MailService service = realService(plugin);
+        MailboxGUI page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         MailData mail = new MailData();
         mail.setId("mail-10");
         mail.setRead(false);
         mail.setCommands("[\"give %player% diamond 1\"]");
 
-        handler.invoke(page, mail);
-        server.getScheduler().performOneTick();
+        page.handleMailClick(mail);
         assertThat(ran).isEmpty();
         assertThat(mail.isCommandsExecuted()).isFalse();
         markerWritesFail[0] = false;
-        handler.invoke(page, mail);
-        handler.invoke(page, mail);
-        server.getScheduler().performOneTick();
+        page.handleMailClick(mail);
+        page.handleMailClick(mail);
 
         assertThat(ran).containsExactly("give commandreader diamond 1");
         assertThat(mail.isCommandsExecuted()).isTrue();
@@ -226,7 +208,6 @@ class MailboxGUIClaimTest {
         final List<Boolean> ranInsideClick = new ArrayList<>();
         final boolean[] insideClick = {false};
         final MailboxGUI page;
-        final Method handler;
 
         @SuppressWarnings("unchecked")
         ClickRig() throws Exception {
@@ -248,26 +229,32 @@ class MailboxGUIClaimTest {
             when(operator.query()).thenReturn(query);
             when(operator.updateCounted(any(MailData.class))).thenReturn(1);
             when(plugin.getDataOperator(any())).thenReturn((DataOperator) operator);
-            MailService service = new MailService();
-            TestHelper.injectField(service, "plugin", plugin);
-            TestHelper.injectField(service, "config", new MailConfig());
-            service.init();
-            TestHelper.injectField(service, "bukkitPlugin", server.getPluginManager().getPlugins()[0]);
-            page = new MailboxGUI(reader, service, plugin);
-            injectInventory(page);
-            handler = MailboxGUI.class.getDeclaredMethod("handleMailClick", MailData.class);
-            handler.setAccessible(true); // NOPMD - the click handler is private; a click reaches it the same way
+            // The SERVICE's scheduler records what the click deferred instead of running it inline
+            // (7.x: the deferral lives in MailService#executeMailCommandsDeferred), so the
+            // "not inside the click" claim is observable.
+            TestScheduler deferring = new TestScheduler();
+            deferring.entityOverride = task -> deferred = task;
+            MailService service = realService(plugin, deferring);
+            page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         }
 
-        void click(MailData mail) throws Exception {
+        void click(MailData mail) {
             insideClick[0] = true;
             try {
-                handler.invoke(page, mail);
+                page.handleMailClick(mail);
             } finally {
                 insideClick[0] = false;
             }
         }
+
+        void runDeferred() {
+            deferred.run();
+            deferred = null;
+        }
     }
+
+    /** The single task the deferring scheduler stored, to be run by hand. */
+    private static Runnable deferred;
 
     private static MailData mailWithCommands(String id, String commandsJson) {
         MailData mail = new MailData();
@@ -278,8 +265,8 @@ class MailboxGUIClaimTest {
     }
 
     @Test
-    @DisplayName("a mail's attached commands do not run inside the click handler: they run on the next tick, in order, after the click (UltiMail#43)")
-    void commandsRunOnTheNextTickNotInsideTheClick() throws Exception {
+    @DisplayName("a mail's attached commands do not run inside the click handler: they are deferred off the click (UltiMail#43)")
+    void commandsAreDeferredOutOfTheClick() throws Exception {
         ClickRig rig = new ClickRig();
         MailData mail = mailWithCommands("mail-11", "[\"first %player%\",\"second\",\"third\"]");
 
@@ -288,23 +275,22 @@ class MailboxGUIClaimTest {
         assertThat(rig.ran).as("nothing runs while the click event is being handled").isEmpty();
         assertThat(mail.isCommandsExecuted()).as("the executed marker is written in the click, before any command runs").isTrue();
 
-        server.getScheduler().performOneTick();
+        rig.runDeferred();
 
         assertThat(rig.ran).containsExactly("first clickreader", "second", "third");
         assertThat(rig.ranInsideClick).as("every command ran after the click returned").containsOnly(false);
     }
 
     @Test
-    @DisplayName("control: a second click on the same mail runs nothing again, before or after the tick")
+    @DisplayName("control: a second click on the same mail runs nothing again")
     void aSecondClickRunsNothingAgain() throws Exception {
         ClickRig rig = new ClickRig();
         MailData mail = mailWithCommands("mail-12", "[\"once\"]");
 
         rig.click(mail);
         rig.click(mail);
-        server.getScheduler().performOneTick();
+        rig.runDeferred();
         rig.click(mail);
-        server.getScheduler().performOneTick();
 
         assertThat(rig.ran).containsExactly("once");
     }

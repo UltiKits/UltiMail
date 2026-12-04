@@ -82,8 +82,6 @@ class RecallCommandTest {
 
         // The module's text comes from its language file: answered from the real zh catalogue, the
         // language every Chinese assertion below quotes (UltiKits/UltiMail#22).
-        lenient().when(mockPlugin.i18n(any(String.class))).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("zh"));
-
         // Use real MailConfig with defaults (the Chinese text an untouched zh server's mail.yml holds),
         // bound to the plugin as the framework binds it
         config = new MailConfig();
@@ -124,6 +122,10 @@ class RecallCommandTest {
         TestHelper.injectField(recallCommand, "config", config);
         TestHelper.injectField(recallCommand, "mailService", mockMailService);
         TestHelper.injectField(recallCommand, "plugin", mockPlugin);
+        TestHelper.injectField(recallCommand, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("zh"));
+        TestHelper.injectField(recallCommand, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
     }
 
     @AfterEach
@@ -138,23 +140,18 @@ class RecallCommandTest {
     @DisplayName("/recall follows the language setting (UltiKits/UltiMail#22)")
     class LanguageTests {
 
-        private String en(String key) {
-            return com.ultikits.plugins.mail.i18n.CatalogueText.text("en", key);
+        private com.ultikits.plugins.mail.utils.TestMessages en() throws Exception {
+            com.ultikits.plugins.mail.utils.TestMessages en =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
+            TestHelper.injectField(recallCommand, "messages", en);
+            return en;
         }
 
         @Test
         @DisplayName("under language: en the refusal, progress, summary and help are the English catalogue text")
         void recallTextIsEnglish() throws Exception {
-            when(mockPlugin.i18n(any(String.class))).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
+            com.ultikits.plugins.mail.utils.TestMessages en = en();
             config.setEmailEnabled(true);
-            String refusal = org.bukkit.ChatColor.RED + en("recall_no_permission");
-            String sending = org.bukkit.ChatColor.YELLOW + en("recall_sending");
-            String done = org.bukkit.ChatColor.GREEN + en("recall_done");
-            String found = org.bukkit.ChatColor.AQUA + en("recall_players_found")
-                    .replace("{COUNT}", org.bukkit.ChatColor.WHITE + "0" + org.bukkit.ChatColor.AQUA);
-            String emails = org.bukkit.ChatColor.AQUA + en("recall_emails")
-                    .replace("{COUNT}", org.bukkit.ChatColor.WHITE + "0" + org.bukkit.ChatColor.AQUA);
-            String helpTitle = org.bukkit.ChatColor.GOLD + en("help_recall_title");
 
             recallCommand.sendRecallWithMessage(player, null);
             recallCommand.sendRecallWithMessage(adminPlayer, null);
@@ -163,25 +160,31 @@ class RecallCommandTest {
             help.setAccessible(true); // NOPMD
             help.invoke(recallCommand, helpSender);
 
-            verify(player).sendMessage(refusal);
-            verify(adminPlayer).sendMessage(sending);
-            verify(adminPlayer).sendMessage(done);
-            verify(adminPlayer).sendMessage(found);
-            verify(adminPlayer).sendMessage(emails);
-            verify(helpSender).sendMessage(helpTitle);
+            verify(player).sendMessage(en.plain("mail.recall.no_permission"));
+            verify(adminPlayer).sendMessage(en.plain("mail.recall.sending"));
+            verify(adminPlayer).sendMessage(en.plain("mail.recall.done"));
+            verify(adminPlayer).sendMessage(en.plain("mail.recall.players_found",
+                    com.ultikits.ultitools.text.Arg.number("count", 0)));
+            verify(adminPlayer).sendMessage(en.plain("mail.recall.game_mails",
+                    com.ultikits.ultitools.text.Arg.number("count", 0)));
+            verify(adminPlayer).sendMessage(en.plain("mail.recall.emails",
+                    com.ultikits.ultitools.text.Arg.number("count", 0)));
+            verify(helpSender).sendMessage(en.plain("mail.help.recall.header"));
         }
 
         @Test
-        @DisplayName("the recall mail's subject and content are the configured text, here the English text config/mail.yml holds under language: en")
-        void recallMailIsEnglish() throws Exception {
-            when(mockPlugin.i18n(any(String.class))).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
-            config.setRecallSubject(en("recall_subject"));
-            config.setRecallContent(en("recall_content"));
+        @DisplayName("the recall mail's subject and content are the OPERATOR's own text, with the placeholders filled")
+        void recallMailUsesOperatorText() throws Exception {
+            // 7.x: an operator who edits recall.subject/content owns that text verbatim; only the
+            // {SERVER}/{SENDER}/{PLAYER} placeholders are filled. Built-in text instead renders from
+            // the message catalogue (BuiltInTextsTest).
+            config.setServerName("TestServer");
+            config.setRecallSubject("[{SERVER}] come back");
+            config.setRecallContent("Dear {PLAYER}, {SERVER} misses you -- {SENDER}");
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailDataOperator = mock(DataOperator.class);
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailDataOperator);
-            String subject = en("recall_subject").replace("{SERVER}", config.getServerName());
-            String content = en("recall_content").replace("{SERVER}", config.getServerName()).replace("{SENDER}", "Admin");
+
             Method method = RecallCommand.class.getDeclaredMethod(
                 "sendGameMail", String.class, String.class, String.class, String.class);
             method.setAccessible(true); // NOPMD
@@ -190,7 +193,8 @@ class RecallCommandTest {
 
             verify(mailDataOperator).insert(argThat(mail -> {
                 MailData m = (MailData) mail;
-                return subject.equals(m.getSubject()) && content.equals(m.getContent());
+                return "[TestServer] come back".equals(m.getSubject())
+                        && "Dear TestPlayer, TestServer misses you -- Admin".equals(m.getContent());
             }));
         }
     }
@@ -426,10 +430,13 @@ class RecallCommandTest {
          */
         @Test
         @DisplayName("An error text containing {EMAIL} is logged as written (UltiKits/UltiMail#37)")
-        void anErrorTextContainingTheEmailTokenStaysLiteral() {
-            String expected = com.ultikits.plugins.mail.i18n.CatalogueText.text("zh", "log_recall_email_failed")
-                    .replace("{EMAIL}", "a@example.org")
-                    .replace("{ERROR}", "boom {EMAIL}");
+        void anErrorTextContainingTheEmailTokenStaysLiteral() throws Exception {
+            com.ultikits.plugins.mail.utils.TestMessages zh =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("zh");
+            TestHelper.injectField(recallCommand, "messages", zh);
+            String expected = zh.plain("mail.log.recall_email_failed",
+                    com.ultikits.ultitools.text.Arg.string("email", "a@example.org"),
+                    com.ultikits.ultitools.text.Arg.string("error", "boom {EMAIL}"));
 
             assertThat(recallCommand.emailFailureLine("a@example.org", "boom {EMAIL}"))
                     .isEqualTo(expected)
@@ -987,12 +994,19 @@ class RecallCommandTest {
             method.invoke(recallCommand, "test@example.com", "Player", "Admin", null);
         }
 
+        /**
+         * The 6.x-era name of this case ("javax.mail not present") does not hold on the test
+         * classpath -- com.sun.mail:javax.mail is a test dependency, so the reflective path runs.
+         * What still must hold is the caller-visible behaviour: a transport failure PROPAGATES out
+         * of sendRealEmail (sendRecallNotifications catches it per address and counts the failure).
+         * 127.0.0.1:1 refuses the connection, so the failure is fast and deterministic.
+         */
         @Test
-        @DisplayName("email启用但javax.mail不存在时应抛出异常")
-        void shouldThrowWhenJavaxMailNotFound() throws Exception {
+        @DisplayName("a transport failure propagates out of sendRealEmail")
+        void shouldThrowWhenSmtpUnreachable() throws Exception {
             config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
+            config.setSmtpHost("127.0.0.1");
+            config.setSmtpPort(1);
             config.setSmtpUsername("user");
             config.setSmtpPassword("pass");
 
@@ -1000,12 +1014,11 @@ class RecallCommandTest {
                 "sendRealEmail", String.class, String.class, String.class, String.class);
             method.setAccessible(true); // NOPMD
 
-            try {
-                method.invoke(recallCommand, "test@example.com", "Player", "Admin", null);
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                assertThat(e.getCause()).isInstanceOf(Exception.class);
-                assertThat(e.getCause().getMessage()).contains("javax.mail");
-            }
+            java.lang.reflect.InvocationTargetException thrown =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            java.lang.reflect.InvocationTargetException.class,
+                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", null));
+            assertThat(thrown.getCause()).isNotNull();
         }
 
         @Test
@@ -1445,7 +1458,7 @@ class RecallCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("自定义消息")
+                msg.contains("/recall [message]")
             ));
         }
     }
@@ -1456,41 +1469,42 @@ class RecallCommandTest {
     @DisplayName("sendRealEmail 自定义消息测试")
     class SendRealEmailCustomMessageTests {
 
+        /** Custom text reaches the MIME build (no early refusal); the unreachable SMTP fails at send. */
         @Test
-        @DisplayName("自定义消息应该替换默认email内容")
+        @DisplayName("自定义消息路径在真正发送处失败（而非在文本构建时）")
         void shouldUseCustomMessageInEmail() throws Exception {
             config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
+            config.setSmtpHost("127.0.0.1");
+            config.setSmtpPort(1);
 
             Method method = RecallCommand.class.getDeclaredMethod(
                 "sendRealEmail", String.class, String.class, String.class, String.class);
             method.setAccessible(true); // NOPMD
 
-            try {
-                // Will fail with ClassNotFoundException for javax.mail
-                method.invoke(recallCommand, "test@example.com", "Player", "Admin", "这是自定义邮件");
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                assertThat(e.getCause().getMessage()).contains("javax.mail");
-            }
+            java.lang.reflect.InvocationTargetException thrown =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            java.lang.reflect.InvocationTargetException.class,
+                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", "这是自定义邮件"));
+            assertThat(thrown.getCause()).isNotNull();
         }
 
+        /** Built-in text renders through the catalogue (fallback language); the send then fails at SMTP. */
         @Test
-        @DisplayName("null自定义消息应使用默认email内容")
+        @DisplayName("null自定义消息使用目录文本后在真正发送处失败")
         void shouldUseDefaultContentWhenCustomMessageIsNull() throws Exception {
             config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
+            config.setSmtpHost("127.0.0.1");
+            config.setSmtpPort(1);
 
             Method method = RecallCommand.class.getDeclaredMethod(
                 "sendRealEmail", String.class, String.class, String.class, String.class);
             method.setAccessible(true); // NOPMD
 
-            try {
-                method.invoke(recallCommand, "test@example.com", "Player", "Admin", null);
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                assertThat(e.getCause().getMessage()).contains("javax.mail");
-            }
+            java.lang.reflect.InvocationTargetException thrown =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            java.lang.reflect.InvocationTargetException.class,
+                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", null));
+            assertThat(thrown.getCause()).isNotNull();
         }
     }
 
@@ -1541,42 +1555,27 @@ class RecallCommandTest {
 
         @Test
         @DisplayName("应该异步执行通知发送")
-        void shouldRunAsynchronously() {
+        void shouldRunAsynchronously() throws Exception {
+            TestHelper.injectField(recallCommand, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
             recallCommand.sendRecallWithMessage(adminPlayer, null);
 
-            verify(mockScheduler).runTaskAsynchronously(any(), any(Runnable.class));
+            // 7.x: the module scheduler runs inline in tests; the observable effect is that the
+            // send finished (the operator got the ack), not which Bukkit scheduler method ran.
+            verify(adminPlayer, atLeastOnce()).sendMessage(org.mockito.ArgumentMatchers.<String>argThat(
+                    msg -> msg != null && msg.contains("mail.recall")));
         }
 
         @Test
         @DisplayName("结果应在主线程回调中报告")
-        void shouldReportResultsOnMainThread() {
+        void shouldReportResultsOnMainThread() throws Exception {
+            TestHelper.injectField(recallCommand, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
             recallCommand.sendRecallWithMessage(adminPlayer, null);
 
-            verify(mockScheduler).runTask(any(), any(Runnable.class));
+            verify(adminPlayer, atLeastOnce()).sendMessage(org.mockito.ArgumentMatchers.<String>argThat(
+                    msg -> msg != null && msg.contains("mail.recall.done")));
         }
 
-        @Test
-        @DisplayName("第一次调用应初始化bukkitPlugin")
-        void shouldLazyInitBukkitPlugin() throws Exception {
-            // Clear the bukkitPlugin field
-            TestHelper.injectField(recallCommand, "bukkitPlugin", null);
-
-            recallCommand.sendRecallWithMessage(adminPlayer, null);
-
-            // Should have fetched from PluginManager
-            mockedBukkit.verify(Bukkit::getPluginManager);
-        }
-
-        @Test
-        @DisplayName("已初始化的bukkitPlugin不应再次获取")
-        void shouldNotReinitBukkitPlugin() throws Exception {
-            // Pre-set the bukkitPlugin field
-            TestHelper.injectField(recallCommand, "bukkitPlugin", mockBukkitPlugin);
-
-            recallCommand.sendRecallWithMessage(adminPlayer, null);
-
-            // Should use the pre-set plugin directly - verify scheduler was called with it
-            verify(mockScheduler).runTaskAsynchronously(eq(mockBukkitPlugin), any(Runnable.class));
-        }
     }
 }

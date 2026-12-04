@@ -69,7 +69,11 @@ class MailCommandTest {
 
         // Create command with mock mailService and inject plugin
         mailCommand = new MailCommand(mockMailService);
-        TestHelper.injectField(mailCommand, "plugin", mockPlugin);
+        TestHelper.injectField(mailCommand, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(mailCommand, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(mailCommand, "ui", mock(com.ultikits.ultitools.ui.UiService.class));
     }
 
     @AfterEach
@@ -91,7 +95,7 @@ class MailCommandTest {
             mailCommand.inbox(player);
 
             // Should send yellow (empty) message
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[inbox_empty]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.inbox.empty]")));
         }
 
         @Test
@@ -118,7 +122,7 @@ class MailCommandTest {
             mailCommand.inbox(player);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[inbox_status_read]")
+                msg.contains("[mail.inbox.status.read]")
             ));
         }
 
@@ -132,7 +136,7 @@ class MailCommandTest {
             mailCommand.inbox(player);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[inbox_status_unread]")
+                msg.contains("[mail.inbox.status.unread]")
             ));
         }
 
@@ -149,7 +153,7 @@ class MailCommandTest {
             mailCommand.inbox(player);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[inbox_status_has_items]")
+                msg.contains("[mail.inbox.status.has_items]")
             ));
         }
 
@@ -166,7 +170,7 @@ class MailCommandTest {
             mailCommand.inbox(player);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[inbox_status_claimed]")
+                msg.contains("[mail.inbox.status.claimed]")
             ));
         }
 
@@ -180,7 +184,7 @@ class MailCommandTest {
 
             mailCommand.inbox(player);
 
-            // Title should contain count (i18n returns [inbox_title] and replace {0} with 2)
+            // Title should contain count (i18n returns [mail.inbox.header] and replace {0} with 2)
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
                 msg.contains("2")
             ));
@@ -200,7 +204,7 @@ class MailCommandTest {
 
             mailCommand.sent(player);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[sentbox_empty]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.sent.empty]")));
         }
 
         @Test
@@ -262,7 +266,7 @@ class MailCommandTest {
 
             mailCommand.readByIndex(player, 5);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -274,7 +278,7 @@ class MailCommandTest {
 
             mailCommand.readByIndex(player, 0);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -286,7 +290,7 @@ class MailCommandTest {
 
             mailCommand.readByIndex(player, -1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -377,7 +381,7 @@ class MailCommandTest {
             mailCommand.readByIndex(player, 1);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[mail_detail_items_hint]")
+                msg.contains("[mail.detail.items_hint]")
             ));
         }
 
@@ -394,7 +398,7 @@ class MailCommandTest {
             mailCommand.readByIndex(player, 1);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[mail_detail_items_claimed]")
+                msg.contains("[mail.detail.items_claimed]")
             ));
         }
     }
@@ -412,7 +416,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -427,7 +431,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[claim_already_claimed]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.already_claimed]")));
         }
 
         @Test
@@ -441,7 +445,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[claim_no_items]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.no_items]")));
         }
 
         @Test
@@ -465,7 +469,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[claim_inventory_full]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.inventory_full]")));
         }
 
         @Test
@@ -488,7 +492,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[claim_success]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.success]")));
         }
 
         /** An attachment that cannot be read has nothing to hand over, and says so. */
@@ -509,8 +513,8 @@ class MailCommandTest {
 
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
             verify(player, atLeastOnce()).sendMessage(told.capture());
-            assertThat(told.getAllValues()).anyMatch(m -> m.contains("[claim_no_items]"));
-            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[claim_success]"));
+            assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.no_items]"));
+            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
         }
 
         /**
@@ -534,8 +538,8 @@ class MailCommandTest {
 
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
             verify(player, atLeastOnce()).sendMessage(told.capture());
-            assertThat(told.getAllValues()).anyMatch(m -> m.contains("[claim_not_recorded]"));
-            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[claim_success]"));
+            assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.not_recorded]"));
+            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
         }
     }
 
@@ -552,7 +556,7 @@ class MailCommandTest {
 
             mailCommand.delete(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -567,7 +571,7 @@ class MailCommandTest {
 
             mailCommand.delete(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_claim_first]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.claim_first]")));
             verify(mockMailService, never()).recordDeletion(any(), any());
         }
 
@@ -583,7 +587,7 @@ class MailCommandTest {
             mailCommand.delete(player, 1);
 
             verify(mockMailService).recordDeletion(mail, playerUuid);
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_success]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.success]")));
         }
 
         @Test
@@ -600,7 +604,7 @@ class MailCommandTest {
             mailCommand.delete(player, 1);
 
             verify(mockMailService).recordDeletion(mail, playerUuid);
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_success]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.success]")));
         }
     }
 
@@ -649,8 +653,8 @@ class MailCommandTest {
 
             mailCommand.delete(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_not_recorded]")));
-            verify(player, never()).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_success]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.not_recorded]")));
+            verify(player, never()).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.success]")));
         }
 
         @Test
@@ -660,8 +664,8 @@ class MailCommandTest {
 
             mailCommand.deleteAll(player);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_all_success]") && msg.contains("(2)")));
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_batch_not_recorded]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.all_success]") && msg.contains("count=2")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.batch_not_recorded]")));
         }
 
         @Test
@@ -671,8 +675,8 @@ class MailCommandTest {
 
             mailCommand.deleteRead(player);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_read_success]") && msg.contains("(0)")));
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_batch_not_recorded]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.read_success]") && msg.contains("count=0")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.batch_not_recorded]")));
         }
 
         @Test
@@ -682,7 +686,7 @@ class MailCommandTest {
 
             mailCommand.deleteAll(player);
 
-            verify(player, never()).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[delete_batch_not_recorded]")));
+            verify(player, never()).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.batch_not_recorded]")));
         }
     }
 
@@ -738,25 +742,21 @@ class MailCommandTest {
         @DisplayName("under language: en the help lists /mail sentgui, and no line shows its command twice (UltiKits/UltiMail#21)")
         @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
         void helpListsSentguiOnce() throws Exception {
-            java.lang.reflect.Field pluginField = MailCommand.class.getDeclaredField("plugin");
-            pluginField.setAccessible(true);
-            UltiToolsPlugin mockPlugin = (UltiToolsPlugin) pluginField.get(mailCommand);
-            when(mockPlugin.i18n(anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
+            com.ultikits.plugins.mail.utils.TestMessages en =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
+            TestHelper.injectField(mailCommand, "messages", en);
             when(player.hasPermission("ultimail.admin.sendall")).thenReturn(true);
-            String sentgui = org.bukkit.ChatColor.YELLOW + "/mail sentgui" + org.bukkit.ChatColor.WHITE
-                    + " - Open sentbox GUI";
 
             mailCommand.help(player);
 
             ArgumentCaptor<String> lines = ArgumentCaptor.forClass(String.class);
             verify(player, atLeast(1)).sendMessage(lines.capture());
-            assertThat(lines.getAllValues()).contains(sentgui);
+            assertThat(lines.getAllValues()).contains(en.plain("mail.help.sentgui"));
             for (String line : lines.getAllValues()) {
-                String plain = org.bukkit.ChatColor.stripColor(line);
-                int dash = plain.indexOf(" - ");
+                int dash = line.indexOf(" - ");
                 if (dash > 0) {
-                    assertThat(plain.substring(dash + 3)).as("line %s", plain)
-                            .doesNotContain(plain.substring(0, dash));
+                    assertThat(line.substring(dash + 3)).as("line %s", line)
+                            .doesNotContain(line.substring(0, dash));
                 }
             }
         }
@@ -911,7 +911,7 @@ class MailCommandTest {
 
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[claim_inventory_full]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.inventory_full]")));
             verify(mockMailService, never()).claimAttachment(any(), any());
         }
     }
@@ -935,7 +935,7 @@ class MailCommandTest {
 
             // Should not contain items hints
             verify(player, never()).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[mail_detail_items_hint]") || msg.contains("[mail_detail_items_claimed]")
+                msg.contains("[mail.detail.items_hint]") || msg.contains("[mail.detail.items_claimed]")
             ));
         }
 
@@ -946,7 +946,7 @@ class MailCommandTest {
 
             mailCommand.readByIndex(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -988,7 +988,7 @@ class MailCommandTest {
             mailCommand.sent(player);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[inbox_status_read]")
+                msg.contains("[mail.sent.status.read]")
             ));
         }
 
@@ -1030,7 +1030,7 @@ class MailCommandTest {
 
             mailCommand.delete(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
 
         @Test
@@ -1042,7 +1042,7 @@ class MailCommandTest {
 
             mailCommand.delete(player, 2);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_invalid_index]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
         }
     }
 
@@ -1159,11 +1159,11 @@ class MailCommandTest {
 
         @SuppressWarnings("unchecked")
         private Consumer<ItemStack[]> onConfirmCallback() {
-            return (Consumer<ItemStack[]>) capturedArgs.get(3);
+            return (Consumer<ItemStack[]>) capturedArgs.get(5);
         }
 
         private Runnable onCancelCallback() {
-            return (Runnable) capturedArgs.get(4);
+            return (Runnable) capturedArgs.get(6);
         }
 
         @Test
@@ -1172,11 +1172,13 @@ class MailCommandTest {
             openAdminAttachmentSelector();
 
             ItemStack diamond = mock(ItemStack.class);
-            onConfirmCallback().accept(new ItemStack[]{diamond});
+            ItemStack[] items = {diamond};
+            when(mockMailService.trySendToAll(player, "广播内容", items)).thenReturn(true);
+            onConfirmCallback().accept(items);
 
-            verify(mockMailService).sendToAll(player, "广播内容", new ItemStack[]{diamond});
+            verify(mockMailService).trySendToAll(player, "广播内容", items);
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_attachment_added]")));
+                msg.contains("[mail.send.attachment_added]")));
         }
 
         @Test
@@ -1207,7 +1209,7 @@ class MailCommandTest {
             onCancelCallback().run();
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cancelled]")));
+                msg.contains("[mail.send.cancelled]")));
             verify(mockMailService, never()).sendToAll(any(), anyString(), any());
         }
     }

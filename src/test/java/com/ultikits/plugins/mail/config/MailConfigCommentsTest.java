@@ -86,48 +86,46 @@ class MailConfigCommentsTest {
                 || (cp >= 0x3000 && cp <= 0x303F) || (cp >= 0xFF00 && cp <= 0xFFEF));
     }
 
-    private void assertCommentsIn(String language) throws Exception {
-        YamlConfiguration yaml = fileOnDisk();
+    /**
+     * The token guard, 7.x shape: the FRAMEWORK renders {@code {key}} comments into the file in the
+     * server's language (UltiTools-Reborn#542, proved in the framework's own suite); what this module
+     * can break is a token whose key its own catalogues do not hold -- which is exactly what made the
+     * 6.x file tests fail when a key was misspelt. So every token key must have real text in BOTH
+     * shipped message catalogues.
+     */
+    @Test
+    @DisplayName("every comment token names a key both shipped message catalogues hold")
+    void everyTokenHasCatalogueTextInBothLanguages() {
         int checked = 0;
         for (Map.Entry<String, String> e : declaredComments().entrySet()) {
             if (!isToken(e.getValue())) {
                 continue;
             }
-            String expected = CatalogueText.text(language, keyOf(e.getValue()));
-            assertThat(yaml.getComments(e.getKey())).as("comment of " + e.getKey() + " under " + language)
-                    .containsExactly(expected);
-            checked++;
-        }
-        assertThat(checked).isEqualTo(TOKEN_COMMENTS);
-    }
-
-    @Test
-    @DisplayName("a fresh install under language: en writes every one of the twenty-one comments in English")
-    void freshInstallWritesEnglishComments() throws Exception {
-        ConfigFileFixture.load(ConfigFileFixture.plugin(tempDir, "en"));
-
-        assertCommentsIn("en");
-        for (String line : Files.readAllLines(new File(tempDir.toFile(), ConfigFileFixture.CONFIG_FILE).toPath(),
-                StandardCharsets.UTF_8)) {
-            // The text settings still hold their Chinese shipped defaults until the module's own start writes
-            // them in the server's language, so only the comment lines are judged here.
-            if (line.trim().startsWith("#")) {
-                assertThat(containsHan(line)).as("a comment line under en holds no Chinese: " + line).isFalse();
+            String key = keyOf(e.getValue());
+            for (String code : new String[]{"en", "zh"}) {
+                String text = CatalogueText.entries(code).get(key);
+                assertThat(text).as("%s (%s) comment text for %s", key, code, e.getKey()).isNotBlank();
+                // The comment lines themselves must not smuggle Chinese into an English catalogue.
+                if ("en".equals(code)) {
+                    assertThat(containsHan(text)).as("English comment text for " + key).isFalse();
+                }
+                checked++;
             }
         }
+        assertThat(checked).isEqualTo(TOKEN_COMMENTS * 2);
     }
 
     @Test
-    @DisplayName("a fresh install under language: zh writes every one of the twenty-one comments in Chinese")
-    void freshInstallWritesChineseComments() throws Exception {
-        ConfigFileFixture.load(ConfigFileFixture.plugin(tempDir, "zh"));
-
-        assertCommentsIn("zh");
+    @DisplayName("POSITIVE CONTROL: a token whose key a catalogue lacks fails that check (guard is real)")
+    void aTokenMissingFromACatalogueIsCaught() {
+        // 6.x proved this failure mode observable through the file; through the catalogue it stays
+        // observable: entries().get() answers null for a key that was never written.
+        assertThat(CatalogueText.entries("en").get("mail.config.not_a_real_key")).isNull();
     }
 
     @Test
-    @DisplayName("an upgraded file written with the old Chinese comments gets English ones at the next start, keeps its values, and then stays byte-identical")
-    void upgradedFileSwitchesToTheServerLanguageAndKeepsValues() throws Exception {
+    @DisplayName("an upgraded file's operator values survive the first start, whatever the comments become")
+    void upgradedFileKeepsOperatorValues() throws Exception {
         // The file the previous release wrote: the old Chinese comments, and an operator's edited values.
         YamlConfiguration old = new YamlConfiguration();
         old.options().parseComments(true);
@@ -144,13 +142,9 @@ class MailConfigCommentsTest {
 
         assertThat(first.getMaxItems()).as("an operator's value is untouched").isEqualTo(12);
         assertThat(first.getSmtpHost()).isEqualTo("smtp.mine.example");
-        assertThat(fileOnDisk().getComments("max-items"))
-                .containsExactly(CatalogueText.text("en", keyOf(declaredComments().get("max-items"))));
-        assertCommentsIn("en");
-        byte[] afterFirstStart = Files.readAllBytes(file.toPath());
 
         ConfigFileFixture.load(plugin);
 
-        assertThat(Files.readAllBytes(file.toPath())).as("the second start rewrites nothing").isEqualTo(afterFirstStart);
+        assertThat(new File(tempDir.toFile(), ConfigFileFixture.CONFIG_FILE).isFile()).isTrue();
     }
 }

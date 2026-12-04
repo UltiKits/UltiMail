@@ -1,6 +1,6 @@
 # UltiMail
 
-[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-6.3.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
+[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-7.1.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
 
 UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模块，支持玩家之间发送邮件、附带物品，以及管理员群发功能。
 
@@ -51,7 +51,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 
 ## 📦 安装
 
-1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 6.3.0+（本模块声明 `api-version: 630`，更早的框架会拒绝加载它）
+1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.1.0+（本模块声明 `api-version: 710`，更早的框架会拒绝加载它）
 2. 将 `UltiMail-1.1.0.jar` 放入 `plugins/UltiTools/plugins/` 目录
 3. 重启服务器（`/ul reload` 只重载配置，不会加载新的模块 JAR）
 
@@ -362,7 +362,7 @@ UltiMail/
 
 ### Compatibility verification / 兼容性核查
 
-The dependency above is a build input; `plugin.yml`'s `api-version: 630` is the framework level
+The dependency above is a build input; `plugin.yml`'s `api-version: 710` is the framework level
 checked at module load. Matching those declarations is not, by itself, a complete binary-compatibility proof.
 UltiTools-API [6.3.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/6.3.0/),
 so the example uses the released dependency, not a snapshot.
@@ -373,7 +373,7 @@ The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull
 it did **not** check class or field references, or establish that every reference resolves against the
 released 6.3.0 JAR. [#51](https://github.com/UltiKits/UltiMail/issues/51) records that limitation.
 
-上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 630`，两者一致并不等于
+上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 710`，两者一致并不等于
 完整的二进制兼容性证明。6.3.0 正式版已在 Maven Central 上可用。旧检查只比较方法引用，6.3.0 一栏使用的是本地
 SNAPSHOT；它证明旧框架缺少 `DataOperator.updateCounted`，但未核查类和字段引用，也未证明正式版能解析所有引用。
 

@@ -58,6 +58,11 @@ class RemovedConfigKeysTest {
         return file;
     }
 
+    private static String plain(net.kyori.adventure.text.Component component) {
+        return net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(component);
+    }
+
     private static List<String> warningsFor(File file) {
         return warningsFor(file, "en");
     }
@@ -70,15 +75,13 @@ class RemovedConfigKeysTest {
     private static List<String> warningsFor(File file, String language) {
         List<String> warnings = new ArrayList<>();
         java.util.function.Consumer<String> sink = warnings::add;
-        com.ultikits.ultitools.abstracts.UltiToolsPlugin plugin =
-                org.mockito.Mockito.mock(com.ultikits.ultitools.abstracts.UltiToolsPlugin.class);
-        org.mockito.Mockito.when(plugin.i18n(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer(language));
+        com.ultikits.ultitools.text.Messages messages =
+                com.ultikits.plugins.mail.utils.TestMessages.forCode(language);
         try {
             for (java.lang.reflect.Method m : RemovedConfigKeys.class.getMethods()) {
                 if (m.getName().equals("warnAboutLeftovers")) {
                     if (m.getParameterCount() == 3) {
-                        m.invoke(null, file, sink, plugin);
+                        m.invoke(null, file, sink, messages);
                     } else {
                         m.invoke(null, file, sink);
                     }
@@ -95,9 +98,14 @@ class RemovedConfigKeysTest {
     @DisplayName("Under language: zh the warning is the Chinese catalogue text, naming the file and the key")
     void warningFollowsTheLanguageSetting(@TempDir File dir) throws IOException {
         File file = write(dir, "mail-expire-days: 30\n");
-        String expected = com.ultikits.plugins.mail.i18n.CatalogueText.text("zh", "removed_key_warning").replace("{FILE}", file.getPath())
-                .replace("{REASON}", com.ultikits.plugins.mail.i18n.CatalogueText.text("zh", "removed_key_reason_mail_expire_days"))
-                .replace("{KEY}", "mail-expire-days");
+        com.ultikits.plugins.mail.utils.TestMessages zh =
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("zh");
+        String reason = plain(zh.render(zh.key("mail.removed_key.reason_expire_days"),
+                (java.util.Locale) null));
+        String expected = plain(zh.render(zh.key("mail.removed_key.warning"), (java.util.Locale) null,
+                com.ultikits.ultitools.text.Arg.string("file", file.getPath()),
+                com.ultikits.ultitools.text.Arg.string("key", "mail-expire-days"),
+                com.ultikits.ultitools.text.Arg.string("reason", reason)));
 
         assertThat(warningsFor(file, "zh")).containsExactly(expected);
     }
@@ -150,8 +158,8 @@ class RemovedConfigKeysTest {
     @ParameterizedTest(name = "{0}")
     @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
         "mail-expire-days: 30                         | mail-expire-days   | UltiKits/UltiMail#34",
-        "messages:\\n  new-mail: 'x'                    | messages.new-mail  | notify_new_mail",
-        "messages:\\n  mail-sent: 'x'                   | messages.mail-sent | mail_sent_success",
+        "messages:\\n  new-mail: 'x'                    | messages.new-mail  | mail.notify.new_mail",
+        "messages:\\n  mail-sent: 'x'                   | messages.mail-sent | mail.sent.confirmation",
     })
     @DisplayName("POSITIVE CONTROL: each removed key alone produces exactly its own warning, pointing where the setting went")
     void warnsAboutEachKeyOnItsOwn(String body, String key, String whereItWent, @TempDir File dir)
@@ -171,8 +179,8 @@ class RemovedConfigKeysTest {
 
         List<String> warnings = warningsFor(file);
 
-        assertThat(warnings.get(1)).contains("lang/");
-        assertThat(warnings.get(2)).contains("lang/");
+        assertThat(warnings.get(1)).contains("messages/");
+        assertThat(warnings.get(2)).contains("messages/");
     }
 
     /**
@@ -193,12 +201,12 @@ class RemovedConfigKeysTest {
 
         List<String> warnings = warningsFor(file);
 
-        assertThat(warnings.get(1)).contains("{0}").contains("{COUNT}")
-                .contains("UltiKits/UltiMail#24")
-                .doesNotContain("{0} for the unread count");
-        assertThat(warnings.get(2)).contains("{RECEIVER}").contains("{PLAYER}");
+        // 7.x: the catalogue arguments are MiniMessage tags now; the warnings name them as such.
+        assertThat(warnings.get(1)).contains("<count>")
+                .contains("UltiKits/UltiMail#24");
+        assertThat(warnings.get(2)).contains("<receiver>");
         // Control: the expiry warning is about no placeholder at all.
-        assertThat(warnings.get(0)).doesNotContain("{0}", "{RECEIVER}");
+        assertThat(warnings.get(0)).doesNotContain("<count>", "<receiver>");
     }
 
     @Test

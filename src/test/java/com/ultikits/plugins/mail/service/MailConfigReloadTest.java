@@ -68,20 +68,23 @@ class MailConfigReloadTest {
         MailService service = new MailService();
         setField(service, "config", config);
         setField(service, "plugin", TestHelper.mockUltiToolsPlugin());
+        setField(service, "messages", com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        setField(service, "scheduler", new com.ultikits.plugins.mail.utils.TestScheduler());
+        setField(service, "clock", java.time.Clock.systemUTC());
 
         Player sender = mock(Player.class);
         when(sender.getUniqueId()).thenReturn(UUID.randomUUID());
         String tooLongContent = repeat('x', 51);
 
         assertThat(service.sendMail(sender, "Receiver", SUBJECT, tooLongContent, null)).isFalse();
-        verify(sender).sendRawMessage(contains("[send_content_too_long]"));
-        verify(sender, never()).sendRawMessage(contains("[send_subject_too_long]"));
+        verify(sender).sendRawMessage(contains("[mail.send.content_too_long]"));
+        verify(sender, never()).sendRawMessage(contains("[mail.send.subject_too_long]"));
 
         write(configFile, "max-subject-length: 10\nmax-content-length: 50\n");
         config.init(configPlugin);
 
         assertThat(service.sendMail(sender, "Receiver", SUBJECT, tooLongContent, null)).isFalse();
-        verify(sender).sendRawMessage(contains("[send_subject_too_long]"));
+        verify(sender).sendRawMessage(contains("[mail.send.subject_too_long]"));
     }
 
     private static String repeat(char c, int count) {
