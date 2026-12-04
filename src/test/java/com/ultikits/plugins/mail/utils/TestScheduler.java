@@ -37,6 +37,13 @@ public final class TestScheduler implements Scheduler {
      */
     public java.util.function.Consumer<Runnable> entityOverride;
 
+    /**
+     * When set, tasks submitted through {@link #global} are handed here instead of running inline.
+     * A test models the real lane's property — a global tick task runs whether or not any player
+     * is online — by capturing the task and running it after the simulated quit.
+     */
+    public java.util.function.Consumer<Runnable> globalOverride;
+
     private final TaskContext inline = new TaskContext() {
         @Override
         public TaskHandle run(Runnable task) {
@@ -82,7 +89,50 @@ public final class TestScheduler implements Scheduler {
 
     @Override
     public TaskContext global() {
-        return inline;
+        if (globalOverride == null) {
+            return inline;
+        }
+        return wrapping(globalOverride);
+    }
+
+    private TaskContext wrapping(java.util.function.Consumer<Runnable> sink) {
+        return new TaskContext() {
+            @Override
+            public TaskHandle run(Runnable task) {
+                sink.accept(task);
+                return done();
+            }
+
+            @Override
+            public TaskHandle runLater(Duration delay, Runnable task) {
+                laterDelays.add(delay);
+                sink.accept(task);
+                return done();
+            }
+
+            @Override
+            public TaskHandle runRepeating(Duration delay, Duration period,
+                                           Consumer<? super TaskHandle> task) {
+                repeating.add(new Duration[]{delay, period});
+                task.accept(done());
+                return done();
+            }
+
+            @Override
+            public <T> CompletableFuture<T> supply(Supplier<? extends T> supplier) {
+                return CompletableFuture.completedFuture(supplier.get());
+            }
+
+            @Override
+            public boolean isCurrentThread() {
+                return true;
+            }
+
+            @Override
+            public void execute(Runnable task) {
+                sink.accept(task);
+            }
+        };
     }
 
     @Override

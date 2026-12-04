@@ -244,6 +244,104 @@ class AttachmentSelectorPageTest {
 
             assertThat(countType(player.getInventory(), Material.STONE)).isZero();
         }
+
+        @Test
+        @DisplayName("quitting with an unconfirmed open selector returns the items inside the quit event (P1-2)")
+        void quitReturnsItemsInsideTheQuitEvent() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 2), item(Material.DIRT, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            // The quit listener runs within PlayerQuitEvent, while Paper's save of the quitting
+            // player is still ahead (75 review P1-2); the framework's own close callback only
+            // completes on a LATER tick, simulated by the deferred guiClosed() below.
+            new com.ultikits.plugins.mail.listener.AttachmentSelectorQuitListener()
+                    .onPlayerQuit(new org.bukkit.event.player.PlayerQuitEvent(player, "bye"));
+
+            assertThat(handed.get()).isNull();
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(2);
+            assertThat(countType(player.getInventory(), Material.DIRT)).isEqualTo(1);
+
+            // The framework's later close must not return the same items a second time.
+            page.guiClosed();
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(2);
+            assertThat(countType(player.getInventory(), Material.DIRT)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("quitting after a confirm hands nothing back and does not duplicate the send")
+        void quitAfterConfirmReturnsNothing() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            page.confirm(session);
+            new com.ultikits.plugins.mail.listener.AttachmentSelectorQuitListener()
+                    .onPlayerQuit(new org.bukkit.event.player.PlayerQuitEvent(player, "bye"));
+            page.guiClosed();
+
+            assertThat(handed.get()).hasSize(1); // the mail took the selection
+            assertThat(countType(player.getInventory(), Material.STONE)).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("placement cap: the container's TransferPolicy refuses PUT_IN past maxItems (P2-5)")
+    class PlacementCap {
+
+        private com.ultikits.ultitools.ui.ContainerSpec capturedSpec(int maxItems) {
+            page(maxItems, items -> { }, () -> { });
+            ArgumentCaptor<com.ultikits.ultitools.ui.ContainerSpec> spec =
+                    ArgumentCaptor.forClass(com.ultikits.ultitools.ui.ContainerSpec.class);
+            verify(ui).container(spec.capture());
+            return spec.getValue();
+        }
+
+        private com.ultikits.ultitools.ui.TransferRequest putIn(int amount) {
+            return new com.ultikits.ultitools.ui.TransferRequest(player,
+                    com.ultikits.ultitools.ui.TransferKind.PUT_IN, 0, item(Material.STONE, amount), amount);
+        }
+
+        @Test
+        @DisplayName("a PUT_IN that still fits is allowed in full")
+        void placementWithinTheLimitIsAllowed() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            var decision = capturedSpec(3).policy().decide(putIn(2));
+            assertThat(decision.allowedAmount(2)).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("a PUT_IN once the page already holds maxItems is refused whole, with the limit notice (6.x parity)")
+        void placementAtTheLimitIsRefusedWithNotice() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 1), item(Material.DIRT, 1), item(Material.SAND, 1)));
+            var decision = capturedSpec(3).policy().decide(putIn(4));
+            assertThat(decision.allowedAmount(4)).as("the whole stack stays in the sender's inventory").isZero();
+            assertThat(decision.message()).as("the player is told the limit").isPresent();
+        }
+
+        @Test
+        @DisplayName("taking items out is never capped")
+        void takeOutIsNeverCapped() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 1), item(Material.DIRT, 1), item(Material.SAND, 1)));
+            var decision = capturedSpec(3).policy().decide(new com.ultikits.ultitools.ui.TransferRequest(
+                    player, com.ultikits.ultitools.ui.TransferKind.TAKE_OUT, 0, item(Material.STONE, 1), 1));
+            assertThat(decision.allowedAmount(1)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("the cap is min(maxItems, 45): maxItems above the content area caps at 45")
+        void capIsCappedByContentArea() {
+            List<ItemStack> full = new ArrayList<>();
+            for (int slot = 0; slot < AttachmentSelectorPage.CONTENT_SIZE; slot++) {
+                full.add(item(Material.STONE, 1));
+            }
+            when(container.contents()).thenReturn(full);
+            var decision = capturedSpec(64).policy().decide(putIn(1));
+            assertThat(decision.allowedAmount(1)).isZero();
+        }
     }
 
     @Nested

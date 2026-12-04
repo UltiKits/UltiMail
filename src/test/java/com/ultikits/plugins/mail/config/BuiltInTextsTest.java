@@ -63,6 +63,43 @@ class BuiltInTextsTest {
     }
 
     @Test
+    @DisplayName("the factory texts 6.x wrote into an English server's mail.yml are built-in (P2-2)")
+    void sixXEnglishFactoryTextsAreBuiltIn() {
+        // Verbatim values from 0515e26:src/main/resources/lang/en.yml (identical in v2.0.0 and
+        // v2.1.0), which 6.x MailConfig#materializeText wrote into config/mail.yml in the server's
+        // language. They are written as literals, not constants, so this test pins the exact text.
+        assertThat(BuiltInTexts.isBuiltIn("messages.mail-received",
+                "&e[Mail] &fYou received a new mail from &a{SENDER}&f!")).isTrue();
+        assertThat(BuiltInTexts.isBuiltIn("recall.server-name", "Minecraft Server")).isTrue();
+        assertThat(BuiltInTexts.isBuiltIn("recall.subject", "[{SERVER}] Come back to us")).isTrue();
+        assertThat(BuiltInTexts.isBuiltIn("recall.content",
+                "Dear player, {SERVER} misses you!\n\nCome back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}")).isTrue();
+        assertThat(BuiltInTexts.isBuiltIn("email.recall-subject", "[{SERVER}] We miss you!")).isTrue();
+        assertThat(BuiltInTexts.isBuiltIn("email.recall-content",
+                "Dear {PLAYER},\n\nThe {SERVER} server misses you! Come back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}")).isTrue();
+    }
+
+    @Test
+    @DisplayName("every tracked setting recognises every factory value it ever shipped, in every language")
+    void everyHistoricalFactoryValueIsBuiltInForItsSetting() {
+        String[][] historical = {
+            {"messages.mail-received", BuiltInTexts.SHIPPED_MAIL_RECEIVED, BuiltInTexts.SHIPPED_MAIL_RECEIVED_EN},
+            {"recall.server-name", BuiltInTexts.SHIPPED_SERVER_NAME, BuiltInTexts.SHIPPED_SERVER_NAME_EN},
+            {"recall.subject", BuiltInTexts.SHIPPED_RECALL_SUBJECT, BuiltInTexts.SHIPPED_RECALL_SUBJECT_EN},
+            {"recall.content", BuiltInTexts.SHIPPED_RECALL_CONTENT, BuiltInTexts.SHIPPED_RECALL_CONTENT_EN},
+            {"email.recall-subject", BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT, BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT_EN},
+            {"email.recall-content", BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT, BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT_EN},
+        };
+        for (String[] row : historical) {
+            for (int value = 1; value < row.length; value++) {
+                assertThat(BuiltInTexts.isBuiltIn(row[0], row[value]))
+                        .as("%s recognises its shipped value %d", row[0], value)
+                        .isTrue();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("POSITIVE CONTROL: the operator's own sentence is not built-in")
     void operatorTextIsNotBuiltIn() {
         assertThat(BuiltInTexts.isBuiltIn("recall.subject", "[公告] 服务器周二维护")).isFalse();

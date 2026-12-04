@@ -18,6 +18,9 @@ import com.ultikits.ultitools.ui.Disposition;
 import com.ultikits.ultitools.ui.GridSession;
 import com.ultikits.ultitools.ui.SlotContainer;
 import com.ultikits.ultitools.ui.StoreAnswer;
+import com.ultikits.ultitools.ui.TransferDecision;
+import com.ultikits.ultitools.ui.TransferKind;
+import com.ultikits.ultitools.ui.TransferRequest;
 import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
 
@@ -29,7 +32,10 @@ import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -46,6 +52,14 @@ import java.util.function.Consumer;
  * items: a confirm passes them to the confirm callback, every other ending (cancel button, Esc,
  * interrupt, quit, module unload) hands them back through {@link ItemReturns#giveOrDrop} and, for
  * an explicit cancel, runs the cancel callback. There is no second return path to duplicate them.
+ * <p>
+ * <b>Quit settles inside the quit event, not in {@code onGuiClose} (P1-2).</b> The framework
+ * completes a quitting viewer's result in a later tick (the viewer's entity context is gone, so
+ * the close runs on the global pump), while Paper 26.3 saves the player inside the same
+ * {@code PlayerQuitEvent} dispatch — an item handed back from {@code onGuiClose} would land on an
+ * already-saved, removed player and be lost. {@link #settleOnQuit(UUID)} therefore runs from the
+ * module's quit listener WITHIN the event: it takes the container's contents back to the player
+ * and marks this page settled, so the later {@code onGuiClose} performs no second return.
  *
  * @author wisdomme
  * @version 2.0.0
@@ -66,9 +80,30 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     private final Runnable onCancelCallback;
     private final SlotContainer container;
 
+    /**
+     * Every selector currently open, by viewer, so the quit listener can settle one within the
+     * quit event. One page per player: opening a second selector closes the first inventory, the
+     * same per-player tracking 6.x's {@code AttachmentGUIListener#openPages} kept.
+     */
+    private static final Map<UUID, AttachmentSelectorPage> OPEN_PAGES = new ConcurrentHashMap<>();
+
+    /**
+     * Settles the selector {@code viewerId} may have open, from within {@code PlayerQuitEvent}.
+     *
+     * @return the page that was settled, or {@code null} when this viewer had none open
+     */
+    public static AttachmentSelectorPage settleOnQuit(UUID viewerId) {
+        AttachmentSelectorPage page = OPEN_PAGES.remove(viewerId);
+        if (page != null) {
+            page.settleOnQuit();
+        }
+        return page;
+    }
+
     private List<ItemStack> escrow;
     private boolean confirmed;
     private boolean cancelled;
+    private boolean quitSettled;
 
     /**
      * Creates a new attachment selector page.
@@ -94,6 +129,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         List<ItemStack> baseline = new ArrayList<>(Collections.nCopies(CONTENT_SIZE, ItemStack.empty()));
         this.container = ui.container(ContainerSpec.storage(CONTENT_SIZE)
                 .baseline(baseline)
+                .policy(this::limitPlacements)
                 .disposition(Disposition.COMMIT)
                 .store(this::settle)
                 .undelivered((playerId, items) -> {
@@ -101,6 +137,31 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                             "Attachment selector escrow must not refund through the framework");
                 })
                 .build());
+        OPEN_PAGES.put(player.getUniqueId(), this);
+    }
+
+    /**
+     * How many attachments this page accepts: the configured limit, at most the content area —
+     * the same cap 6.x's {@code acceptedCount} applied at placement time.
+     */
+    int acceptedAttachments() {
+        return Math.min(maxItems, CONTENT_SIZE);
+    }
+
+    /**
+     * Restores the 6.x placement-time cap (UltiKits/UltiMail#26, #32; 75 review P2-5): once the
+     * page holds as many attachments as it accepts, a further PUT_IN is refused WHOLE with the
+     * limit notice and the stack stays in the sender's inventory. The framework decides each
+     * transfer of a gesture in order against {@link SlotContainer#contents()}, so a multi-slot
+     * drag cannot bypass the cap; the confirm-time truncation below stays as the defensive net.
+     */
+    private TransferDecision limitPlacements(TransferRequest request) {
+        if (request.kind() == TransferKind.PUT_IN
+                && nonEmpty(container.contents()).size() >= acceptedAttachments()) {
+            return TransferDecision.refuse(Text.of(messages.key("mail.gui.selector.limit"),
+                    Arg.number("max", maxItems)));
+        }
+        return TransferDecision.allow();
     }
 
     @Override
@@ -177,6 +238,12 @@ public class AttachmentSelectorPage extends DeclarativeGui {
 
     @Override
     protected void onGuiClose(UiResult<com.ultikits.ultitools.ui.Ack> result) {
+        OPEN_PAGES.remove(viewer().getUniqueId(), this);
+        if (quitSettled) {
+            // Quit already handed the items back inside the quit event; the container's COMMIT
+            // settlement already swallowed the same stacks, so a second return would duplicate.
+            return;
+        }
         if (!confirmed) {
             List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
             if (!leftover.isEmpty()) {
@@ -185,6 +252,25 @@ public class AttachmentSelectorPage extends DeclarativeGui {
             if (cancelled && onCancelCallback != null) {
                 onCancelCallback.run();
             }
+        }
+    }
+
+    /**
+     * Quit settlement, run by {@link #settleOnQuit(UUID)} inside {@code PlayerQuitEvent}: items
+     * still held by an unconfirmed selector go back to the player while their save can still
+     * record them. The cancel callback does not run — its notice would go to a leaving player.
+     */
+    void settleOnQuit() {
+        if (quitSettled) {
+            return;
+        }
+        quitSettled = true;
+        if (confirmed) {
+            return; // The confirm callback already owns the selection; nothing is owed back.
+        }
+        List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
+        if (!leftover.isEmpty()) {
+            ItemReturns.giveOrDrop(viewer(), leftover.toArray(new ItemStack[0]));
         }
     }
 

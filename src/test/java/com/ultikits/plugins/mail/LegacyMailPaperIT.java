@@ -1,0 +1,242 @@
+package com.ultikits.plugins.mail;
+
+import com.ultikits.ultitools.UltiTools;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.io.CleanupMode;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * P1-3 of the PR #75 review: proves that mail written by the <b>released</b> 6.x stack reads back
+ * with zero attachment loss under UltiTools-API 7.1.0 on a real Paper 26.3 server. The fixture at
+ * {@code src/test/resources/legacy/UltiMail-2.1.0.db} was produced end-to-end by UltiMail 2.1.0 /
+ * UltiTools-API 6.5.0 on Paper 1.21.11 build 132 (see the README beside it); this test only copies
+ * it into a staged server, boots the packaged module (the JAR this build just produced) and lets
+ * {@link com.ultikits.plugins.mail.legacy.LegacyReadProbe} drive the module's own query and decode
+ * paths field by field. The IT also pins console replies the 6.x/7.x command surface must keep.
+ *
+ * <p>Runs only when {@code ULTITOOLS_ACCEPT_MOJANG_EULA=true} (the workflow's {@code real-paper}
+ * job), like the sibling framework and UltiLogin real-Paper tests.
+ */
+@EnabledIfEnvironmentVariable(named = "ULTITOOLS_ACCEPT_MOJANG_EULA", matches = "(?i)true")
+final class LegacyMailPaperIT {
+
+    private static final String PAPER_DIGEST = "c5df5fb9f6155e48380c67c6e2b2dc2581b7db1a4b665d2c3818057b7efb6692";
+    private static final Pattern CHECK_LINE =
+            Pattern.compile("LEGACY_MAIL_CHECK label=(.+?) result=OK$");
+    private static final Pattern LEGACY_READ_ERROR = Pattern.compile("result=MISMATCH|LEGACY_MAIL_READ_THREW");
+    private static final Pattern LOG_ERROR = Pattern.compile("^\\[\\d\\d:\\d\\d:\\d\\d (?:ERROR|SEVERE)\\]");
+
+    @Test
+    void releasedSixXMailReadsBackWithoutAttachmentLossOnRealPaper(@TempDir(cleanup = CleanupMode.ON_SUCCESS) Path directory)
+            throws Exception {
+        int port = loopbackPort();
+        stage(directory, port);
+        try (var paper = new PaperProcess(directory)) {
+            await("Paper startup", () -> paper.log().matches("(?s).*Done \\(.*?s\\)! For help.*"), paper, 180);
+            assertThat(paper.log()).contains("UltiMail loaded! Version: 3.0.0-SNAPSHOT");
+            assertThat(paper.log()).contains("[UltiTools] Enabling UltiTools v7.1.0");
+
+            paper.console("ultimaillegacyread");
+            await("legacy fixture read", () -> paper.log().contains("LEGACY_MAIL_READ_COMPLETE mismatches=0"), paper, 120);
+            String log = paper.log();
+            assertThat(log).withFailMessage(() -> "Fixture read reported failures:\n" + log)
+                    .doesNotContainPattern(LEGACY_READ_ERROR);
+
+            String row = log.lines().filter(line -> line.contains("LEGACY_MAIL_ROW id=legacy-mail-0001 "))
+                    .findFirst().orElseThrow(() -> new AssertionError("no LEGACY_MAIL_ROW line for the fixture row"));
+            assertThat(row).contains("id=legacy-mail-0001")
+                    .contains("senderuuid=0b7a2ee2-9a1d-4f4f-9f2e-2f0df83f0001").contains("sendername=LegacySender")
+                    .contains("receiveruuid=6f1e0a34-0c2e-5a11-9d7b-7c2f4a10b321").contains("receivername=LegacyReceiver")
+                    .contains("subject=Welcome back, soldier")
+                    .contains("content=Your 6.x attachments are waiting.\\nSecond line.")
+                    .contains("commands=[\"home\",\"console:give %player% stone 1\"]")
+                    .contains("senttime=1750000000000").contains("read=false").contains("claimed=false");
+            long checks = log.lines().filter(CHECK_LINE.asPredicate()).count();
+            assertThat(checks).as("field-by-field LEGACY_MAIL_CHECK ok lines").isGreaterThanOrEqualTo(30);
+
+            // Console replies the 7.x command surface must keep for a console sender.
+            paper.console("mail");
+            await("console mail rejection", () -> paper.log().contains("Unknown or incomplete command"), paper, 30);
+            paper.console("recall");
+            await("console recall reply", () -> paper.log().contains("Sending recall notifications..."), paper, 60);
+
+            List<String> errors = log.lines()
+                    .filter(line -> LOG_ERROR.matcher(line).find())
+                    .filter(line -> !line.contains("LEGACY_MAIL_READ_THREW"))
+                    .toList();
+            assertThat(errors).as("server ERROR/SEVERE lines after the run:\n%s", String.join("\n", errors)).isEmpty();
+        }
+    }
+
+    private static int loopbackPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static void stage(Path directory, int port) throws Exception {
+        Files.writeString(directory.resolve("eula.txt"), "eula=true\n");
+        Files.writeString(directory.resolve("server.properties"), """
+                online-mode=false
+                enforce-secure-profile=false
+                server-port=%d
+                level-type=minecraft\\:normal
+                view-distance=2
+                simulation-distance=2
+                spawn-protection=0
+                max-players=3
+                """.formatted(port));
+        stagePaperJar(directory.resolve("paper.jar"));
+
+        Path plugins = Files.createDirectories(directory.resolve("plugins"));
+        Files.copy(Path.of(UltiTools.class.getProtectionDomain().getCodeSource().getLocation().toURI()),
+                plugins.resolve("UltiTools-API.jar"));
+        Path framework = Files.createDirectories(plugins.resolve("UltiTools"));
+        Files.createDirectories(framework.resolve("plugins"));
+        Files.writeString(framework.resolve("config.yml"),
+                "datasource:\n  type: sqlite\nlanguage: en\nfallback-language: en\n");
+        try (InputStream fixture = resource("/legacy/UltiMail-2.1.0.db")) {
+            Files.copy(fixture, Files.createDirectories(framework.resolve("sqliteDB")).resolve("UltiMail.db"));
+        }
+        Files.copy(moduleJar(), framework.resolve("plugins").resolve("UltiMail.jar"));
+        stageProbePlugin(plugins.resolve("LegacyReadProbe.jar"));
+    }
+
+    private static Path moduleJar() throws IOException {
+        try (Stream<Path> jars = Files.list(Path.of("target"))) {
+            return jars.filter(path -> path.getFileName().toString().equals("UltiMail-3.0.0-SNAPSHOT.jar"))
+                    .findFirst().orElseThrow(() -> new IllegalStateException("run mvn package first"));
+        }
+    }
+
+    private static void stagePaperJar(Path destination) throws Exception {
+        String cached = System.getenv("ULTIMAIL_PAPER_JAR");
+        if (cached == null) {
+            URI url = URI.create("https://fill-data.papermc.io/v1/objects/" + PAPER_DIGEST + "/paper-26.3-258.jar");
+            try (var client = java.net.http.HttpClient.newBuilder()
+                    .followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build()) {
+                var request = java.net.http.HttpRequest.newBuilder(url).timeout(java.time.Duration.ofMinutes(2))
+                        .header("User-Agent", "UltiMail/3.0 (+https://github.com/UltiKits/UltiMail)").build();
+                var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofFile(destination));
+                assertThat(response.statusCode()).as("Paper download response").isEqualTo(200);
+            }
+        } else {
+            Files.copy(Path.of(cached), destination);
+        }
+        var digest = MessageDigest.getInstance("SHA-256");
+        try (var input = new java.security.DigestInputStream(Files.newInputStream(destination), digest)) {
+            input.transferTo(java.io.OutputStream.nullOutputStream());
+        }
+        assertThat(HexFormat.of().formatHex(digest.digest())).as("Pinned Paper binary SHA-256").isEqualTo(PAPER_DIGEST);
+    }
+
+    private static void stageProbePlugin(Path destination) throws Exception {
+        Path testClasses = Path.of(LegacyMailPaperIT.class.getProtectionDomain().getCodeSource()
+                .getLocation().toURI());
+        try (var jar = new JarOutputStream(Files.newOutputStream(destination))) {
+            jar.putNextEntry(new JarEntry("plugin.yml"));
+            try (InputStream input = resource("/legacy/probe-plugin.yml")) {
+                input.transferTo(jar);
+            }
+            jar.closeEntry();
+            Path probe = testClasses.resolve("com/ultikits/plugins/mail/legacy");
+            try (Stream<Path> files = Files.list(probe)) {
+                for (Path classFile : files.filter(path -> path.getFileName().toString().endsWith(".class")).toList()) {
+                    jar.putNextEntry(new JarEntry(testClasses.relativize(classFile).toString().replace('\\', '/')));
+                    Files.copy(classFile, jar);
+                    jar.closeEntry();
+                }
+            }
+        }
+    }
+
+    private static InputStream resource(String path) {
+        InputStream stream = LegacyMailPaperIT.class.getResourceAsStream(path);
+        assertThat(stream).as(path).isNotNull();
+        return stream;
+    }
+
+    private static void await(String label, java.util.function.BooleanSupplier result, PaperProcess paper, long seconds)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        do {
+            assertThat(paper.alive()).withFailMessage(() -> "Paper stopped before " + label + "\n" + paper.log())
+                    .isTrue();
+            if (result.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(100);
+        } while (System.nanoTime() < deadline);
+        fail("Timed out waiting for " + label + "\n" + paper.log());
+    }
+
+    private static final class PaperProcess implements AutoCloseable {
+        private final Path logFile;
+        private final Process process;
+
+        private PaperProcess(Path directory) throws IOException {
+            logFile = directory.resolve("console.log");
+            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            process = new ProcessBuilder(java, "-XX:ActiveProcessorCount=4", "-Xmx1200m", "-jar", "paper.jar", "--nogui")
+                    .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(logFile.toFile()).start();
+            System.out.println("Legacy-mail Paper console: " + logFile);
+        }
+
+        private String log() {
+            try {
+                return Files.readString(logFile, StandardCharsets.UTF_8);
+            } catch (IOException exception) {
+                return "";
+            }
+        }
+
+        private boolean alive() {
+            return process.isAlive();
+        }
+
+        private void console(String command) {
+            try {
+                var stdin = process.outputWriter();
+                stdin.write(command);
+                stdin.newLine();
+                stdin.flush();
+            } catch (IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        }
+
+        @Override
+        public void close() throws IOException, InterruptedException {
+            if (process.isAlive()) {
+                try {
+                    console("stop");
+                    process.waitFor(30, TimeUnit.SECONDS);
+                } finally {
+                    if (process.isAlive()) {
+                        process.destroyForcibly().waitFor();
+                    }
+                }
+            }
+        }
+    }
+}

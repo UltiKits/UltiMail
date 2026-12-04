@@ -234,6 +234,7 @@ class MailboxGUIClaimTest {
             // "not inside the click" claim is observable.
             TestScheduler deferring = new TestScheduler();
             deferring.entityOverride = task -> deferred = task;
+            deferring.globalOverride = task -> deferred = task;
             MailService service = realService(plugin, deferring);
             page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         }

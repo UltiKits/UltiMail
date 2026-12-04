@@ -23,6 +23,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+
+import com.ultikits.ultitools.annotations.command.CmdMapping;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -262,9 +264,9 @@ class RecallCommandTest {
     class SendRecallNoArgTests {
 
         @Test
-        @DisplayName("无参数版本应该委托给 sendRecallWithMessage(null)")
+        @DisplayName("无参数（空词数组）应发送配置的召回文本")
         void shouldDelegateToSendRecallWithMessage() {
-            recallCommand.sendRecall(adminPlayer);
+            recallCommand.sendRecallWithMessage(adminPlayer, new String[0]);
 
             // Should still send the "正在发送" message
             verify(adminPlayer).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("正在发送")));
@@ -1257,9 +1259,14 @@ class RecallCommandTest {
     class CommandFormatTests {
 
         @Test
-        @DisplayName("应该支持无参数的召回命令")
-        void shouldSupportNoArgumentFormat() throws Exception {
-            RecallCommand.class.getDeclaredMethod("sendRecall", CommandSender.class);
+        @DisplayName("无参数召回由唯一的 greedy 映射承担（7.1.0 拒绝空路径与 greedy 尾并存）")
+        void shouldServeBareRecallFromTheGreedyMapping() throws Exception {
+            Method mapping = RecallCommand.class.getDeclaredMethod(
+                    "sendRecallWithMessage", CommandSender.class, String[].class);
+            assertThat(mapping.getAnnotation(CmdMapping.class).format()).isEqualTo("<message...>");
+            assertThat(RecallCommand.class.getDeclaredMethods())
+                    .as("no second mapping may claim the empty path beside the greedy tail")
+                    .noneMatch(candidate -> candidate.getName().equals("sendRecall"));
         }
 
         @Test
@@ -1415,9 +1422,9 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("sendRecall 应该使用null消息调用 sendRecallWithMessage")
+        @DisplayName("空词数组应等价于 null 消息（配置文本）")
         void shouldDelegateWithNullMessage() {
-            recallCommand.sendRecall(adminPlayer);
+            recallCommand.sendRecallWithMessage(adminPlayer, new String[0]);
 
             // Verify the "正在发送" message and "发送完成" message
             verify(adminPlayer).sendMessage(ArgumentMatchers.<String>argThat(msg ->

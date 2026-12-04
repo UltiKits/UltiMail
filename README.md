@@ -52,7 +52,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 ## 📦 安装
 
 1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.1.0+（本模块声明 `api-version: 710`，更早的框架会拒绝加载它）
-2. 将 `UltiMail-1.1.0.jar` 放入 `plugins/UltiTools/plugins/` 目录
+2. 将 `UltiMail-3.0.0-SNAPSHOT.jar` 放入 `plugins/UltiTools/plugins/` 目录
 3. 重启服务器（`/ul reload` 只重载配置，不会加载新的模块 JAR）
 
 **或通过 UPM 安装:**
@@ -339,14 +339,14 @@ UltiMail/
 │   │   ├── SentboxGUI.java        # 发件箱 GUI
 │   │   └── AttachmentSelectorPage.java # 附件选择 GUI
 │   ├── listener/
-│   │   ├── MailNotifyListener.java    # 登录通知
-│   │   └── AttachmentGUIListener.java # GUI 监听
+│   │   ├── MailNotifyListener.java        # 登录通知
+│   │   └── AttachmentSelectorQuitListener.java # 退出时结算附件选择页
 │   └── service/
 │       └── MailService.java       # 邮件服务
 └── src/main/resources/
-    └── lang/
-        ├── zh.yml                 # 中文
-        └── en.yml                 # 英文
+    └── messages/
+        ├── zh.yml                 # 中文消息目录（MiniMessage + 具名参数）
+        └── en.yml                 # English message catalogue (MiniMessage, named arguments)
 ```
 
 ## 🛠️ 开发依赖
@@ -424,10 +424,14 @@ describe what 1.1.0 contains, not two releases. The number predates the module v
 
 ## 🌍 多语言支持
 
-UltiMail 支持多语言，语言文件位于 `lang/` 目录：
+UltiMail 的文本随 jar 内置消息目录发布，按查看者语言渲染（MiniMessage + 具名参数）：
 
-- `lang/zh.yml` - 简体中文
-- `lang/en.yml` - English
+- `messages/zh.yml` - 简体中文
+- `messages/en.yml` - English
+
+覆盖文件放在 `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`；
+框架配置 `plugins/UltiTools/config.yml` 的 `language` / `fallback-language` 决定默认与回退语言。
+旧的 `plugins/UltiMail/lang/` 目录已删除，不再读取。
 
 ## 📄 开源协议
 

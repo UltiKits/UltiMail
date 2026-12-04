@@ -10,8 +10,10 @@ import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.Server;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
@@ -2323,6 +2325,45 @@ class MailServiceTest {
             verify(senderInventory).addItem(attachment);
             verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
                 message -> message.contains("[mail.sendall.storage_failed]")));
+        }
+
+        @Test
+        @DisplayName("零收件人群发带附件：判未发送，托管附件退回背包（P1-1）")
+        void broadcastWithAttachmentsAndNoRecipientsRefundsAttachments() {
+            OfflinePlayer onlySender = mock(OfflinePlayer.class);
+            when(onlySender.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{onlySender});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+
+            assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
+
+            verify(mockDataOperator, never()).insert(any(MailData.class));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.no_recipients]")));
+            // The service, not the caller, owns the refund on the false path: the selector has
+            // already committed the items, so nothing else can hand them back (P1-1).
+            verify(senderInventory).addItem(attachment);
+        }
+
+        @Test
+        @DisplayName("零收件人群发带附件且背包已满：退回落到脚下（P1-1）")
+        void broadcastWithAttachmentsAndNoRecipientsDropsRefundWhenInventoryFull() {
+            OfflinePlayer onlySender = mock(OfflinePlayer.class);
+            when(onlySender.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{onlySender});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            World world = mock(World.class);
+            Location location = mock(Location.class);
+            when(sender.getWorld()).thenReturn(world);
+            when(sender.getLocation()).thenReturn(location);
+            when(senderInventory.addItem(any(ItemStack[].class)))
+                .thenReturn(new HashMap<>(Map.of(0, attachment)));
+
+            assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
+
+            verify(world).dropItemNaturally(location, attachment);
         }
 
         @Test

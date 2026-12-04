@@ -56,23 +56,17 @@ public class RecallCommand extends BaseCommandExecutor {
     private Scheduler scheduler;
 
     /**
-     * Send recall notifications to all registered players.
-     *
-     * @param sender Command sender
-     * @param message Optional custom message
-     */
-    @CmdMapping(format = "", permission = "ultimail.recall")
-    public void sendRecall(
-            @CmdSender CommandSender sender) {
-        sendRecallWithMessage(sender, null);
-    }
-
-    /**
      * Send recall notifications with custom message.
      * <p>
      * The message is the rest of the command line: {@code <message...>} is the framework's varargs form, so
      * {@code /recall Come back, we miss you} sends the whole sentence, its words joined by single spaces. A plain
      * {@code <message>} took one word only and refused a sentence (UltiTools 6.3.0 Phase 19, D19-135).
+     *
+     * <p>
+     * This one mapping also serves the bare {@code /recall}: 7.1.0 refuses a second mapping on the
+     * empty path beside a greedy tail, because an omitted greedy tail is executable at that very
+     * path (ULTI-4011). The behaviour players see is unchanged — bare sends the configured recall
+     * text, words send them as the custom message.
      *
      * @param sender Command sender
      * @param messageWords the custom message's words; {@code null} or empty sends the configured recall text

@@ -26,6 +26,37 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   编辑过的设置（`&` 颜色码与 `{SERVER}`/`{SENDER}`/`{PLAYER}`）仍然原样生效。收件箱/发件箱/附件选择 GUI
   改用框架声明式页面；任务调度改用框架调度器；启动检查只要求 UltiTools >= 7.1（Minecraft 版本下限由
   `plugin.yml` 的 `api-version` 承担）。完整键映射见 `docs/migration-6x-to-7x.md`。
+- Commands that 6.x let the console partially run are now player-only classes: from the server
+  console, `/mail` and `/sendmail` (every mapping of these classes) answer Paper's
+  `Unknown or incomplete command` instead of executing part of the flow with a non-player sender.
+  `/recall` stays console-usable and prints its English result lines there. 控制台运行
+  `/mail`、`/sendmail` 时改为得到 Paper 的 `Unknown or incomplete command`（6.x 会以非玩家身份
+  执行部分流程）；`/recall` 仍可在控制台使用。
+- The attachment selector now enforces `max-items` at placement time: a placement beyond the limit is
+  refused on the spot with the `mail.gui.selector.limit` notice and the stack never leaves the hand;
+  6.x accepted over-cap placements silently and only trimmed them at Confirm. Taking items back out
+  of the selector is never capped. 选择页的 `max-items` 改为放置时即拒绝并提示，物品不离开手；
+  6.x 是放置不限、确认时才裁剪。取出不受限。
+- On the framework declarative pages the toolbar icons (Cancel, Confirm, fillers) are button icons:
+  default clicks that place or take items (left/right clicks, shift-clicks, drags landing on the
+  content area) all pass the placement cap, while gestures the framework cancels — collect-cursor
+  gestures touching the toolbar row and drags whose target is a toolbar icon — never move button
+  icons into the selection or consume items. 工具栏图标是按钮：会放置/取出的默认手势都过上限判定，
+  被框架取消的手势（扫过工具栏行的收集手势、以按钮图标为目标的拖动）不会把按钮收进选择也不会吞物品。
+- The broadcast completion line `mail.sendall.sent` renders without colour now; the same key is the
+  subject line of the broadcast mails, so the green tag was dropped. 群发完成提示不再显示为绿色
+  （该键同时是群发邮件主题，去掉了颜色标签）。
+- Quitting the game with the attachment selector open returns every placed item inside the quit
+  event itself, before the server writes the player's inventory; the return no longer waits for a
+  deferred close callback that fired after the inventory had already been saved. 退出游戏时若附件
+  选择页仍打开，物品在退出事件内、存档写入之前退回背包（不再依赖关闭之后的延迟回调）。
+- Attachments written by 6.x read back field-for-field after the upgrade — Diamond Sword enchantments
+  and damage, every lore line, display names, PDC tags, book titles/pages, shulker contents, stack
+  counts and empty slots are verified one by one against a database written by the released
+  UltiMail 2.1.0 on a real server. The reverse direction is NOT supported: do not downgrade an
+  upgraded `UltiMail.db` to 6.x, and back the store up (`plugins/UltiTools/sqliteDB/UltiMail.db`, or
+  the JSON store) before upgrading. 6.x 写的邮件升级后逐项无损（真实 2.1.0 库回读逐项验证）；
+  不支持降级，升级前请备份存储。
 
 ### Removed
 
@@ -47,9 +78,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   背包装不下的部分掉落在发件人脚下。有收件人的群发行为不变。
 - Fixed a 6.x item-loss bug: if attachments cannot be serialized, UltiMail refuses before writing any
   mail. Players get their original items back, with overflow dropped at their feet. The programmatic
-  send returns failure and leaves the items with its caller. The attachment format is unchanged.
+  send returns failure and leaves the items with its caller. The attachment format is unchanged; 6.x-written mail is proven to read back losslessly (see Changed).
 - 修复 6.x 的附件丢失问题：附件无法打包时不写入邮件，提示失败并原样退回玩家的物品，背包装不下则脚下掉落。
-  程序化发送返回失败，物品仍归调用者。附件格式不变。
+  程序化发送返回失败，物品仍归调用者。附件格式不变；6.x 写的邮件已由真实库回读证明无损（见 Changed）。
 - Fixed a 6.x item-loss bug: if a broadcast fails before any delivery is committed, UltiMail reports
   the failure and returns the selected attachments. A partial delivery keeps the delivered mail and
   reports the count without returning a copy. If the last write's result is unknown, UltiMail logs

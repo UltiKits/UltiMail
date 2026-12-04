@@ -20,6 +20,7 @@ import java.security.CodeSource;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -37,13 +38,26 @@ import java.util.jar.JarFile;
  */
 public final class BuiltInTexts {
 
-    /** The shipped default each text setting had in every earlier version, compared byte for byte. */
+    /** The shipped default each text setting had in every earlier version (source language), compared byte for byte. */
     public static final String SHIPPED_MAIL_RECEIVED = "&e[邮件] &f你收到了来自 &a{SENDER} &f的新邮件！";
     public static final String SHIPPED_SERVER_NAME = "Minecraft服务器";
     public static final String SHIPPED_RECALL_SUBJECT = "[{SERVER}] 回归召唤";
     public static final String SHIPPED_RECALL_CONTENT = "亲爱的玩家，{SERVER}想念你了！\n\n快回来看看吧，我们期待与你重逢！\n\n发送者: {SENDER}";
     public static final String SHIPPED_RECALL_EMAIL_SUBJECT = "[{SERVER}] 我们想念你！";
     public static final String SHIPPED_RECALL_EMAIL_CONTENT = "亲爱的 {PLAYER}，\n\n{SERVER} 服务器想念你了！快回来看看吧，我们期待与你重逢！\n\n发送者: {SENDER}";
+
+    /**
+     * The same factory texts 6.x wrote into {@code config/mail.yml} on an English-language server
+     * ({@code 0515e26:src/main/resources/lang/en.yml}, identical in v2.0.0 and v2.1.0; v1.1.0
+     * shipped no language files). An English 6.x install upgrading to 7.x carries these verbatim
+     * values in its mail.yml; they are built-in text, not operator text (P2-2, 75 review).
+     */
+    public static final String SHIPPED_MAIL_RECEIVED_EN = "&e[Mail] &fYou received a new mail from &a{SENDER}&f!";
+    public static final String SHIPPED_SERVER_NAME_EN = "Minecraft Server";
+    public static final String SHIPPED_RECALL_SUBJECT_EN = "[{SERVER}] Come back to us";
+    public static final String SHIPPED_RECALL_CONTENT_EN = "Dear player, {SERVER} misses you!\n\nCome back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}";
+    public static final String SHIPPED_RECALL_EMAIL_SUBJECT_EN = "[{SERVER}] We miss you!";
+    public static final String SHIPPED_RECALL_EMAIL_CONTENT_EN = "Dear {PLAYER},\n\nThe {SERVER} server misses you! Come back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}";
 
     /** Catalogue key backing each text setting, keyed by the setting's config path. */
     private static final Map<String, String> CATALOGUE_KEYS;
@@ -70,19 +84,19 @@ public final class BuiltInTexts {
      */
     public static boolean isBuiltIn(String configPath, String value) {
         return isJarCatalogueText(CATALOGUE_KEYS.get(configPath), value)
-                || (value != null && value.equals(shippedDefault(configPath)));
+                || (value != null && shippedDefaults(configPath).contains(value));
     }
 
-    /** The default this setting shipped with in every earlier version, or {@code null} when unknown. */
-    static String shippedDefault(String configPath) {
+    /** Every factory-shipped value this setting ever had (each language, each version); empty when unknown. */
+    static Set<String> shippedDefaults(String configPath) {
         return switch (configPath) {
-            case "messages.mail-received" -> SHIPPED_MAIL_RECEIVED;
-            case "recall.server-name" -> SHIPPED_SERVER_NAME;
-            case "recall.subject" -> SHIPPED_RECALL_SUBJECT;
-            case "recall.content" -> SHIPPED_RECALL_CONTENT;
-            case "email.recall-subject" -> SHIPPED_RECALL_EMAIL_SUBJECT;
-            case "email.recall-content" -> SHIPPED_RECALL_EMAIL_CONTENT;
-            default -> null;
+            case "messages.mail-received" -> Set.of(SHIPPED_MAIL_RECEIVED, SHIPPED_MAIL_RECEIVED_EN);
+            case "recall.server-name" -> Set.of(SHIPPED_SERVER_NAME, SHIPPED_SERVER_NAME_EN);
+            case "recall.subject" -> Set.of(SHIPPED_RECALL_SUBJECT, SHIPPED_RECALL_SUBJECT_EN);
+            case "recall.content" -> Set.of(SHIPPED_RECALL_CONTENT, SHIPPED_RECALL_CONTENT_EN);
+            case "email.recall-subject" -> Set.of(SHIPPED_RECALL_EMAIL_SUBJECT, SHIPPED_RECALL_EMAIL_SUBJECT_EN);
+            case "email.recall-content" -> Set.of(SHIPPED_RECALL_EMAIL_CONTENT, SHIPPED_RECALL_EMAIL_CONTENT_EN);
+            default -> Set.of();
         };
     }
 

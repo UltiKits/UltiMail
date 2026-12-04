@@ -85,6 +85,7 @@ class MailServiceDeferredCommandsTest {
                 com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
         testScheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
         testScheduler.entityOverride = deferred::add;
+        testScheduler.globalOverride = deferred::add;
         TestHelper.injectField(service, "scheduler", testScheduler);
         TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
     }
@@ -204,11 +205,38 @@ class MailServiceDeferredCommandsTest {
     }
 
     @Test
+    @DisplayName("The reader disconnects before the next tick: the reward command is dispatched anyway (75 review P2-1, parity with 6.x)")
+    void quitBeforeTheDeferredTickDoesNotSwallowTheRewardCommands() {
+        List<Runnable> entityPending = new ArrayList<>();
+        List<Runnable> globalPending = new ArrayList<>();
+        testScheduler.entityOverride = entityPending::add;
+        testScheduler.globalOverride = globalPending::add;
+        bukkit.when(() -> Bukkit.dispatchCommand(any(), anyString())).thenReturn(true);
+        MailData mail = mailWith("[\"console:reward Reader\",\"give %player% diamond 1\"]");
+
+        service.executeMailCommandsDeferred(reader, mail);
+        assertThat(entityPending.size() + globalPending.size())
+                .as("the commands were deferred exactly once").isEqualTo(1);
+
+        // The reader logs off before the next tick. The framework's entity lane ends tasks of a
+        // departed player RETIRED without running them (Scheduler#entity javadoc); the global
+        // lane runs its tick tasks regardless — which is how 6.x's Bukkit runTask behaved.
+        entityPending.clear();
+        globalPending.forEach(Runnable::run);
+
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "reward Reader"));
+        verify(reader).performCommand("give Reader diamond 1");
+        assertThat(mail.isCommandsExecuted()).isTrue();
+    }
+
+    @Test
     @DisplayName("a task the scheduler refuses is not claimed as run: the marker is cleared, the failure logged, and nothing ran")
     void refusedSchedulingClearsTheMarker() throws Exception {
-        testScheduler.entityOverride = task -> {
+        java.util.function.Consumer<Runnable> refusing = task -> {
             throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
         };
+        testScheduler.entityOverride = refusing;
+        testScheduler.globalOverride = refusing;
         MailData mail = mailWith("[\"give %player% diamond 1\"]");
 
         service.executeMailCommandsDeferred(reader, mail);

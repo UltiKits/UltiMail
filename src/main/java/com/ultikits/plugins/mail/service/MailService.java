@@ -195,6 +195,12 @@ public class MailService {
         long recipients = Arrays.stream(players).filter(offline -> !senderId.equals(offline.getUniqueId())).count();
         if (recipients == 0) {
             messages.send(sender, messages.key("mail.sendall.no_recipients"));
+            // The selector COMMITted these items to the module before the callback ran, so the
+            // decision point that refuses the send owns the refund -- a caller-side else was
+            // dropped once already and can be dropped again (P1-1, UltiKits/UltiMail#75 review).
+            if (refundable != null) {
+                ItemReturns.giveOrDrop(sender, refundable);
+            }
             return false;
         }
 
@@ -643,6 +649,14 @@ public class MailService {
      * the failure logged: the mail's commands run when it is read again, rather than being recorded as
      * run and lost.
      * <p>
+     * <b>The task runs on the GLOBAL context, like 6.x's {@code Bukkit.getScheduler().runTask}.
+     * A task owned by the reader's ENTITY context ends RETIRED, unrun, when the reader logs off
+     * before its tick (7.1.0 {@code Scheduler#entity} javadoc), while the executed marker is
+     * already stored — the reward commands would then be recorded as run and never replayed
+     * (75 review P2-1). On the global context the tick arrives whatever the reader did; a player
+     * command for a logged-off reader then fails or reports refusal inside the per-command guard
+     * and is logged, exactly as it was on 6.x, and {@code console:} reward commands run.
+     * <p>
      * 与 {@link #executeMailCommands} 相同，但命令本身推迟到下一个服务器 tick 执行，供在背包点击处理中调用。
      *
      * @param player the reader the commands run for
@@ -654,7 +668,7 @@ public class MailService {
             return;
         }
         try {
-            scheduler.entity(player).run(() -> dispatchCommands(player, mail, commands));
+            scheduler.global().run(() -> dispatchCommands(player, mail, commands));
         } catch (RuntimeException e) {
             mail.setCommandsExecuted(false);
             // Best effort: if this reset write fails too, the stored flag stays set and the line logged below
@@ -960,9 +974,12 @@ public class MailService {
     /**
      * Serialize ItemStack array to Base64.
      * <p>
-     * The module's own {@code BukkitObjectOutputStream} format is kept unchanged: attachments
-     * stored by 6.x read back byte-for-byte identical on 7.x, and what 7.x writes stays readable
-     * by 6.x.
+     * The module's own {@code BukkitObjectOutputStream} format is unchanged from 6.x, and
+     * {@code LegacyMailPaperIT} proves a payload written by the released 6.x UltiMail on Paper
+     * 1.21.11 reads back item-for-item (type, count, name/lore, enchantments, damage, PDC, book,
+     * shulker contents) on Paper 26.3. What 7.x WRITES is not promised to be readable by 6.x: a
+     * stack serialised by a newer server carries its data version, which older servers reject —
+     * back up before upgrading, and restore that backup to roll back (75 review P1-3).
      */
     private String serializeItems(ItemStack[] items) {
         try {
