@@ -126,6 +126,11 @@ class RecallCommandTest {
         TestHelper.injectField(recallCommand, "plugin", mockPlugin);
         TestHelper.injectField(recallCommand, "messages",
                 com.ultikits.plugins.mail.utils.TestMessages.forCode("zh"));
+        com.ultikits.ultitools.text.LocaleResolver viewerless =
+                mock(com.ultikits.ultitools.text.LocaleResolver.class);
+        org.mockito.Mockito.lenient().when(viewerless.forced()).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.lenient().when(viewerless.fallback()).thenReturn(java.util.Locale.ENGLISH);
+        TestHelper.injectField(recallCommand, "localeResolver", viewerless);
         TestHelper.injectField(recallCommand, "scheduler",
                 new com.ultikits.plugins.mail.utils.TestScheduler());
     }
@@ -534,6 +539,99 @@ class RecallCommandTest {
             recallCommand.sendRecallWithMessage(adminPlayer, new String[]{"A", "custom", "homecoming", "message"});
 
             verify(mailOp).insert(argThat(mail -> "A custom homecoming message".equals(((MailData) mail).getContent())));
+        }
+
+        /**
+         * 6.x {@code origin/master} {@code sendGameMail} takes the subject from the recall.subject
+         * text ALWAYS and lets a custom message replace the content only; PR #75 UAT batch 2
+         * ({@code ultimail.recall.send-custom}) caught this build replacing the subject too.
+         */
+        @Test
+        @DisplayName("a custom message replaces the content only — the subject stays the recall.subject text (6.x parity, UAT b2)")
+        void customMessageReplacesTheContentNotTheSubject() throws Exception {
+            OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
+            when(offlinePlayer.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(offlinePlayer.getName()).thenReturn("OfflineGuy");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
+            @SuppressWarnings("unchecked")
+            DataOperator<MailData> mailOp = mock(DataOperator.class);
+            when(mailOp.getAll()).thenReturn(new ArrayList<>());
+            when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
+            TestHelper.injectField(recallCommand, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+
+            recallCommand.sendRecallWithMessage(adminPlayer,
+                    new String[]{"A", "custom", "homecoming", "message"});
+
+            verify(mailOp).insert(argThat(mail ->
+                    "[Minecraft Server] Come back to us".equals(((MailData) mail).getSubject())
+                            && "A custom homecoming message".equals(((MailData) mail).getContent())));
+        }
+
+        /**
+         * Viewer-less recall text asks the locale resolver: a forced operator language wins (the
+         * closest standing equivalent of 6.x, whose recall text was mail.yml materialised into the
+         * server language); auto mode falls back (PR #75 UAT b2, ultimail.config.mail.materialize-switch).
+         */
+        @Test
+        @DisplayName("viewer-less recall text renders in the forced language, and in the fallback language only in auto mode")
+        void forcedLanguageWinsAndAutoModeFallsBack() throws Exception {
+            com.ultikits.plugins.mail.utils.TestMessages en =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
+            com.ultikits.ultitools.text.Messages spyMessages = org.mockito.Mockito.spy(en);
+            TestHelper.injectField(recallCommand, "messages", spyMessages);
+            com.ultikits.ultitools.text.LocaleResolver resolver =
+                    mock(com.ultikits.ultitools.text.LocaleResolver.class);
+            when(resolver.forced()).thenReturn(java.util.Optional.of(java.util.Locale.SIMPLIFIED_CHINESE));
+            when(resolver.fallback()).thenReturn(java.util.Locale.ENGLISH);
+            TestHelper.injectField(recallCommand, "localeResolver", resolver);
+            OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
+            when(offlinePlayer.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(offlinePlayer.getName()).thenReturn("OfflineGuy");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
+            @SuppressWarnings("unchecked")
+            DataOperator<MailData> mailOp = mock(DataOperator.class);
+            when(mailOp.getAll()).thenReturn(new ArrayList<>());
+            when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
+
+            recallCommand.sendRecallWithMessage(adminPlayer, new String[0]);
+
+            // TestMessages implements the MessageKey overload directly and drops the locale when
+            // delegating, so assert on the (key, locale) call the command itself makes.
+            verify(spyMessages, org.mockito.Mockito.atLeastOnce())
+                    .render(any(com.ultikits.ultitools.text.MessageKey.class),
+                            org.mockito.ArgumentMatchers.eq(java.util.Locale.SIMPLIFIED_CHINESE));
+
+            org.mockito.Mockito.clearInvocations(spyMessages);
+            when(resolver.forced()).thenReturn(java.util.Optional.empty());
+            recallCommand.sendRecallWithMessage(adminPlayer, new String[0]);
+            // (key, locale) with no extra args = the viewer-less catalogue renders; the server-name
+            // render fires once per recall and is the stable zero-vararg observation.
+            verify(spyMessages, org.mockito.Mockito.atLeastOnce())
+                    .render(any(com.ultikits.ultitools.text.MessageKey.class),
+                            org.mockito.ArgumentMatchers.eq(java.util.Locale.ENGLISH));
+            verify(spyMessages, org.mockito.Mockito.never())
+                    .render(any(com.ultikits.ultitools.text.MessageKey.class),
+                            org.mockito.ArgumentMatchers.eq(java.util.Locale.SIMPLIFIED_CHINESE));
+        }
+
+        /** Same class, email leg: the email subject comes from email.recall-subject, never from the message. */
+        @Test
+        @DisplayName("the recall email subject is built from email.recall-subject independently of any custom message")
+        void emailSubjectIsIndependentOfTheCustomMessage() throws Exception {
+            TestHelper.injectField(recallCommand, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+            java.lang.reflect.Method text = RecallCommand.class.getDeclaredMethod("text",
+                    String.class, String.class, String.class, String.class,
+                    com.ultikits.ultitools.text.Arg[].class);
+            text.setAccessible(true); // NOPMD
+
+            Object subject = text.invoke(recallCommand, "email.recall-subject", "Minecraft Server",
+                    "Player", "Admin",
+                    new com.ultikits.ultitools.text.Arg[]{
+                            com.ultikits.ultitools.text.Arg.string("server", "Minecraft Server")});
+
+            assertThat(subject).isEqualTo("[Minecraft Server] We miss you!");
         }
     }
 

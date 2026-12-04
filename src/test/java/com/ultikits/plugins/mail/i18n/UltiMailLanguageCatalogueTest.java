@@ -89,12 +89,8 @@ class UltiMailLanguageCatalogueTest {
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
                     "key",
                     "RecallCommand#text renders the message-catalogue key of the six config/mail.yml "
-                            + "text settings (BuiltInTexts#CATALOGUE_KEYS) when the setting is still built-in text",
-                    "mail.notify.received", "mail.recall.server_name", "mail.recall.subject",
-                    "mail.recall.content", "mail.recall.email_subject", "mail.recall.email_content"),
-            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
-                    "key",
-                    "the second render branch of RecallCommand#text (audience locale) -- same key domain",
+                            + "text settings (BuiltInTexts#CATALOGUE_KEYS) when the setting is still built-in "
+                            + "text, in the viewer-less recall locale (one render call since the UAT b2 fix)",
                     "mail.notify.received", "mail.recall.server_name", "mail.recall.subject",
                     "mail.recall.content", "mail.recall.email_subject", "mail.recall.email_content"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",

@@ -53,6 +53,9 @@ public class RecallCommand extends BaseCommandExecutor {
     private Messages messages;
 
     @Autowired
+    private com.ultikits.ultitools.text.LocaleResolver localeResolver;
+
+    @Autowired
     private Scheduler scheduler;
 
     /**
@@ -167,21 +170,23 @@ public class RecallCommand extends BaseCommandExecutor {
 
     /**
      * Send in-game mail to a player. Text settings that are still built-in text follow the message
-     * catalogue in the receiver's last known language; operator-edited values are used as written,
-     * their {@code {SERVER}}/{@code {SENDER}} placeholders filled (maintainer rule of 2026-12-04).
+     * catalogue; operator-edited values are used as written, their {@code {SERVER}}/{@code {SENDER}}
+     * placeholders filled (maintainer rule of 2026-12-04). The subject ALWAYS comes from the
+     * recall.subject text — a custom message replaces the CONTENT only, as 6.x
+     * ({@code origin/master} {@code sendGameMail}) did; PR #75 UAT batch 2 caught this build
+     * substituting the subject too.
      */
     private void sendGameMail(String receiverUuid, String receiverName, String senderName, String customMessage) {
         // Paper 26.3 build 258 exposes no last-known locale for offline players (javap: no
-        // OfflinePlayer#getLocale), so built-in recall text renders in the fallback language --
-        // the same server-language behaviour 6.x had.
+        // OfflinePlayer#getLocale), so viewer-less recall text renders in the server's configured
+        // language (forced mode) or the fallback language (auto mode) — 6.x rendered it in the
+        // language mail.yml had been materialised into at start.
         String serverName = serverNameText();
-        String subject = customMessage == null
-            ? text("recall.subject", null, serverName, receiverName, senderName,
-                Arg.string("server", serverName))
-            : fill(customMessage, serverName, senderName, receiverName);
+        String subject = text("recall.subject", serverName, receiverName, senderName,
+            Arg.string("server", serverName));
         String content = customMessage != null
             ? fill(customMessage, serverName, senderName, receiverName)
-            : text("recall.content", null, serverName, receiverName, senderName,
+            : text("recall.content", serverName, receiverName, senderName,
                 Arg.string("server", serverName), Arg.string("sender", senderName));
 
         MailData mail = new MailData();
@@ -198,21 +203,29 @@ public class RecallCommand extends BaseCommandExecutor {
     }
 
     /**
-     * Resolve one text setting: built-in text renders through the message catalogue in
-     * {@code locale} (fallback language when {@code null}); an operator value is returned with
+     * Resolve one text setting: built-in text renders through the message catalogue in the
+     * viewer-less recall language ({@link #viewerlessLocale()}); an operator value is returned with
      * its {@code {NAME}} placeholders filled from the pairs that follow.
      */
-    private String text(String configPath, Locale locale, String serverName, String playerName,
+    private String text(String configPath, String serverName, String playerName,
                         String senderName, Arg... builtInArgs) {
         String operatorValue = configuredValue(configPath);
         if (BuiltInTexts.isBuiltIn(configPath, operatorValue)) {
             String key = BuiltInTexts.catalogueKey(configPath);
-            var component = locale == null
-                ? messages.render(messages.key(key), Audience.empty(), builtInArgs)
-                : messages.render(messages.key(key), locale, builtInArgs);
+            var component = messages.render(messages.key(key), viewerlessLocale(), builtInArgs);
             return PlainTextComponentSerializer.plainText().serialize(component);
         }
         return fill(operatorValue, String.valueOf(serverName), senderName, playerName);
+    }
+
+    /**
+     * The language recall text takes when it has no viewer to ask: the forced language when the
+     * operator configured one, the fallback language in auto mode. This is the closest standing
+     * equivalent of 6.x, whose recall text was the mail.yml value materialised into the server
+     * language at start.
+     */
+    private Locale viewerlessLocale() {
+        return localeResolver.forced().orElseGet(localeResolver::fallback);
     }
 
     /**
@@ -226,7 +239,7 @@ public class RecallCommand extends BaseCommandExecutor {
             return operatorValue;
         }
         return PlainTextComponentSerializer.plainText().serialize(messages.render(
-                messages.key(BuiltInTexts.catalogueKey("recall.server-name")), Audience.empty()));
+                messages.key(BuiltInTexts.catalogueKey("recall.server-name")), viewerlessLocale()));
     }
 
     /** Fills {@code {NAME}} placeholders of an operator-written value, as 6.x did. */
@@ -257,15 +270,14 @@ public class RecallCommand extends BaseCommandExecutor {
             return;
         }
 
-        // Emails have no client to render for: built-in text uses the fallback language.
+        // Emails have no client to render for: built-in text follows the server's configured
+        // language (viewerlessLocale), the 6.x parity for recall text.
         String serverName = serverNameText();
-        String subject = customMessage == null
-            ? text("email.recall-subject", null, serverName, playerName, senderName,
-                Arg.string("server", serverName))
-            : fill(customMessage, serverName, senderName, playerName);
+        String subject = text("email.recall-subject", serverName, playerName, senderName,
+            Arg.string("server", serverName));
         String content = customMessage != null
             ? fill(customMessage, serverName, senderName, playerName)
-            : text("email.recall-content", null, serverName, playerName, senderName,
+            : text("email.recall-content", serverName, playerName, senderName,
                 Arg.string("server", serverName),
                 Arg.string("player", playerName),
                 Arg.string("sender", senderName));
