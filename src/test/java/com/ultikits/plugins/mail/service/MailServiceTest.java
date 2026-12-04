@@ -57,6 +57,9 @@ class MailServiceTest {
 
     private MailConfig config;
 
+    /** The fixed clock injected into {@code mailService}; the service stamps ITS millis. */
+    private java.time.Clock injectedClock;
+
     @Mock
     private Player sender;
 
@@ -120,8 +123,8 @@ class MailServiceTest {
                 com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
         injectField(mailService, "scheduler",
                 new com.ultikits.plugins.mail.utils.TestScheduler());
-        injectField(mailService, "clock", java.time.Clock.fixed(java.time.Instant.now(),
-                java.time.ZoneOffset.UTC));
+        injectedClock = java.time.Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC);
+        injectField(mailService, "clock", injectedClock);
     }
 
     @AfterEach
@@ -364,12 +367,12 @@ class MailServiceTest {
         @Test
         @DisplayName("邮件数据应设置发送时间")
         void shouldSetSentTime() {
-            long before = System.currentTimeMillis();
+            // The service stamps the injected fixed clock, so the expected stamp is exact;
+            // bounding by the wall clock races the setup-vs-test gap and flakes on CI.
+            long stamped = injectedClock.millis();
             mailService.sendMail(sender, "ReceiverPlayer", "标题", "内容", null);
 
-            verify(mockDataOperator).insert(argThat(mail ->
-                mail.getSentTime() >= before && mail.getSentTime() <= System.currentTimeMillis()
-            ));
+            verify(mockDataOperator).insert(argThat(mail -> mail.getSentTime() == stamped));
         }
 
         @Test
@@ -2666,15 +2669,12 @@ class MailServiceTest {
                 String.class, String.class, ItemStack[].class, List.class);
             method.setAccessible(true);
 
-            long before = System.currentTimeMillis();
             MailData result = (MailData) method.invoke(mailService,
                 "senderUuid", "SenderName", "receiverUuid", "ReceiverName",
                 "Subject", "Content", null, null);
-            long after = System.currentTimeMillis();
 
-            // the service stamps the clock it was given; the wall clock and this assertion's
-            // bounds are different readers of it, so allow a small skew.
-            assertThat(result.getSentTime()).isBetween(before - 1000, after + 1000);
+            // the service stamps the injected fixed clock exactly.
+            assertThat(result.getSentTime()).isEqualTo(injectedClock.millis());
         }
     }
 
