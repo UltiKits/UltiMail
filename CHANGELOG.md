@@ -32,11 +32,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `/recall` stays console-usable and prints its English result lines there. 控制台运行
   `/mail`、`/sendmail` 时改为得到 Paper 的 `Unknown or incomplete command`（6.x 会以非玩家身份
   执行部分流程）；`/recall` 仍可在控制台使用。
-- The attachment selector now enforces `max-items` at placement time: a placement beyond the limit is
-  refused on the spot with the `mail.gui.selector.limit` notice and the stack never leaves the hand;
-  6.x accepted over-cap placements silently and only trimmed them at Confirm. Taking items back out
-  of the selector is never capped. 选择页的 `max-items` 改为放置时即拒绝并提示，物品不离开手；
-  6.x 是放置不限、确认时才裁剪。取出不受限。
+- More transfer paths now pass the selector's `max-items` placement cap. 6.x already refused
+  shift-clicks and drags that would add attachments beyond the limit; 7.x's page additionally refuses
+  a plain-click placement, adding quantity onto a stack already in the selector, and a swap while
+  the page is at the cap — every such placement is refused at placement time with the
+  `mail.gui.selector.limit` notice and the stack never leaves the hand; Confirm-time truncation
+  remains as the defensive net. Taking items back out is never capped. 6.x 本就会拦下超过上限的
+  shift-click 与拖入；7.x 的选择页进一步拦下直接点击放入、往选择页已有物品上补数量、以及到达
+  上限时的交换——这些放置都在放置时即拒绝并提示 `mail.gui.selector.limit`，物品不离开手，确认时
+  裁剪保留为兜底。取出不受限。
 - On the framework declarative pages the toolbar icons (Cancel, Confirm, fillers) are button icons:
   default clicks that place or take items (left/right clicks, shift-clicks, drags landing on the
   content area) all pass the placement cap, while gestures the framework cancels — collect-cursor
