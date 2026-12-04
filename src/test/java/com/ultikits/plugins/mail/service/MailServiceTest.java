@@ -2303,6 +2303,80 @@ class MailServiceTest {
             verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
                 message -> message.contains("[mail.send.attachment_failed]")));
         }
+
+        @Test
+        @DisplayName("第一条就写库失败：整场群发判失败，托管附件退回背包")
+        void broadcastStorageFailureBeforeAnyDeliveryRefundsAttachments() {
+            OfflinePlayer other = mock(OfflinePlayer.class);
+            when(other.getUniqueId()).thenReturn(receiverUuid);
+            when(other.getName()).thenReturn("ReceiverPlayer");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{other});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).insert(any(MailData.class));
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator).insert(any(MailData.class));
+            verify(senderInventory).addItem(attachment);
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_failed]")));
+        }
+
+        @Test
+        @DisplayName("已投出若干封后写库失败：报部分失败，不退托管附件")
+        void broadcastStorageFailureAfterPartialDeliveryReportsPartialWithoutRefund() {
+            OfflinePlayer first = mock(OfflinePlayer.class);
+            when(first.getUniqueId()).thenReturn(receiverUuid);
+            when(first.getName()).thenReturn("ReceiverOne");
+            when(first.isOnline()).thenReturn(false);
+            OfflinePlayer second = mock(OfflinePlayer.class);
+            when(second.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(second.getName()).thenReturn("ReceiverTwo");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{first, second});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doNothing().doThrow(new DataAccessException("connection lost"))
+                .when(mockDataOperator).insert(any(MailData.class));
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator, times(2)).insert(any(MailData.class));
+            verify(senderInventory, never()).addItem(any(ItemStack[].class));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_partial]") && message.contains("sent=1")));
+        }
+
+        @Test
+        @DisplayName("写入已提交但提交阶段报错：结果不明，不退不重试只报 storage_unknown")
+        void broadcastUncertainCommitReportsUnknownWithoutRefund() throws Exception {
+            OfflinePlayer other = mock(OfflinePlayer.class);
+            when(other.getUniqueId()).thenReturn(receiverUuid);
+            when(other.getName()).thenReturn("ReceiverPlayer");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{other});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            // The callable returns (write committed) and the commit itself then fails.
+            when(mockDataOperator.transaction(any(Callable.class))).thenAnswer(call -> {
+                call.<Callable<Void>>getArgument(0).call();
+                throw new DataAccessException("commit failed");
+            });
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator).insert(any(MailData.class));
+            verify(mockDataOperator, times(1)).insert(any(MailData.class));
+            verify(senderInventory, never()).addItem(any(ItemStack[].class));
+            // The failed mail is not counted as delivered, so the confirmed count is 0.
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_unknown]") && message.contains("sent=0")));
+        }
     }
 
     // ==================== init Tests ====================
