@@ -181,6 +181,20 @@ subject that should itself end with that word cannot be sent as written; reword 
 本身就要以这个词结尾，无法按原样发送，请换一种写法（例如 `... items list`）。只写这个词、或什么文字都不写时，不会发送，
 并显示该命令的用法。
 
+**Real-email recall sends 0 emails with any released UltiLogin.** A real-email recall (`email.enabled`) must
+look up each player's registered mailbox. This module performs that lookup by reflection into UltiLogin
+(`com.ultikits.plugins.login.UltiLogin.getInstance()` and its `AccountData` operator) to avoid a hard
+dependency, but no released UltiLogin version (v1.0.0, v2.0.0, v2.1.0) exposes that entry point, so the
+lookup always fails and the number of players recalled by real email is 0. This is existing 6.x behaviour,
+unchanged in this version; in-game recall mail is unaffected and still reaches offline players. A public
+Login↔Mail mailbox-lookup contract would remove the reflection entirely.
+
+**真实电子邮件召回在任何已发布 UltiLogin 下召回数为 0。** 真实电子邮件召回（`email.enabled`）需要查询每位玩家登记的
+邮箱。本模块为避免硬依赖，以反射调用 UltiLogin（`com.ultikits.plugins.login.UltiLogin.getInstance()` 及其
+`AccountData` 数据入口）来查找，而已发布的 UltiLogin（v1.0.0、v2.0.0、v2.1.0）均未提供该入口，反射查找必然失败，
+因此通过电子邮件召回送达的玩家数为 0。此为 6.x 既有行为，本版未改变；游戏内召回邮件不受影响，仍会送达离线玩家。
+若 Login↔Mail 之间提供公开的查邮箱契约，即可完全去掉这层反射。
+
 ## 🖼️ GUI 预览
 
 ### 收件箱 GUI

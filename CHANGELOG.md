@@ -92,6 +92,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - 修复 6.x 的附件丢失问题：群发写库失败且确认零封投递时提示失败并退回附件；部分投递时保留已投递邮件、
   告知数量且不退另一份；投递结果不明时记录邮件 ID、提示发件人核对，不退附件、不重试。
 
+### Documentation
+
+- The README's known limitations now state: a real-email recall must look up each player's mailbox; this
+  module does that lookup by reflection into `UltiLogin.getInstance()`, and no released UltiLogin exposes
+  that entry point, so the number of players recalled by real email is 0. This is existing 6.x behaviour,
+  unchanged in this version; in-game recall is unaffected.
+- README「已知限制」新增：真实电子邮件召回需要查玩家邮箱，本模块以反射调用 `UltiLogin.getInstance()` 查找，
+  而已发布的 UltiLogin 均无该入口，故邮件召回数为 0；此为 6.x 既有行为，本版未改变；游戏内召回不受影响。
+
 ## [2.1.0] - 2026-11-09
 
 ### Added
