@@ -104,7 +104,11 @@ class FreeTextTrailingFlagTest {
         void setUp() throws Exception {
             UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
             command = spy(new MailCommand(mailService));
-            TestHelper.injectField(command, "plugin", plugin);
+            TestHelper.injectField(command, "messages",
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+            TestHelper.injectField(command, "scheduler",
+                    new com.ultikits.plugins.mail.utils.TestScheduler());
+            TestHelper.injectField(command, "ui", org.mockito.Mockito.mock(com.ultikits.ultitools.ui.UiService.class));
             lenient().doNothing().when(command).sendAll(any(), anyString());
             lenient().doNothing().when(command).sendAllWithItems(any(), anyString());
         }
@@ -147,7 +151,7 @@ class FreeTextTrailingFlagTest {
             command.sendAllFreeText(player, new String[]{"items"});
             verify(command, never()).sendAll(any(), anyString());
             verify(command, never()).sendAllWithItems(any(), anyString());
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("help_sendall")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.help.sendall]")));
         }
 
         @Test
@@ -156,7 +160,7 @@ class FreeTextTrailingFlagTest {
             command.sendAllFreeText(player, new String[0]);
             verify(command, never()).sendAll(any(), anyString());
             verify(command, never()).sendAllWithItems(any(), anyString());
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("help_sendall")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.help.sendall]")));
         }
     }
 
@@ -176,7 +180,11 @@ class FreeTextTrailingFlagTest {
         void setUp() throws Exception {
             UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
             command = spy(new SendMailCommand(mailService, bukkitPlugin));
-            TestHelper.injectField(command, "ultiPlugin", plugin);
+            TestHelper.injectField(command, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(command, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(command, "ui", org.mockito.Mockito.mock(com.ultikits.ultitools.ui.UiService.class));
             lenient().doNothing().when(command).sendMail(any(), anyString(), anyString());
             lenient().doNothing().when(command).sendMailWithItems(any(), anyString(), anyString());
         }
@@ -220,7 +228,7 @@ class FreeTextTrailingFlagTest {
             command.sendMailFreeText(sender, "Alex", new String[]{"attach"});
             verify(command, never()).sendMail(any(), anyString(), anyString());
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("help_sendmail_title")));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
         }
 
         @Test
@@ -229,7 +237,7 @@ class FreeTextTrailingFlagTest {
             command.sendMailFreeText(sender, "Alex", new String[0]);
             verify(command, never()).sendMail(any(), anyString(), anyString());
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("help_sendmail_title")));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
         }
     }
 }

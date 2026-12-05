@@ -35,7 +35,7 @@ class MailExpiryConfigTest {
         MailConfig config = ConfigFileFixture.load(plugin);
         DataOperator<MailData> operator = mock(DataOperator.class);
         when(plugin.getDataOperator(MailData.class)).thenReturn(operator);
-        new MailExpiryService(plugin, config).purgeExpiredMail();
+        new MailExpiryService(plugin, config, java.time.Clock.systemUTC()).purgeExpiredMail();
         assertThat(config.getExpiryRetentionDays()).isZero();
         verifyNoInteractions(operator);
         String onDisk = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
@@ -56,7 +56,7 @@ class MailExpiryConfigTest {
         old.setRead(true);
         old.setSentTime(System.currentTimeMillis() - 13 * 86400000L);
         when(operator.getAll()).thenReturn(Collections.singletonList(old));
-        MailExpiryService service = new MailExpiryService(plugin, config);
+        MailExpiryService service = new MailExpiryService(plugin, config, java.time.Clock.systemUTC());
         assertThat(config.getExpiryRetentionDays()).isEqualTo(12);
         assertThat(YamlConfiguration.loadConfiguration(file.toFile()).getInt("expiry.retention-days")).isEqualTo(12);
         service.purgeExpiredMail();

@@ -1,9 +1,12 @@
 package com.ultikits.plugins.mail.commands;
 
+import com.ultikits.plugins.mail.config.MailConfig;
+import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.MockBukkitHelper;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.interfaces.DataOperator;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -13,17 +16,23 @@ import org.bukkit.conversations.Conversation;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedConstruction;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -31,7 +40,11 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -74,7 +87,11 @@ class SendMailCommandConversationIntegrationTest {
         UltiToolsPlugin ultiPlugin = TestHelper.mockUltiToolsPlugin();
 
         command = new SendMailCommand(mockMailService, plugin);
-        TestHelper.injectField(command, "ultiPlugin", ultiPlugin);
+        TestHelper.injectField(command, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(command, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(command, "ui", org.mockito.Mockito.mock(com.ultikits.ultitools.ui.UiService.class));
     }
 
     @AfterEach
@@ -105,8 +122,8 @@ class SendMailCommandConversationIntegrationTest {
             .isTrue();
 
         // Conversation.begin() -> outputNextPrompt() already queued the prompt text
-        // ("[input_content_prompt]") before the sender has typed anything.
-        assertThat(nextPlainMessage()).contains("[input_content_prompt]");
+        // ("[mail.input.content_prompt]") before the sender has typed anything.
+        assertThat(nextPlainMessage()).contains("[mail.input.content_prompt]");
 
         sender.acceptConversationInput("邮件内容");
 
@@ -122,7 +139,7 @@ class SendMailCommandConversationIntegrationTest {
         String outcome = nextPlainMessage();
         assertThat(outcome)
             .as("the success message must actually reach the player, not merely be attempted")
-            .contains("[mail_sent_success]");
+            .contains("[mail.sent.confirmation]");
     }
 
     @Test
@@ -185,6 +202,58 @@ class SendMailCommandConversationIntegrationTest {
         return total;
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void singleSendConservesAttachmentIfSerializationFails(boolean serializationFails) throws Exception {
+        server.addPlayer("ReceiverName");
+        UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+        DataOperator<MailData> storage = plugin.getDataOperator(MailData.class);
+        MailService service = new MailService();
+        TestHelper.injectField(service, "plugin", plugin);
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(service, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
+        TestHelper.injectField(service, "config", new MailConfig());
+        service.init();
+        command = new SendMailCommand(service, MockBukkit.createMockPlugin());
+        TestHelper.injectField(command, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(command, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(command, "ui", org.mockito.Mockito.mock(com.ultikits.ultitools.ui.UiService.class));
+        startSingleAttachmentSendAndFillTheInventory();
+
+        try (MockedConstruction<BukkitObjectOutputStream> stream = serializationFails
+            ? mockConstruction(BukkitObjectOutputStream.class,
+                (output, context) -> doThrow(new IOException("simulated serialization failure"))
+                    .when(output).writeObject(any())) : null) {
+            sender.acceptConversationInput("Test body");
+            if (serializationFails) {
+                assertThat(stream.constructed()).hasSize(1);
+                verify(plugin.getLogger()).warn(org.mockito.ArgumentMatchers.contains("[mail.log.serialize_failed]"));
+            }
+        }
+
+        assertThat(sender.isConversing()).isFalse();
+        assertThat(nextPlainMessage()).contains("[mail.input.content_prompt]");
+        assertThat(nextPlainMessage()).contains("Test body");
+        if (serializationFails) {
+            assertThat(countDroppedCopper()).isEqualTo(1);
+            assertThat(countCopperHeldBySender()).isZero();
+            verifyNoInteractions(storage);
+            assertThat(nextPlainMessage()).contains("[mail.send.attachment_failed]");
+            assertThat(sender.nextComponentMessage()).isNull();
+        } else {
+            ArgumentCaptor<MailData> stored = ArgumentCaptor.forClass(MailData.class);
+            verify(storage).insert(stored.capture());
+            assertThat(service.getItemCount(stored.getValue())).isEqualTo(1);
+            assertThat(countDroppedCopper() + countCopperHeldBySender()).isZero();
+            assertThat(nextPlainMessage()).contains("[mail.sent.confirmation]");
+        }
+    }
+
     /** Every copper ingot anywhere in the sender's inventory, including armour and off-hand. */
     private int countCopperHeldBySender() {
         int total = 0;
@@ -205,7 +274,7 @@ class SendMailCommandConversationIntegrationTest {
         boolean found = false;
         Component next = sender.nextComponentMessage();
         while (next != null) {
-            if (PlainTextComponentSerializer.plainText().serialize(next).contains("[send_cancelled]")) {
+            if (PlainTextComponentSerializer.plainText().serialize(next).contains("[mail.send.cancelled]")) {
                 found = true;
             }
             next = sender.nextComponentMessage();

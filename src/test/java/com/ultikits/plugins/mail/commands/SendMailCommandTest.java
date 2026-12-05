@@ -100,7 +100,11 @@ class SendMailCommandTest {
 
         // Create command and inject dependencies
         command = new SendMailCommand(mockMailService, mockPlugin);
-        TestHelper.injectField(command, "ultiPlugin", mockUltiPlugin);
+        TestHelper.injectField(command, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        TestHelper.injectField(command, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        TestHelper.injectField(command, "ui", mock(com.ultikits.ultitools.ui.UiService.class));
     }
 
     @AfterEach
@@ -124,7 +128,7 @@ class SendMailCommandTest {
 
             command.sendMailWithItems(sender, "receiver", "subject");
 
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_no_item_in_hand]")));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.send.no_item_in_hand]")));
         }
 
         @Test
@@ -186,11 +190,11 @@ class SendMailCommandTest {
 
         @SuppressWarnings("unchecked")
         private Consumer<ItemStack[]> onConfirmCallback() {
-            return (Consumer<ItemStack[]>) capturedArgs.get(3);
+            return (Consumer<ItemStack[]>) capturedArgs.get(5);
         }
 
         private Runnable onCancelCallback() {
-            return (Runnable) capturedArgs.get(4);
+            return (Runnable) capturedArgs.get(6);
         }
 
         /**
@@ -204,7 +208,7 @@ class SendMailCommandTest {
         void selectorLimitIsTheConfiguredMaxItems() {
             openAdminAttachmentSelector();
 
-            assertThat(capturedArgs.get(1)).isEqualTo(new MailConfig().getMaxItems());
+            assertThat(capturedArgs.get(4)).isEqualTo(new MailConfig().getMaxItems());
             assertThat(new MailConfig().getMaxItems()).as("POSITIVE CONTROL: the default differs from 45").isNotEqualTo(45);
         }
 
@@ -257,7 +261,7 @@ class SendMailCommandTest {
             onCancelCallback().run();
 
             verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cancelled]")));
+                msg.contains("[mail.send.cancelled]")));
         }
     }
 
@@ -271,24 +275,20 @@ class SendMailCommandTest {
         @DisplayName("under language: en each /sendmail help line shows its command once (UltiKits/UltiMail#21's class)")
         @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
         void helpLinesShowTheirCommandOnce() throws Exception {
-            java.lang.reflect.Field pluginField = SendMailCommand.class.getDeclaredField("ultiPlugin");
-            pluginField.setAccessible(true);
-            UltiToolsPlugin mockUltiPlugin = (UltiToolsPlugin) pluginField.get(command);
-            when(mockUltiPlugin.i18n(anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
-            String attach = org.bukkit.ChatColor.YELLOW + "/sendmail <player> <subject> attach"
-                    + org.bukkit.ChatColor.WHITE + " - Send mail with attachment";
+            com.ultikits.plugins.mail.utils.TestMessages en =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
+            TestHelper.injectField(command, "messages", en);
 
             command.help(sender);
 
             org.mockito.ArgumentCaptor<String> lines = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(sender, atLeast(1)).sendMessage(lines.capture());
-            assertThat(lines.getAllValues()).contains(attach);
+            assertThat(lines.getAllValues()).contains(en.plain("mail.help.sendmail.attach"));
             for (String line : lines.getAllValues()) {
-                String plain = org.bukkit.ChatColor.stripColor(line);
-                int dash = plain.indexOf(" - ");
+                int dash = line.indexOf(" - ");
                 if (dash > 0) {
-                    assertThat(plain.substring(dash + 3)).as("line %s", plain)
-                            .doesNotContain(plain.substring(0, dash));
+                    assertThat(line.substring(dash + 3)).as("line %s", line)
+                            .doesNotContain(line.substring(0, dash));
                 }
             }
         }
@@ -306,8 +306,10 @@ class SendMailCommandTest {
         void shouldContainSendmailCommand() {
             command.help(sender);
 
+            // keys-only doubles print the key, not the command line; the /sendmail usage lines are
+            // mail.help.sendmail.header/.text/.attach.
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/sendmail")
+                msg.contains("[mail.help.sendmail.")
             ));
         }
 
@@ -493,7 +495,7 @@ class SendMailCommandTest {
 
             command.sendMailWithItems(sender, "receiver", "subject");
 
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[error_no_item_in_hand]")));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.send.no_item_in_hand]")));
         }
 
         @Test
@@ -508,7 +510,7 @@ class SendMailCommandTest {
             }
 
             verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[attachment_gui_hint]")
+                msg.contains("[mail.gui.selector.hint]")
             ));
         }
     }
@@ -519,15 +521,25 @@ class SendMailCommandTest {
     @DisplayName("i18n 方法测试")
     class I18nTests {
 
+        /**
+         * 7.x: the 6.x private {@code i18n(String)} shim is gone -- every text goes through the
+         * injected {@link com.ultikits.ultitools.text.Messages}; what still must hold is that the
+         * command's keys carry this module's namespace.
+         */
         @Test
-        @DisplayName("i18n 应该委托给 ultiPlugin")
-        void shouldDelegateToUltiPlugin() throws Exception {
-            Method method = SendMailCommand.class.getDeclaredMethod("i18n", String.class);
-            method.setAccessible(true);
+        @DisplayName("the injected Messages answers keys under this module's namespace")
+        void keysCarryTheModuleNamespace() throws Exception {
+            com.ultikits.plugins.mail.utils.TestMessages en =
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
+            TestHelper.injectField(command, "messages", en);
 
-            String result = (String) method.invoke(command, "test_key");
+            java.lang.reflect.Field messagesField = SendMailCommand.class.getDeclaredField("messages");
+            messagesField.setAccessible(true); // NOPMD
+            com.ultikits.ultitools.text.Messages messages =
+                    (com.ultikits.ultitools.text.Messages) messagesField.get(command);
 
-            assertThat(result).isEqualTo("[test_key]");
+            assertThat(messages.namespace()).isEqualTo("ultimail");
+            assertThat(messages.key("mail.sent.confirmation").path()).isEqualTo("mail.sent.confirmation");
         }
     }
 
@@ -551,7 +563,7 @@ class SendMailCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[help_sendmail_title]")
+                msg.contains("[mail.help.sendmail.header]")
             ));
         }
 
@@ -569,7 +581,7 @@ class SendMailCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[help_cancel_hint]")
+                msg.contains("[mail.help.cancel_hint]")
             ));
         }
 
@@ -681,8 +693,8 @@ class SendMailCommandTest {
             when(ctx.getSessionData("mailService")).thenReturn(mockMailService);
             when(ctx.getSessionData("attachItems")).thenReturn(null);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
@@ -710,8 +722,8 @@ class SendMailCommandTest {
             when(ctx.getSessionData("mailService")).thenReturn(mockMailService);
             when(ctx.getSessionData("attachItems")).thenReturn(null);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
@@ -725,10 +737,10 @@ class SendMailCommandTest {
             // (and MockBukkit's own faithfully-reimplemented) Player#sendMessage is a documented
             // no-op while Conversable#isConversingModally() is true, so the confirmation must use
             // sendRawMessage, which always delivers, or it is silently dropped on a real client.
-            // Mock i18n returns "[mail_sent_success]", replace("{RECEIVER}", ...) has no effect
+            // Mock i18n returns "[mail.sent.confirmation]", replace("{RECEIVER}", ...) has no effect
             // since the mock key doesn't contain {RECEIVER}
             verify(sender, times(1)).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[mail_sent_success]")
+                msg.contains("[mail.sent.confirmation]")
             ));
             verify(sender, never()).sendMessage(anyString());
         }
@@ -747,8 +759,8 @@ class SendMailCommandTest {
             when(ctx.getSessionData("mailService")).thenReturn(mockMailService);
             when(ctx.getSessionData("attachItems")).thenReturn(null);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(false);
@@ -784,8 +796,8 @@ class SendMailCommandTest {
             when(ctx.getSessionData("mailService")).thenReturn(mockMailService);
             when(ctx.getSessionData("attachItems")).thenReturn(attachItems);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), eq(attachItems)))
                 .thenReturn(false);
@@ -829,8 +841,8 @@ class SendMailCommandTest {
             when(ctx.getSessionData("mailService")).thenReturn(mockMailService);
             when(ctx.getSessionData("attachItems")).thenReturn(attachItems);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), eq(attachItems)))
                 .thenReturn(true);
@@ -857,15 +869,15 @@ class SendMailCommandTest {
                 String.class, String.class).newInstance("Receiver", "Subject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             Method getPromptText = contentPromptClass.getDeclaredMethod("getPromptText",
                 org.bukkit.conversations.ConversationContext.class);
 
             String result = (String) getPromptText.invoke(prompt, ctx);
 
-            assertThat(result).contains("[input_content_prompt]");
+            assertThat(result).contains("[mail.input.content_prompt]");
         }
 
         @Test
@@ -885,8 +897,8 @@ class SendMailCommandTest {
             ItemStack[] attachItems = new ItemStack[]{mockItem};
             when(ctx.getSessionData("attachItems")).thenReturn(attachItems);
 
-            UltiToolsPlugin ctxPlugin = TestHelper.mockUltiToolsPlugin();
-            when(ctx.getSessionData("ultiPlugin")).thenReturn(ctxPlugin);
+            when(ctx.getSessionData("messages")).thenReturn(
+                    com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
             when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
@@ -957,7 +969,7 @@ class SendMailCommandTest {
             conversation.abandon(new ConversationAbandonedEvent(conversation, canceller));
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cancelled]")));
+                msg.contains("[mail.send.cancelled]")));
             verify(senderInventory).addItem(clonedDiamond);
         }
 
@@ -1036,7 +1048,7 @@ class SendMailCommandTest {
             Conversation conversation = captor.getValue();
 
             assertThat(conversation.getContext().getSessionData("mailService")).isSameAs(mockMailService);
-            assertThat(conversation.getContext().getSessionData("ultiPlugin")).isNotNull();
+            assertThat(conversation.getContext().getSessionData("messages")).isNotNull();
         }
 
         @Test
@@ -1052,7 +1064,7 @@ class SendMailCommandTest {
             conversation.abandon(new ConversationAbandonedEvent(conversation, canceller));
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cancelled]")));
+                msg.contains("[mail.send.cancelled]")));
         }
 
         @Test
@@ -1071,7 +1083,7 @@ class SendMailCommandTest {
             conversation.abandon(new ConversationAbandonedEvent(conversation));
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cancelled]")));
+                msg.contains("[mail.send.cancelled]")));
         }
 
         @Test

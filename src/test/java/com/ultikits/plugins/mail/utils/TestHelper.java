@@ -38,12 +38,7 @@ public final class TestHelper {
         UltiToolsPlugin plugin = mock(UltiToolsPlugin.class, withSettings().lenient());
         PluginLogger mockLogger = mock(PluginLogger.class);
 
-        // Mock i18n - returns [key] format for test assertions
-        lenient().when(plugin.i18n(any(String.class))).thenAnswer(invocation -> {
-            String key = invocation.getArgument(0);
-            return "[" + key + "]";
-        });
-
+        // 7.x: text goes through Messages (TestMessages.forCode), not plugin.i18n.
         lenient().when(plugin.getLogger()).thenReturn(mockLogger);
 
         // Mock DataOperator
@@ -82,7 +77,8 @@ public final class TestHelper {
         when(config.getSendCooldown()).thenReturn(10);
         when(config.isNotifyOnJoin()).thenReturn(true);
         when(config.getNotifyDelay()).thenReturn(3);
-        when(config.getMailReceivedMessage()).thenReturn("&e[邮件] &f你收到了来自 &a{SENDER} &f的新邮件！");
+        when(config.getMailReceivedMessage()).thenReturn(
+                com.ultikits.plugins.mail.config.BuiltInTexts.SHIPPED_MAIL_RECEIVED);
         return config;
     }
 
@@ -131,10 +127,8 @@ public final class TestHelper {
         field.set(config, plugin);
     }
 
-    /** A plugin double whose {@code i18n} answers from the module's real {@code code} catalogue. */
+    /** A plugin double; pair with {@link TestMessages#forCode(String)} for the catalogue language. */
     public static UltiToolsPlugin pluginIn(String code) {
-        UltiToolsPlugin plugin = mockUltiToolsPlugin();
-        lenient().when(plugin.i18n(any(String.class))).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer(code));
-        return plugin;
+        return mockUltiToolsPlugin();
     }
 }

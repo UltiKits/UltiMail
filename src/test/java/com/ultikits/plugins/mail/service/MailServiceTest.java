@@ -10,8 +10,10 @@ import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.Server;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
@@ -19,17 +21,21 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitScheduler;
+import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -52,6 +58,9 @@ class MailServiceTest {
     private Query<MailData> mockQueryBuilder;
 
     private MailConfig config;
+
+    /** The fixed clock injected into {@code mailService}; the service stamps ITS millis. */
+    private java.time.Clock injectedClock;
 
     @Mock
     private Player sender;
@@ -112,6 +121,12 @@ class MailServiceTest {
         injectField(mailService, "config", config);
         injectField(mailService, "dataOperator", mockDataOperator);
         injectField(mailService, "plugin", mockPlugin);
+        injectField(mailService, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
+        injectField(mailService, "scheduler",
+                new com.ultikits.plugins.mail.utils.TestScheduler());
+        injectedClock = java.time.Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC);
+        injectField(mailService, "clock", injectedClock);
     }
 
     @AfterEach
@@ -354,12 +369,12 @@ class MailServiceTest {
         @Test
         @DisplayName("邮件数据应设置发送时间")
         void shouldSetSentTime() {
-            long before = System.currentTimeMillis();
+            // The service stamps the injected fixed clock, so the expected stamp is exact;
+            // bounding by the wall clock races the setup-vs-test gap and flakes on CI.
+            long stamped = injectedClock.millis();
             mailService.sendMail(sender, "ReceiverPlayer", "标题", "内容", null);
 
-            verify(mockDataOperator).insert(argThat(mail ->
-                mail.getSentTime() >= before && mail.getSentTime() <= System.currentTimeMillis()
-            ));
+            verify(mockDataOperator).insert(argThat(mail -> mail.getSentTime() == stamped));
         }
 
         @Test
@@ -686,7 +701,7 @@ class MailServiceTest {
 
             assertThat(recorded).isFalse();
             assertThat(mail.isDeletedByReceiver()).isFalse();
-            verify(TestHelper.getMockPlugin().getLogger()).error(contains("log_update_mail_failed"));
+            verify(TestHelper.getMockPlugin().getLogger()).error(contains("mail.log.update_failed"));
         }
 
         @Test
@@ -697,7 +712,7 @@ class MailServiceTest {
             mailService.markAsRead(mail);
 
             assertThat(mail.isRead()).isTrue();
-            verify(TestHelper.getMockPlugin().getLogger()).error(contains("log_mark_read_failed"));
+            verify(TestHelper.getMockPlugin().getLogger()).error(contains("mail.log.mark_read_failed"));
         }
 
         @Test
@@ -710,7 +725,7 @@ class MailServiceTest {
 
             verify(receiver, never()).performCommand(anyString());
             assertThat(mail.isCommandsExecuted()).isFalse();
-            verify(receiver).sendMessage(ArgumentMatchers.<String>argThat(m -> m.contains("[mail_commands_not_recorded]")));
+            verify(receiver).sendMessage(ArgumentMatchers.<String>argThat(m -> m.contains("[mail.commands.not_recorded]")));
         }
 
         @Test
@@ -1139,7 +1154,7 @@ class MailServiceTest {
 
             assertThat(recorded).isFalse();
             assertThat(mail.isDeletedByReceiver()).isFalse();
-            verify(TestHelper.getMockPlugin().getLogger()).error(contains("log_update_mail_failed"));
+            verify(TestHelper.getMockPlugin().getLogger()).error(contains("mail.log.update_failed"));
         }
 
         @Test
@@ -1317,7 +1332,7 @@ class MailServiceTest {
 
             // Second send should show cooldown msg
             verify(sender, atLeast(1)).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_cooldown]")
+                msg.contains("[mail.send.cooldown]")
             ));
         }
 
@@ -1328,7 +1343,7 @@ class MailServiceTest {
             mailService.sendMail(sender, "ReceiverPlayer", longSubject, "内容", null);
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_subject_too_long]")
+                msg.contains("[mail.send.subject_too_long]")
             ));
         }
 
@@ -1339,7 +1354,7 @@ class MailServiceTest {
             mailService.sendMail(sender, "ReceiverPlayer", "标题", longContent, null);
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_content_too_long]")
+                msg.contains("[mail.send.content_too_long]")
             ));
         }
 
@@ -1355,7 +1370,7 @@ class MailServiceTest {
             mailService.sendMail(sender, "ghost", "标题", "内容", null);
 
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_player_not_found]")
+                msg.contains("[mail.send.player_not_found]")
             ));
         }
 
@@ -1406,9 +1421,13 @@ class MailServiceTest {
             config.setMailReceivedMessage("&a{SENDER} 给你发了邮件");
             mailService.sendMail(sender, "ReceiverPlayer", "标题", "内容", null);
 
-            verify(receiver).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("SenderPlayer") && msg.contains("给你发了邮件")
-            ));
+            // 7.x: an operator's &-coded notice goes out as an adventure Component with real colour.
+            ArgumentCaptor<net.kyori.adventure.text.Component> sent =
+                    ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(receiver).sendMessage(sent.capture());
+            String plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+                    .plainText().serialize(sent.getValue());
+            assertThat(plain).contains("SenderPlayer").contains("给你发了邮件");
         }
 
         /**
@@ -1422,7 +1441,12 @@ class MailServiceTest {
             config.setMailReceivedMessage("{0}: mail from {SENDER}");
             mailService.sendMail(sender, "ReceiverPlayer", "subject", "content", null);
 
-            verify(receiver).sendMessage("{0}: mail from SenderPlayer");
+            ArgumentCaptor<net.kyori.adventure.text.Component> sent =
+                    ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            verify(receiver).sendMessage(sent.capture());
+            assertThat(net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+                    .plainText().serialize(sent.getValue()))
+                    .isEqualTo("{0}: mail from SenderPlayer");
         }
 
         @Test
@@ -1507,6 +1531,24 @@ class MailServiceTest {
 
             assertThat(result).isFalse();
             verify(mockDataOperator, never()).insert(any(MailData.class));
+        }
+
+        @Test
+        void internalSendRefusesAnUnserializableAttachmentWithoutMovingIt() {
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class,
+                (output, context) -> doThrow(new IOException("simulated serialization failure"))
+                    .when(output).writeObject(attachment))) {
+                assertThat(mailService.sendMailInternal(senderUuid, "SenderPlayer", "ReceiverPlayer",
+                    "Subject", "Content", new ItemStack[]{attachment})).isFalse();
+                assertThat(stream.constructed()).hasSize(1);
+            }
+            verify(mockDataOperator, never()).insert(any());
+            verify(attachment, never()).setAmount(anyInt());
+            verify(receiver, never()).sendMessage(anyString());
+            verifyNoInteractions(senderInventory);
         }
     }
 
@@ -1884,7 +1926,7 @@ class MailServiceTest {
 
             assertThat(ran).isEmpty();
             assertThat(mail.isCommandsExecuted()).isFalse();
-            verify(receiver).sendMessage(ArgumentMatchers.<String>argThat(m -> m.contains("[mail_commands_not_recorded]")));
+            verify(receiver).sendMessage(ArgumentMatchers.<String>argThat(m -> m.contains("[mail.commands.not_recorded]")));
         }
 
         @Test
@@ -1944,7 +1986,7 @@ class MailServiceTest {
             assertThat(mail.isCommandsExecuted()).isTrue();
             ArgumentCaptor<String> warning = ArgumentCaptor.forClass(String.class);
             verify(serviceLogger(), atLeastOnce()).warn(warning.capture());
-            assertThat(warning.getAllValues()).anyMatch(line -> line.contains("[log_mail_command_failed]"));
+            assertThat(warning.getAllValues()).anyMatch(line -> line.contains("[mail.log.command_failed]"));
         }
 
         /**
@@ -1958,9 +2000,6 @@ class MailServiceTest {
         void aCommandTheServerDoesNotRunIsLogged() throws Exception {
             doReturn(false).when(receiver).performCommand("nosuch ReceiverPlayer");
             mockedBukkit.when(() -> Bukkit.dispatchCommand(any(), eq("nosuchconsole ReceiverPlayer"))).thenReturn(false);
-            UltiToolsPlugin injected = injectedPlugin();
-            when(injected.i18n("log_mail_command_rejected"))
-                    .thenReturn(com.ultikits.plugins.mail.i18n.CatalogueText.text("en", "log_mail_command_rejected"));
             MailData mail = mailWithCommands(
                     "[\"nosuch %player%\",\"console:nosuchconsole %player%\",\"give %player% diamond 1\"]");
 
@@ -1991,7 +2030,7 @@ class MailServiceTest {
             assertThat(mail.isCommandsExecuted()).isTrue();
             ArgumentCaptor<String> warning = ArgumentCaptor.forClass(String.class);
             verify(serviceLogger(), atLeastOnce()).warn(warning.capture());
-            assertThat(warning.getAllValues()).anyMatch(line -> line.contains("[log_mail_command_failed]"));
+            assertThat(warning.getAllValues()).anyMatch(line -> line.contains("[mail.log.command_failed]"));
         }
 
         /**
@@ -2001,9 +2040,6 @@ class MailServiceTest {
         @Test
         @DisplayName("the failed-command warning names the mail and the command, filled in one pass")
         void theFailedCommandWarningNamesTheMailAndTheCommand() throws Exception {
-            UltiToolsPlugin injected = injectedPlugin();
-            when(injected.i18n("log_mail_command_failed"))
-                    .thenReturn(com.ultikits.plugins.mail.i18n.CatalogueText.text("en", "log_mail_command_failed"));
             MailData mail = mailWithCommands("[\"boom {ERROR} {MAIL}\"]");
 
             mailService.executeMailCommands(receiver, mail);
@@ -2044,7 +2080,7 @@ class MailServiceTest {
             field.setAccessible(true); // NOPMD - reads the plugin actually injected into the service
             ArgumentCaptor<String> error = ArgumentCaptor.forClass(String.class);
             verify(((UltiToolsPlugin) field.get(mailService)).getLogger(), atLeastOnce()).error(error.capture());
-            assertThat(error.getAllValues()).anyMatch(line -> line.contains("[log_mark_read_failed]"));
+            assertThat(error.getAllValues()).anyMatch(line -> line.contains("[mail.log.mark_read_failed]"));
         }
     }
 
@@ -2083,13 +2119,13 @@ class MailServiceTest {
         private org.bukkit.plugin.PluginManager mockPluginManager;
 
         @BeforeEach
+        @SuppressWarnings("unchecked")
         void setUpSendToAll() throws Exception {
+            lenient().doAnswer(call -> call.<Callable<Void>>getArgument(0).call())
+                .when(mockDataOperator).transaction(any(Callable.class));
             mockedBukkit.when(Bukkit::getScheduler).thenReturn(mockScheduler);
             mockedBukkit.when(Bukkit::getPluginManager).thenReturn(mockPluginManager);
             lenient().when(mockPluginManager.getPlugin("UltiTools")).thenReturn(mockBukkitPlugin);
-
-            // Inject bukkitPlugin for sendToAll
-            injectField(mailService, "bukkitPlugin", mockBukkitPlugin);
 
             // Make runTaskAsynchronously run immediately
             lenient().when(mockScheduler.runTaskAsynchronously(any(), any(Runnable.class)))
@@ -2186,7 +2222,7 @@ class MailServiceTest {
 
             // The final notification BukkitRunnable should send success message
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[sendall_success]")
+                msg.contains("[mail.sendall.sent]")
             ));
         }
 
@@ -2230,7 +2266,7 @@ class MailServiceTest {
 
             verify(mockDataOperator, times(50)).insert(any(MailData.class));
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[sendall_progress]")));
+                msg.contains("[mail.sendall.progress]")));
         }
 
         @Test
@@ -2246,7 +2282,141 @@ class MailServiceTest {
             mailService.sendToAll(sender, "广播内容", null);
 
             verify(sender, never()).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[sendall_progress]")));
+                msg.contains("[mail.sendall.progress]")));
+        }
+
+        @Test
+        void broadcastPreparesAttachmentsBeforeAnyWrite() {
+            OfflinePlayer recipient = mock(OfflinePlayer.class);
+            when(recipient.getUniqueId()).thenReturn(receiverUuid);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{recipient});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class,
+                (output, context) -> doThrow(new IOException("simulated serialization failure"))
+                    .when(output).writeObject(attachment))) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+                assertThat(stream.constructed()).hasSize(1);
+            }
+
+            verify(mockDataOperator, never()).insert(any());
+            verify(senderInventory).addItem(attachment);
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.send.attachment_failed]")));
+        }
+
+        @Test
+        @DisplayName("第一条就写库失败：整场群发判失败，托管附件退回背包")
+        void broadcastStorageFailureBeforeAnyDeliveryRefundsAttachments() {
+            OfflinePlayer other = mock(OfflinePlayer.class);
+            when(other.getUniqueId()).thenReturn(receiverUuid);
+            when(other.getName()).thenReturn("ReceiverPlayer");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{other});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).insert(any(MailData.class));
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator).insert(any(MailData.class));
+            verify(senderInventory).addItem(attachment);
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_failed]")));
+        }
+
+        @Test
+        @DisplayName("零收件人群发带附件：判未发送，托管附件退回背包（P1-1）")
+        void broadcastWithAttachmentsAndNoRecipientsRefundsAttachments() {
+            OfflinePlayer onlySender = mock(OfflinePlayer.class);
+            when(onlySender.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{onlySender});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+
+            assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
+
+            verify(mockDataOperator, never()).insert(any(MailData.class));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.no_recipients]")));
+            // The service, not the caller, owns the refund on the false path: the selector has
+            // already committed the items, so nothing else can hand them back (P1-1).
+            verify(senderInventory).addItem(attachment);
+        }
+
+        @Test
+        @DisplayName("零收件人群发带附件且背包已满：退回落到脚下（P1-1）")
+        void broadcastWithAttachmentsAndNoRecipientsDropsRefundWhenInventoryFull() {
+            OfflinePlayer onlySender = mock(OfflinePlayer.class);
+            when(onlySender.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{onlySender});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            World world = mock(World.class);
+            Location location = mock(Location.class);
+            when(sender.getWorld()).thenReturn(world);
+            when(sender.getLocation()).thenReturn(location);
+            when(senderInventory.addItem(any(ItemStack[].class)))
+                .thenReturn(new HashMap<>(Map.of(0, attachment)));
+
+            assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
+
+            verify(world).dropItemNaturally(location, attachment);
+        }
+
+        @Test
+        @DisplayName("已投出若干封后写库失败：报部分失败，不退托管附件")
+        void broadcastStorageFailureAfterPartialDeliveryReportsPartialWithoutRefund() {
+            OfflinePlayer first = mock(OfflinePlayer.class);
+            when(first.getUniqueId()).thenReturn(receiverUuid);
+            when(first.getName()).thenReturn("ReceiverOne");
+            when(first.isOnline()).thenReturn(false);
+            OfflinePlayer second = mock(OfflinePlayer.class);
+            when(second.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(second.getName()).thenReturn("ReceiverTwo");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{first, second});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doNothing().doThrow(new DataAccessException("connection lost"))
+                .when(mockDataOperator).insert(any(MailData.class));
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator, times(2)).insert(any(MailData.class));
+            verify(senderInventory, never()).addItem(any(ItemStack[].class));
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_partial]") && message.contains("sent=1")));
+        }
+
+        @Test
+        @DisplayName("写入已提交但提交阶段报错：结果不明，不退不重试只报 storage_unknown")
+        void broadcastUncertainCommitReportsUnknownWithoutRefund() throws Exception {
+            OfflinePlayer other = mock(OfflinePlayer.class);
+            when(other.getUniqueId()).thenReturn(receiverUuid);
+            when(other.getName()).thenReturn("ReceiverPlayer");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{other});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            // The callable returns (write committed) and the commit itself then fails.
+            when(mockDataOperator.transaction(any(Callable.class))).thenAnswer(call -> {
+                call.<Callable<Void>>getArgument(0).call();
+                throw new DataAccessException("commit failed");
+            });
+
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+
+            verify(mockDataOperator).insert(any(MailData.class));
+            verify(mockDataOperator, times(1)).insert(any(MailData.class));
+            verify(senderInventory, never()).addItem(any(ItemStack[].class));
+            // The failed mail is not counted as delivered, so the confirmed count is 0.
+            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(
+                message -> message.contains("[mail.sendall.storage_unknown]") && message.contains("sent=0")));
         }
     }
 
@@ -2481,8 +2651,8 @@ class MailServiceTest {
     class SerializeItemsTests {
 
         @Test
-        @DisplayName("序列化失败时应返回null而不是抛出异常")
-        void shouldReturnNullWhenSerializationFails() throws Exception {
+        @DisplayName("序列化异常不能作为无附件处理")
+        void shouldDistinguishSerializationFailureFromNoAttachments() throws Exception {
             Method method = MailService.class.getDeclaredMethod("serializeItems", ItemStack[].class);
             method.setAccessible(true);
 
@@ -2490,9 +2660,9 @@ class MailServiceTest {
             // the try block -- the same catch(Exception) that guards a genuine I/O
             // failure during a real write, pinned here without needing a real
             // Bukkit server to produce one.
-            String result = (String) method.invoke(mailService, (Object) null);
-
-            assertThat(result).isNull();
+            assertThatThrownBy(() -> method.invoke(mailService, (Object) null))
+                .hasCauseInstanceOf(RuntimeException.class)
+                .hasRootCauseInstanceOf(NullPointerException.class);
         }
     }
 
@@ -2584,8 +2754,8 @@ class MailServiceTest {
         }
 
         @Test
-        @DisplayName("超过最大附件数应返回null")
-        void shouldReturnNullForTooManyItems() throws Exception {
+        @DisplayName("超过最大附件数不能写入无附件邮件")
+        void shouldRejectTooManyItemsDuringPreparation() throws Exception {
             config.setMaxItems(2);
 
             Method method = MailService.class.getDeclaredMethod("createMailData",
@@ -2601,11 +2771,9 @@ class MailServiceTest {
             when(item3.getType()).thenReturn(Material.IRON_INGOT);
             ItemStack[] items = new ItemStack[]{item1, item2, item3};
 
-            MailData result = (MailData) method.invoke(mailService,
-                "senderUuid", "SenderName", "receiverUuid", "ReceiverName",
-                "Subject", "Content", items, null);
-
-            assertThat(result).isNull();
+            assertThatThrownBy(() -> method.invoke(mailService,
+                "senderUuid", "SenderName", "receiverUuid", "ReceiverName", "Subject", "Content", items, null))
+                .hasRootCauseMessage("LIMIT");
         }
 
         @Test
@@ -2616,13 +2784,12 @@ class MailServiceTest {
                 String.class, String.class, ItemStack[].class, List.class);
             method.setAccessible(true);
 
-            long before = System.currentTimeMillis();
             MailData result = (MailData) method.invoke(mailService,
                 "senderUuid", "SenderName", "receiverUuid", "ReceiverName",
                 "Subject", "Content", null, null);
-            long after = System.currentTimeMillis();
 
-            assertThat(result.getSentTime()).isBetween(before, after);
+            // the service stamps the injected fixed clock exactly.
+            assertThat(result.getSentTime()).isEqualTo(injectedClock.millis());
         }
     }
 
@@ -2650,14 +2817,14 @@ class MailServiceTest {
 
             assertThat(result).isFalse();
             verify(sender).sendRawMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("[send_items_too_many]")
+                msg.contains("[mail.send.items_too_many]")
             ));
             verify(mockDataOperator, never()).insert(any());
         }
 
         @Test
         @DisplayName("附件刚好在上限内应该发送成功")
-        void shouldAcceptItemsAtExactLimit() {
+        void shouldAcceptItemsAtExactLimit() throws Exception {
             config.setMaxItems(2);
 
             // Create 2 valid items (equals max of 2)
@@ -2667,29 +2834,14 @@ class MailServiceTest {
             when(item2.getType()).thenReturn(Material.GOLD_INGOT);
             ItemStack[] items = new ItemStack[]{item1, item2};
 
-            boolean result = mailService.sendMail(sender, "ReceiverPlayer", "标题", "内容", items);
-
-            // serializeItems will fail (no real Bukkit) so mail items will be null, but createMailData won't return null
-            // This tests the happy path through createMailData's item validation
-            assertThat(result).isTrue();
-        }
-    }
-
-    // ==================== i18n Tests ====================
-
-    @Nested
-    @DisplayName("i18n 方法测试")
-    class I18nTests {
-
-        @Test
-        @DisplayName("应该委托给plugin.i18n")
-        void shouldDelegateToPlugin() throws Exception {
-            Method method = MailService.class.getDeclaredMethod("i18n", String.class);
-            method.setAccessible(true);
-
-            String result = (String) method.invoke(mailService, "test_key");
-
-            assertThat(result).isEqualTo("[test_key]");
+            try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
+                assertThat(mailService.sendMail(sender, "ReceiverPlayer", "标题", "内容", items)).isTrue();
+                assertThat(stream.constructed()).hasSize(1);
+                verify(stream.constructed().get(0)).writeInt(2);
+                verify(stream.constructed().get(0)).writeObject(item1);
+                verify(stream.constructed().get(0)).writeObject(item2);
+                verify(mockDataOperator).insert(any(MailData.class));
+            }
         }
     }
 
@@ -2700,18 +2852,13 @@ class MailServiceTest {
     class InitMethodTests {
 
         @Test
-        @DisplayName("init应该设置dataOperator和bukkitPlugin")
+        @DisplayName("init应该设置dataOperator")
         void shouldInitializeDataOperatorAndBukkitPlugin() throws Exception {
             // Create a fresh service
             MailService freshService = new MailService();
             UltiToolsPlugin mockPlugin2 = TestHelper.mockUltiToolsPlugin();
             when(mockPlugin2.getDataOperator(MailData.class)).thenReturn(mockDataOperator);
             injectField(freshService, "plugin", mockPlugin2);
-
-            Plugin mockBukkitPlugin = mock(Plugin.class);
-            org.bukkit.plugin.PluginManager pluginManager = mock(org.bukkit.plugin.PluginManager.class);
-            when(pluginManager.getPlugin("UltiTools")).thenReturn(mockBukkitPlugin);
-            mockedBukkit.when(Bukkit::getPluginManager).thenReturn(pluginManager);
 
             freshService.init();
 
@@ -2720,10 +2867,8 @@ class MailServiceTest {
             dataOpField.setAccessible(true);
             assertThat(dataOpField.get(freshService)).isSameAs(mockDataOperator);
 
-            // Verify bukkitPlugin was set
-            java.lang.reflect.Field bukkitPluginField = MailService.class.getDeclaredField("bukkitPlugin");
-            bukkitPluginField.setAccessible(true);
-            assertThat(bukkitPluginField.get(freshService)).isSameAs(mockBukkitPlugin);
+            // 7.x: MailService keeps no bukkitPlugin field any more; the framework scheduler
+            // bean takes over scheduling, so init only wires storage.
         }
     }
 

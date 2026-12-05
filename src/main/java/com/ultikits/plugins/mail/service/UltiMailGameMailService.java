@@ -1,11 +1,10 @@
 package com.ultikits.plugins.mail.service;
 
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.Service;
 import com.ultikits.ultitools.services.GameMailService;
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -27,9 +26,9 @@ public class UltiMailGameMailService implements GameMailService {
     @Autowired
     private MailService mailService;
 
-    /** The module, whose language file gives the unread-mail notice its text (UltiKits/UltiMail#21). */
+    /** The module's message service; gives the unread-mail notice its text (UltiKits/UltiMail#21). */
     @Autowired
-    private UltiToolsPlugin plugin;
+    private Messages messages;
 
     @Override
     public String getName() {
@@ -77,8 +76,7 @@ public class UltiMailGameMailService implements GameMailService {
     public void notifyNewMail(Player player) {
         int unread = getUnreadCount(player.getUniqueId());
         if (unread > 0) {
-            player.sendMessage(ChatColor.translateAlternateColorCodes('&',
-                plugin.i18n("notify_unread_mail").replace("{COUNT}", String.valueOf(unread))));
+            messages.send(player, messages.key("mail.notify.unread"), Arg.number("count", unread));
         }
     }
 }

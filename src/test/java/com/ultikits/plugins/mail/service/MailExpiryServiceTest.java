@@ -2,6 +2,7 @@ package com.ultikits.plugins.mail.service;
 
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Scheduled;
 import com.ultikits.ultitools.annotations.Service;
@@ -14,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -33,16 +35,21 @@ class MailExpiryServiceTest {
 
     @BeforeEach
     @SuppressWarnings("unchecked")
-    void setUp() {
+    void setUp() throws Exception {
         plugin = mock(UltiToolsPlugin.class);
         logger = mock(PluginLogger.class);
         operator = mock(DataOperator.class);
         when(plugin.getDataOperator(MailData.class)).thenReturn(operator);
         when(plugin.getLogger()).thenReturn(logger);
-        when(plugin.i18n(anyString())).thenAnswer(call -> call.getArgument(0) + " {MAIL} {ERROR}");
         config = new MailConfig();
         config.setExpiryRetentionDays(30);
-        service = new MailExpiryService(plugin, config);
+        service = new MailExpiryService(plugin, config, fixedClock(NOW));
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+    }
+
+        private static java.time.Clock fixedClock(long epochMilli) {
+        return java.time.Clock.fixed(java.time.Instant.ofEpochMilli(epochMilli), java.time.ZoneOffset.UTC);
     }
 
     private MailData oldMail(String id) {
@@ -58,9 +65,12 @@ class MailExpiryServiceTest {
     }
 
     @Test
-    void expiryIsDisabledByDefaultWithoutAnyStorageAccess() {
+    void expiryIsDisabledByDefaultWithoutAnyStorageAccess() throws Exception {
         MailConfig defaults = new MailConfig();
-        new MailExpiryService(plugin, defaults).purgeExpiredMail();
+        MailExpiryService defaultsService = new MailExpiryService(plugin, defaults, fixedClock(NOW));
+        TestHelper.injectField(defaultsService, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+        defaultsService.purgeExpiredMail();
         assertThat(defaults.getExpiryRetentionDays()).isZero();
         verify(plugin, never()).getDataOperator(MailData.class);
         verifyNoInteractions(operator);
@@ -201,11 +211,13 @@ class MailExpiryServiceTest {
     }
 
     @Test
-    void aFailedDeleteIsLoggedAndDoesNotStopLaterMailsOrTheNextPass() {
+    void aFailedDeleteIsLoggedAndDoesNotStopLaterMailsOrTheNextPass() throws Exception {
         stored(oldMail("failed"), oldMail("next"));
         doThrow(new DataAccessException("database offline")).doNothing().when(operator).delById("failed");
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
         assertThatCode(() -> service.purgeExpiredMailAt(NOW)).doesNotThrowAnyException();
-        verify(logger).warn("log_mail_expiry_delete_failed failed database offline");
+        verify(logger).warn("[mail.log.expiry_delete_failed] mail=failed error=database offline");
         verify(operator).delById("next");
         service.purgeExpiredMailAt(NOW);
         verify(operator, times(2)).delById("failed");
@@ -213,23 +225,27 @@ class MailExpiryServiceTest {
     }
 
     @Test
-    void anyRuntimeFailureOfOneDeleteIsLoggedAndDoesNotStopLaterMails() {
+    void anyRuntimeFailureOfOneDeleteIsLoggedAndDoesNotStopLaterMails() throws Exception {
         // UltiKits/UltiMail#69: a store that is closing at unload throws IllegalStateException,
         // not DataAccessException; the documented "a failed deletion does not stop the remaining
         // rows" must still hold.
         stored(oldMail("closing"), oldMail("next"));
         doThrow(new IllegalStateException("store closed")).when(operator).delById("closing");
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
         assertThatCode(() -> service.purgeExpiredMailAt(NOW)).doesNotThrowAnyException();
-        verify(logger).warn("log_mail_expiry_delete_failed closing store closed");
+        verify(logger).warn("[mail.log.expiry_delete_failed] mail=closing error=store closed");
         verify(operator).delById("next");
     }
 
     @Test
-    void aFailedScanIsLoggedAndRetriedNextPass() {
+    void aFailedScanIsLoggedAndRetriedNextPass() throws Exception {
         when(operator.getAll()).thenThrow(new DataAccessException("scan offline"))
                 .thenReturn(Collections.singletonList(oldMail("retry")));
+        TestHelper.injectField(service, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
         assertThatCode(() -> service.purgeExpiredMailAt(NOW)).doesNotThrowAnyException();
-        verify(logger).warn("log_mail_expiry_scan_failed {MAIL} scan offline");
+        verify(logger).warn("[mail.log.expiry_scan_failed] error=scan offline");
         service.purgeExpiredMailAt(NOW);
         verify(operator).delById("retry");
     }
@@ -243,12 +259,17 @@ class MailExpiryServiceTest {
     }
 
     @Test
-    void frameworkCanConstructManagedServiceWithoutAClockBean() {
+    void frameworkConstructsTheManagedServiceThroughItsConstructor() {
+        // 7.x: the clock arrives through the constructor (MailTimeConfiguration provides it);
+        // the container must resolve every constructor parameter or the bean is never created.
         com.ultikits.ultitools.context.SimpleContainer container =
                 new com.ultikits.ultitools.context.SimpleContainer();
         try {
             container.registerType(UltiToolsPlugin.class, plugin);
             container.registerType(MailConfig.class, config);
+            container.registerType(java.time.Clock.class, fixedClock(NOW));
+            container.registerType(com.ultikits.ultitools.text.Messages.class,
+                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
             container.registerBean(MailExpiryService.class);
             assertThat(container.getBean(MailExpiryService.class)).isNotNull();
         } finally {

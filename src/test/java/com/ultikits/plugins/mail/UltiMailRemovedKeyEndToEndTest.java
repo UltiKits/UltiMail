@@ -78,7 +78,7 @@ class UltiMailRemovedKeyEndToEndTest {
 
         UltiMail plugin = mock(UltiMail.class, CALLS_REAL_METHODS);
         doReturn("1.21.11").when(plugin).runningMinecraftVersion();
-        doReturn("6.3.0").when(plugin).runningFrameworkVersion();
+        doReturn("7.1.0").when(plugin).runningFrameworkVersion();
         setField(UltiToolsPlugin.class, plugin, "resourceFolderPath", moduleFolder.toString());
         MailConfig config = new MailConfig();
         new ConfigManager().register(plugin, config);
@@ -88,11 +88,14 @@ class UltiMailRemovedKeyEndToEndTest {
 
         logger = mock(PluginLogger.class);
         doReturn(logger).when(plugin).getLogger();
+        // 7.x: the warning lines render through the module's Messages; the unit test has no
+        // framework instance, so hand the mock the real en catalogue renderer.
+        java.lang.reflect.Field messagesField = UltiMail.class.getDeclaredField("messages");
+        messagesField.setAccessible(true); // NOPMD
+        messagesField.set(plugin, com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
         // The warnings come from the language file; answered from the real en catalogue.
-        doAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en")).when(plugin).i18n(anyString());
         // The server's language, which the framework reads from its own config.yml; a unit test has no
         // framework instance, so answer it directly.
-        doReturn("en").when(plugin).getLanguageCode();
         return plugin;
     }
 

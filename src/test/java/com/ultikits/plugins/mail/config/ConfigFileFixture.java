@@ -34,7 +34,6 @@ final class ConfigFileFixture {
         try {
             UltiMail plugin = mock(UltiMail.class);
             when(plugin.getPluginName()).thenReturn("UltiMail");
-            when(plugin.i18n(anyString())).thenAnswer(CatalogueText.answer(language));
             Method configFile = UltiToolsPlugin.class.getDeclaredMethod("getConfigFile", String.class);
             configFile.setAccessible(true);
             when(configFile.invoke(plugin, anyString())).thenAnswer(

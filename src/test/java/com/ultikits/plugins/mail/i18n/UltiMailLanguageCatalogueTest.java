@@ -4,10 +4,8 @@ import com.ultikits.plugins.mail.UltiMail;
 import com.ultikits.plugins.mail.i18n.I18nSourceScanner.KeySite;
 import com.ultikits.plugins.mail.i18n.I18nSourceScanner.SiteKind;
 import com.ultikits.plugins.mail.i18n.I18nSourceScanner.SourceFile;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.command.CmdParam;
 import com.ultikits.ultitools.annotations.command.CmdSuggest;
-import com.ultikits.ultitools.entities.Language;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -19,7 +17,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -49,8 +46,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Fidelity: catalogues are parsed by the framework's own {@link Language} ({@code fromYaml}
  * flattens nested YAML with {@code getKeys(true)} and keeps only string leaves; JSON goes through
  * its Gson constructor), located where {@code UltiToolsPlugin#loadLanguageFromJar} looks (the
- * module's own code source, {@code lang/<code><ext>}), in the framework's own extension order
- * (read from {@code UltiToolsPlugin.LANGUAGE_EXTENSIONS}). Nothing about the loader is copied.
+ * module's own code source, {@code messages/<code><ext>}), in the framework's own extension order
+ * (probed through the 7.x {@code CatalogueLoader} itself). Nothing about the loader is copied.
  * <p>
  * Module-specific parts are the three constants below; module catalogue tests are maintained separately; shared
  * properties do not imply byte-identical copies.
@@ -61,7 +58,7 @@ class UltiMailLanguageCatalogueTest {
     /** The module's main class; its code source is where the framework reads the catalogues. */
     private static final Class<?> MAIN_CLASS = UltiMail.class;
 
-    /** Language codes every module must ship. Any other code found in {@code lang/} is checked too. */
+    /** Language codes every module must ship. Any other code found in {@code messages/} is checked too. */
     private static final List<String> REQUIRED_CODES = Arrays.asList("en", "zh");
 
     /**
@@ -71,21 +68,83 @@ class UltiMailLanguageCatalogueTest {
      * entry: its callers are themselves {@code i18n(} calls and are checked one by one.
      */
     static final List<DynamicSite> DYNAMIC_KEY_SITES = Collections.unmodifiableList(Arrays.<DynamicSite>asList(
-            // UltiBackup's single entry, for shape:
-            // new DynamicSite("src/main/java/com/ultikits/plugins/backup/entity/BackupMetadata.java",
-            //         "getReasonKey()",
-            //         "BackupMetadata#getReasonKey maps the five stored reason codes to their keys and "
-            //                 + "everything else to backup.reason.unknown",
-            //         "backup.reason.manual", "backup.reason.auto", "backup.reason.death",
-            //         "backup.reason.quit", "backup.reason.admin", "backup.reason.unknown")
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/UltiMail.java",
-                    "::getLocalizedText",
-                    "UltiMail#writeConfigTextInServerLanguage passes the jar catalogue's getLocalizedText "
-                            + "(ConfigTextDefaults#jarLanguage) to MailConfig#materializeText, which asks it for exactly the "
-                            + "catalogue key of the six text settings of config/mail.yml (maintainer decision 2026-09-25: "
-                            + "config text written in the server's language, from the module jar's own catalogue)",
-                    "mail_received", "recall_server_name", "recall_subject", "recall_content",
-                    "recall_email_subject", "recall_email_content")
+                    "key",
+                    "UltiMail#logText renders one startup/reload log line per call site; the four keys "
+                            + "are the literals passed at those call sites",
+                    "mail.startup.framework_required", "mail.startup.version_unknown",
+                    "mail.log.enabled", "mail.log.removed_key_check_failed"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/MailCommand.java",
+                    "mail.isRead() ? \"mail.inbox.status.read\" : \"mail.inbox.status.unread\"",
+                    "the inbox entry line carries the mail's read state",
+                    "mail.inbox.status.read", "mail.inbox.status.unread"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/MailCommand.java",
+                    "mail.isClaimed() ? \"mail.inbox.status.claimed\" : \"mail.inbox.status.has_items\"",
+                    "the inbox entry line carries the attachment state of mails that have items",
+                    "mail.inbox.status.claimed", "mail.inbox.status.has_items"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/MailCommand.java",
+                    "mail.isRead() ? \"mail.sent.status.read\" : \"mail.sent.status.unread\"",
+                    "the sentbox listing carries whether the receiver has read each mail",
+                    "mail.sent.status.read", "mail.sent.status.unread"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
+                    "key",
+                    "RecallCommand#text renders the message-catalogue key of the six config/mail.yml "
+                            + "text settings (BuiltInTexts#CATALOGUE_KEYS) when the setting is still built-in "
+                            + "text, in the viewer-less recall locale (one render call since the UAT b2 fix)",
+                    "mail.notify.received", "mail.recall.server_name", "mail.recall.subject",
+                    "mail.recall.content", "mail.recall.email_subject", "mail.recall.email_content"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
+                    "BuiltInTexts.catalogueKey(\"recall.server-name\")",
+                    "the recall server name, when still built-in text, renders the catalogue entry",
+                    "mail.recall.server_name"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/config/BuiltInTexts.java",
+                    "key",
+                    "BuiltInTexts#renderPlain renders whatever key its callers pass; the only caller is "
+                            + "RemovedConfigKeys#text, for the removed-key warning and its reason lines",
+                    "mail.removed_key.warning", "mail.removed_key.reason_expire_days",
+                    "mail.removed_key.reason_new_mail", "mail.removed_key.reason_mail_sent"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/config/RemovedConfigKeys.java",
+                    "key",
+                    "the removed-key warning names the file, the key and its reason line; one warning "
+                            + "template and the reason key registered per removed config path",
+                    "mail.removed_key.warning", "mail.removed_key.reason_expire_days",
+                    "mail.removed_key.reason_new_mail", "mail.removed_key.reason_mail_sent"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/gui/MailboxGUI.java",
+                    "mail.isRead() ? \"mail.lore.read\" : \"mail.lore.unread\"",
+                    "the mailbox item lore marks each mail's read state",
+                    "mail.lore.read", "mail.lore.unread"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/gui/SentboxGUI.java",
+                    "mail.isRead() ? \"mail.sent.status.read\" : \"mail.sent.status.unread\"",
+                    "the sentbox item lore marks whether the receiver has read each mail",
+                    "mail.sent.status.read", "mail.sent.status.unread"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailExpiryService.java",
+                    "key",
+                    "MailExpiryService#logWarn renders its call sites' two keys",
+                    "mail.log.expiry_scan_failed", "mail.log.expiry_delete_failed"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
+                    "noticeKey",
+                    "MailService#scheduleBroadcastFailure tells the sender why a broadcast stopped: the "
+                            + "storage refusals plus the attachment-preparation keys routed through "
+                            + "attachmentFailureKey",
+                    "mail.sendall.storage_unknown", "mail.sendall.storage_partial",
+                    "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
+                    "BuiltInTexts.catalogueKey(MAIL_RECEIVED_PATH)",
+                    "a receiver notified of new mail gets the catalogue entry for the received notice",
+                    "mail.notify.received"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
+                    "key",
+                    "MailService#sendRaw (the modal-conversation channel) renders the refusal and "
+                            + "confirmation literals at its call sites",
+                    "mail.send.cooldown", "mail.send.subject_too_long", "mail.send.content_too_long",
+                    "mail.send.player_not_found", "mail.send.items_too_many", "mail.send.attachment_failed"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
+                    "key",
+                    "MailService#logError/#logWarn render the storage and dispatch failure literals "
+                            + "at their call sites",
+                    "mail.log.claim_failed", "mail.log.command_failed", "mail.log.command_rejected",
+                    "mail.log.commands_failed", "mail.log.deserialize_failed", "mail.log.mark_read_failed",
+                    "mail.log.serialize_failed", "mail.log.update_failed")
     ));
 
     private static List<SourceFile> sources;
@@ -412,7 +471,7 @@ class UltiMailLanguageCatalogueTest {
         List<String> problems = new ArrayList<>();
         for (String code : required) {
             if (!byCode.containsKey(code)) {
-                problems.add("lang/" + code + " has no catalogue (looked for " + Arrays.toString(extensions) + ")");
+                problems.add("messages/" + code + " has no catalogue (looked for " + Arrays.toString(extensions) + ")");
             }
         }
         for (Map.Entry<String, List<File>> e : byCode.entrySet()) {
@@ -421,7 +480,7 @@ class UltiMailLanguageCatalogueTest {
                 names.add(f.getName());
             }
             if (names.size() > 1) {
-                problems.add("lang/" + e.getKey() + " has " + names + "; the framework loads only "
+                problems.add("messages/" + e.getKey() + " has " + names + "; the framework loads only "
                         + names.get(0) + " and never reads " + names.subList(1, names.size()));
             }
         }
@@ -503,18 +562,30 @@ class UltiMailLanguageCatalogueTest {
         }
     }
 
-    /** {@code lang/} inside the module's code source -- where {@code loadLanguageFromJar} looks. */
+    /** {@code messages/} inside the module's code source -- where 7.x's {@code CatalogueLoader} looks. */
     static File catalogueDirectory() throws Exception {
         File location = new File(MAIN_CLASS.getProtectionDomain().getCodeSource().getLocation().toURI());
         assertThat(location).as("module code source (Maven's target/classes)").isDirectory();
-        return new File(location, "lang");
+        return new File(location, "messages");
     }
 
-    /** The framework's own extension order, read from the framework rather than restated. */
+    /**
+     * The file names the FRAMEWORK's own {@code CatalogueLoader} recognises under {@code messages/},
+     * probed through its private classifier rather than restated (7.x replaces 6.x's
+     * {@code UltiToolsPlugin.LANGUAGE_EXTENSIONS}).
+     */
     static String[] languageExtensions() throws Exception {
-        Field f = UltiToolsPlugin.class.getDeclaredField("LANGUAGE_EXTENSIONS");
-        f.setAccessible(true);
-        return ((String[]) f.get(null)).clone();
+        Class<?> loader = Class.forName("com.ultikits.ultitools.text.internal.CatalogueLoader");
+        java.lang.reflect.Method m = loader.getDeclaredMethod("isRecognizedCatalogue", String.class);
+        m.setAccessible(true); // NOPMD
+        java.util.List<String> accepted = new java.util.ArrayList<>();
+        for (String ext : new String[] {"yml", "yaml", "json", "properties"}) {
+            if ((Boolean) m.invoke(null, "en." + ext)) {
+                accepted.add("." + ext); // the caller and parse() use the dotted form
+            }
+        }
+        assertThat(accepted).as("the framework recognises at least the .yml catalogue form").contains(".yml");
+        return accepted.toArray(new String[0]);
     }
 
     /**
@@ -534,7 +605,7 @@ class UltiMailLanguageCatalogueTest {
                 if (files != null) {
                     File f = files.get(0);
                     String ext = f.getName().substring(code.length());
-                    result.add(new Catalogue(code, "lang/" + f.getName(), parse(f.toPath(), ext)));
+                    result.add(new Catalogue(code, "messages/" + f.getName(), parse(f.toPath(), ext)));
                 }
             }
             loaded = Collections.unmodifiableList(result);
@@ -552,29 +623,49 @@ class UltiMailLanguageCatalogueTest {
     }
 
     static Map<String, String> parse(BufferedReader reader, String extension) throws IOException {
-        Language language;
+        // 7.x: the module catalogue is messages/<code>.yml, read as a plain YAML tree and
+        // flattened to dotted paths -- the same shape the message service resolves keys in.
         if (".json".equals(extension)) {
             StringBuilder joined = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
                 joined.append(line);
             }
-            language = new Language(joined.toString());
-        } else {
-            language = Language.fromYaml((Reader) reader);
+            com.google.gson.JsonObject root =
+                    com.google.gson.JsonParser.parseString(joined.toString()).getAsJsonObject();
+            Map<String, String> entries = new LinkedHashMap<>();
+            flattenJson(root, "", entries);
+            return entries;
         }
-        return dictionaryOf(language);
+        org.bukkit.configuration.file.YamlConfiguration yaml =
+                new org.bukkit.configuration.file.YamlConfiguration();
+        StringBuilder joined = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            joined.append(line).append('\n');
+        }
+        try {
+            yaml.loadFromString(joined.toString());
+        } catch (org.bukkit.configuration.InvalidConfigurationException e) {
+            throw new IOException(e);
+        }
+        Map<String, String> entries = new LinkedHashMap<>();
+        for (String key : yaml.getKeys(true)) {
+            if (yaml.isString(key)) {
+                entries.put(key, yaml.getString(key));
+            }
+        }
+        return Collections.unmodifiableMap(entries);
     }
 
-    @SuppressWarnings("unchecked")
-    static Map<String, String> dictionaryOf(Language language) {
-        try {
-            Field f = Language.class.getDeclaredField("dictionary");
-            f.setAccessible(true);
-            return Collections.unmodifiableMap(new LinkedHashMap<>((Map<String, String>) f.get(language)));
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("the framework's Language no longer has a 'dictionary' field; "
-                    + "update this guard to read its entries another way", e);
+    private static void flattenJson(com.google.gson.JsonObject root, String prefix, Map<String, String> out) {
+        for (var entry : root.entrySet()) {
+            String path = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
+            if (entry.getValue().isJsonObject()) {
+                flattenJson(entry.getValue().getAsJsonObject(), path, out);
+            } else if (entry.getValue().isJsonPrimitive() && entry.getValue().getAsJsonPrimitive().isString()) {
+                out.put(path, entry.getValue().getAsString());
+            }
         }
     }
 
@@ -585,7 +676,7 @@ class UltiMailLanguageCatalogueTest {
     }
 
     private static Catalogue yaml(String code, String text) throws IOException {
-        return new Catalogue(code, "lang/" + code + ".yml",
+        return new Catalogue(code, "messages/" + code + ".yml",
                 parse(new BufferedReader(new StringReader(text)), ".yml"));
     }
 
@@ -685,7 +776,7 @@ class UltiMailLanguageCatalogueTest {
                     Collections.singletonList(source("void m() { plugin.i18n(\"only.en\"); }")),
                     Arrays.asList(yaml("en", "only.en: \"x\"\n"), yaml("zh", "other: \"y\"\n")));
             assertThat(problems).containsExactly(
-                    "key \"only.en\" (src/main/java/Sample.java:2) is missing from lang/zh.yml");
+                    "key \"only.en\" (src/main/java/Sample.java:2) is missing from messages/zh.yml");
         }
 
         @Test
@@ -894,7 +985,7 @@ class UltiMailLanguageCatalogueTest {
             SourceFile f = confirmed("@ConfigEntry(path = \"a\", comment = \"{config.a}\") private int a;");
             assertThat(missingLiteralKeys(Collections.singletonList(f),
                     Arrays.asList(yaml("en", "config.a: \"x\"\n"), yaml("zh", "other: \"y\"\n"))))
-                    .containsExactly("key \"config.a\" (src/main/java/Sample.java:2) is missing from lang/zh.yml");
+                    .containsExactly("key \"config.a\" (src/main/java/Sample.java:2) is missing from messages/zh.yml");
         }
 
         @Test
@@ -903,7 +994,7 @@ class UltiMailLanguageCatalogueTest {
             SourceFile f = confirmed("@ConfigEntry(path = \"a\", comment = \"{config.a}\") private int a;");
             assertThat(unreachableCatalogueKeys(Collections.singletonList(f), Collections.<DynamicSite>emptyList(),
                     Collections.singletonList(yaml("en", "config.a: \"x\"\nconfig.dead: \"y\"\n"))))
-                    .containsExactly("lang/en.yml declares \"config.dead\", which no code can produce");
+                    .containsExactly("messages/en.yml declares \"config.dead\", which no code can produce");
         }
 
         @Test
@@ -925,7 +1016,7 @@ class UltiMailLanguageCatalogueTest {
             Catalogue en = yaml("en", "used: \"u\"\ndead: \"d\"\nlisted: \"l\"\n");
             DynamicSite d = new DynamicSite("src/main/java/Sample.java", "k()", "r", "listed");
             assertThat(unreachableCatalogueKeys(files, Collections.singletonList(d), Collections.singletonList(en)))
-                    .containsExactly("lang/en.yml declares \"dead\", which no code can produce");
+                    .containsExactly("messages/en.yml declares \"dead\", which no code can produce");
             DynamicSite stale = new DynamicSite("src/main/java/Other.java", "k()", "r", "listed");
             assertThat(unreachableCatalogueKeys(files, Collections.singletonList(stale),
                     Collections.singletonList(en)))
@@ -945,7 +1036,7 @@ class UltiMailLanguageCatalogueTest {
         void chineseTextInEnglishIsReported() throws IOException {
             List<String> problems = chineseTextInEnglish(Arrays.asList(
                     yaml("en", "a: \"ok\"\nb: \"\u4e2d\"\n"), yaml("zh", "a: \"\u4e2d\"\n")));
-            assertThat(problems).singleElement().asString().contains("lang/en.yml").contains("\"b\"");
+            assertThat(problems).singleElement().asString().contains("messages/en.yml").contains("\"b\"");
         }
 
         @Test
@@ -1079,7 +1170,7 @@ class UltiMailLanguageCatalogueTest {
                 }
                 assertThat(shadowedOrMissingCatalogues(dir.toFile(), new String[]{".json", ".yml", ".yaml"},
                         REQUIRED_CODES))
-                        .containsExactly("lang/en has [en.json, en.yml]; the framework loads only en.json "
+                        .containsExactly("messages/en has [en.json, en.yml]; the framework loads only en.json "
                                 + "and never reads [en.yml]");
             } finally {
                 for (File f : dir.toFile().listFiles()) {

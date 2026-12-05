@@ -92,7 +92,7 @@ final class I18nSourceScanner {
     static final int FULLWIDTH_LAST = 0xFFEF;
 
     /** Method names whose argument is a catalogue key. */
-    static final Set<String> KEY_METHODS = new HashSet<>(Arrays.asList("i18n", "getLocalizedText"));
+    static final Set<String> KEY_METHODS = new HashSet<>(Arrays.asList("key", "i18n", "getLocalizedText"));
 
     private I18nSourceScanner() {
     }

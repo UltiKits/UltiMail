@@ -2,22 +2,33 @@ package com.ultikits.plugins.mail.service;
 
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
-import com.ultikits.plugins.mail.util.Placeholders;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.Scheduled;
 import com.ultikits.ultitools.annotations.Service;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+
+import java.time.Clock;
 
 /** Removes old, read mail only after all attached value has been settled. */
 @Service
 public class MailExpiryService {
     private final UltiToolsPlugin plugin;
     private final MailConfig config;
+    private final Clock clock;
 
-    public MailExpiryService(UltiToolsPlugin plugin, MailConfig config) {
+    @Autowired
+    private Messages messages;
+
+    public MailExpiryService(UltiToolsPlugin plugin, MailConfig config, Clock clock) {
         this.plugin = plugin;
         this.config = config;
+        this.clock = clock;
     }
 
     /**
@@ -32,11 +43,11 @@ public class MailExpiryService {
      */
     @Scheduled(delay = 1200, period = 1200, async = true)
     public void purgeExpiredMail() {
-        purgeExpiredMailAt(System.currentTimeMillis());
+        purgeExpiredMailAt(clock.millis());
     }
 
-    // Explicit time keeps boundary tests deterministic without adding a constructor dependency:
-    // the framework injects the longest declared constructor, including non-public constructors.
+    // Explicit time keeps boundary tests deterministic: the injected Clock is the module bean a
+    // test replaces through BeanOverrides.
     synchronized void purgeExpiredMailAt(long now) {
         int days = config.getExpiryRetentionDays();
         if (days <= 0 || days > 365) {
@@ -56,13 +67,18 @@ public class MailExpiryService {
                 } catch (RuntimeException e) {
                     // Not only DataAccessException: a store closing at unload throws
                     // IllegalStateException, and one row must not end the pass (UltiKits/UltiMail#69).
-                    plugin.getLogger().warn(Placeholders.fill(plugin.i18n("log_mail_expiry_delete_failed"),
-                            "{MAIL}", mail.getId(), "{ERROR}", String.valueOf(e.getMessage())));
+                    logWarn("mail.log.expiry_delete_failed",
+                        Arg.string("mail", mail.getId()),
+                        Arg.string("error", String.valueOf(e.getMessage())));
                 }
             }
         } catch (DataAccessException e) {
-            plugin.getLogger().warn(plugin.i18n("log_mail_expiry_scan_failed")
-                    .replace("{ERROR}", String.valueOf(e.getMessage())));
+            logWarn("mail.log.expiry_scan_failed", Arg.string("error", String.valueOf(e.getMessage())));
         }
+    }
+
+    private void logWarn(String key, Arg... args) {
+        plugin.getLogger().warn(PlainTextComponentSerializer.plainText()
+            .serialize(messages.render(messages.key(key), Audience.empty(), args)));
     }
 }

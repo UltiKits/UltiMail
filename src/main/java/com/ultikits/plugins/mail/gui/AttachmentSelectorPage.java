@@ -1,330 +1,305 @@
 package com.ultikits.plugins.mail.gui;
 
+import com.ultikits.ultitools.abstracts.gui.declarative.core.BuildContext;
+import com.ultikits.ultitools.abstracts.gui.declarative.core.Widget;
+import com.ultikits.ultitools.abstracts.gui.declarative.engine.DeclarativeGui;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.Container;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemDisplay;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemSlotArea;
+import com.ultikits.ultitools.item.ItemSpec;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.text.Text;
+import com.ultikits.ultitools.ui.BindingMode;
+import com.ultikits.ultitools.ui.ContainerSnapshot;
+import com.ultikits.ultitools.ui.ContainerSpec;
+import com.ultikits.ultitools.ui.Disposition;
+import com.ultikits.ultitools.ui.GridSession;
+import com.ultikits.ultitools.ui.SlotContainer;
+import com.ultikits.ultitools.ui.StoreAnswer;
+import com.ultikits.ultitools.ui.TransferDecision;
+import com.ultikits.ultitools.ui.TransferKind;
+import com.ultikits.ultitools.ui.TransferRequest;
+import com.ultikits.ultitools.ui.UiResult;
+import com.ultikits.ultitools.ui.UiService;
+
 import com.ultikits.plugins.mail.util.ItemReturns;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
-import com.ultikits.ultitools.abstracts.gui.BaseConfirmationPage;
-import com.ultikits.ultitools.entities.Colors;
-import mc.obliviate.inventory.Icon;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
-import org.bukkit.event.inventory.InventoryAction;
-import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.inventory.ItemStack;
-import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * GUI for selecting multiple attachments.
+ * Screen for selecting multiple attachments.
  * <p>
- * Players place items into the 45-slot content area to add them as attachments: by a plain click,
- * by a shift-click from their own inventory (see {@link #onClick}) or by a drag (see
- * {@link #onDrag}). The bottom toolbar row holds the confirm and cancel buttons and never takes an
- * item.
- * This is only available for admins with ultimail.admin.sendall permission.
+ * Players place items into the 45-slot content area to add them as attachments (plain click,
+ * shift-move, or drag, all as the framework's {@code EDITABLE} binding and transfer policy allow);
+ * the bottom row holds the confirm and cancel buttons and never takes an item. This screen is
+ * reached by senders holding the {@code ultimail.admin.multiattach} permission.
+ * <p>
+ * <b>Item custody on 7.x.</b> The content area is a framework {@link SlotContainer} whose
+ * disposition is {@code COMMIT}: whenever the screen ends, the framework hands the container's
+ * final contents to {@link #settle(ContainerSnapshot)} exactly once. This class then owns those
+ * items: a confirm passes them to the confirm callback, every other ending (cancel button, Esc,
+ * interrupt, quit, module unload) hands them back through {@link ItemReturns#giveOrDrop} and, for
+ * an explicit cancel, runs the cancel callback. There is no second return path to duplicate them.
+ * <p>
+ * <b>Quit settles inside the quit event, not in {@code onGuiClose} (P1-2).</b> The framework
+ * completes a quitting viewer's result in a later tick (the viewer's entity context is gone, so
+ * the close runs on the global pump), while Paper 26.3 saves the player inside the same
+ * {@code PlayerQuitEvent} dispatch — an item handed back from {@code onGuiClose} would land on an
+ * already-saved, removed player and be lost. {@link #settleOnQuit(UUID)} therefore runs from the
+ * module's quit listener WITHIN the event: it takes the container's contents back to the player
+ * and marks this page settled, so the later {@code onGuiClose} performs no second return.
  *
  * @author wisdomme
- * @version 1.0.0
+ * @version 2.0.0
  */
-public class AttachmentSelectorPage extends BaseConfirmationPage {
-    
+public class AttachmentSelectorPage extends DeclarativeGui {
+
     /**
      * Content area size (5 rows x 9 columns = 45 slots)
      */
-    private static final int CONTENT_SIZE = 45;
-    
+    static final int CONTENT_SIZE = 45;
+
+    static final int CONFIRM_SLOT = 48;
+    static final int CANCEL_SLOT = 50;
+
     private final int maxItems;
-    private final UltiToolsPlugin plugin;
+    private final Messages messages;
     private final Consumer<ItemStack[]> onConfirmCallback;
     private final Runnable onCancelCallback;
+    private final SlotContainer container;
+
+    /**
+     * Every selector currently open, by viewer, so the quit listener can settle one within the
+     * quit event. One page per player: opening a second selector closes the first inventory, the
+     * same per-player tracking 6.x's {@code AttachmentGUIListener#openPages} kept.
+     */
+    private static final Map<UUID, AttachmentSelectorPage> OPEN_PAGES = new ConcurrentHashMap<>();
+
+    /**
+     * Settles the selector {@code viewerId} may have open, from within {@code PlayerQuitEvent}.
+     *
+     * @return the page that was settled, or {@code null} when this viewer had none open
+     */
+    public static AttachmentSelectorPage settleOnQuit(UUID viewerId) {
+        AttachmentSelectorPage page = OPEN_PAGES.remove(viewerId);
+        if (page != null) {
+            page.settleOnQuit();
+        }
+        return page;
+    }
+
+    private List<ItemStack> escrow;
+    private boolean confirmed;
+    private boolean cancelled;
+    private boolean quitSettled;
 
     /**
      * Creates a new attachment selector page.
      *
-     * @param player            The player opening the GUI
-     * @param maxItems          Maximum number of items allowed
-     * @param plugin            The plugin instance for i18n
-     * @param onConfirmCallback Called when confirm button is clicked, receives the selected items
-     * @param onCancelCallback  Called when cancel button is clicked or GUI is closed
+     * @param ui                the module's UI service owning the chest screen
+     * @param scheduler         the module's scheduler
+     * @param messages          the module's message service
+     * @param player            the player opening the GUI
+     * @param maxItems          maximum number of items allowed
+     * @param onConfirmCallback called when confirm button is clicked, receives the selected items
+     * @param onCancelCallback  called when the cancel button is clicked
      */
-    public AttachmentSelectorPage(@NotNull Player player, int maxItems, UltiToolsPlugin plugin,
-                                   Consumer<ItemStack[]> onConfirmCallback,
-                                   Runnable onCancelCallback) {
-        super(player, "attachment-selector",
-              ChatColor.GOLD + plugin.i18n("send_select_attachments").replace("{0}", String.valueOf(maxItems)),
-              6);
+    public AttachmentSelectorPage(UiService ui, Scheduler scheduler, Messages messages,
+                                  Player player, int maxItems,
+                                  Consumer<ItemStack[]> onConfirmCallback,
+                                  Runnable onCancelCallback) {
+        super(ui, scheduler, player, "attachment-selector",
+              Text.of(messages.key("mail.gui.selector.title"), Arg.number("max", maxItems)), 6);
         this.maxItems = maxItems;
-        this.plugin = plugin;
+        this.messages = messages;
         this.onConfirmCallback = onConfirmCallback;
         this.onCancelCallback = onCancelCallback;
-        this.setShowBottomToolbar(true);
-    }
-    
-    @Override
-    protected void setupDialogContent(InventoryOpenEvent event) {
-        // Content area is left empty for players to place items
-        // The bottom toolbar is set up by parent class
-    }
-
-    /**
-     * Lets a player freely place and remove items in the content area (slots {@code 0} to
-     * {@code CONTENT_SIZE - 1}), and places a stack shift-clicked from the player's own inventory.
-     * <p>
-     * The cancellation this overrides comes from the {@code obliviate-invs} library's
-     * {@code InvListener}, which reads this return value: a click it is told was handled is left
-     * alone, an unhandled click on a slot of this page's own top inventory is cancelled (protecting
-     * the toolbar icons), and an unhandled {@code MOVE_TO_OTHER_INVENTORY} from the player's own
-     * inventory is cancelled too (verified by disassembling the shaded framework jar's
-     * {@code mc/obliviate/inventory/InvListener.class}).
-     * <p>
-     * That last cancellation is why a shift-click used to place nothing at all (UltiKits/UltiMail#32).
-     * The page now moves such a stack itself -- into the first free content slot, never into the
-     * toolbar, and only while the page holds fewer than {@code min(maxItems, 45)} attachments -- and
-     * still reports the click unhandled, so the server's own shift-click (which would merge into
-     * any matching stack, toolbar icons included) never runs. A stack the page has no room for stays
-     * where it is and the player is told the limit; this replaces a guard on the attachment listener
-     * that could never fire (UltiKits/UltiMail#26).
-     *
-     * @param event the click event
-     * @return {@code true} (handled -- do not cancel) for a content-area slot, {@code false}
-     *     (unhandled -- the library cancels it) otherwise
-     */
-    @Override
-    public boolean onClick(InventoryClickEvent event) {
-        int rawSlot = event.getRawSlot();
-        if (rawSlot >= 0 && rawSlot < CONTENT_SIZE) {
-            return true;
-        }
-        if (event.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY && rawSlot >= getInventory().getSize()) {
-            event.setCancelled(true);
-            placeFromPlayerInventory(event);
-        }
-        return false;
+        List<ItemStack> baseline = new ArrayList<>(Collections.nCopies(CONTENT_SIZE, ItemStack.empty()));
+        this.container = ui.container(ContainerSpec.storage(CONTENT_SIZE)
+                .baseline(baseline)
+                .policy(this::limitPlacements)
+                .disposition(Disposition.COMMIT)
+                .store(this::settle)
+                .undelivered((playerId, items) -> {
+                    throw new IllegalStateException(
+                            "Attachment selector escrow must not refund through the framework");
+                })
+                .build());
+        OPEN_PAGES.put(player.getUniqueId(), this);
     }
 
     /**
-     * Accepts a drag that lands only in the content area or the player's own inventory, as long as
-     * the content slots it newly fills keep the page within its limit; a drag touching the toolbar
-     * is refused (UltiKits/UltiMail#32).
-     *
-     * @param event the drag event
-     * @return {@code true} to let the drag through, {@code false} to have the library cancel it
+     * How many attachments this page accepts: the configured limit, at most the content area —
+     * the same cap 6.x's {@code acceptedCount} applied at placement time.
      */
-    @Override
-    public boolean onDrag(InventoryDragEvent event) {
-        int topSize = getInventory().getSize();
-        int newlyFilled = 0;
-        for (int rawSlot : event.getRawSlots()) {
-            if (rawSlot >= topSize) {
-                continue;
-            }
-            if (rawSlot < 0 || rawSlot >= CONTENT_SIZE) {
-                return false;
-            }
-            if (isEmpty(getInventory().getItem(rawSlot))) {
-                newlyFilled++;
-            }
-        }
-        if (newlyFilled > 0 && occupiedContentSlots() + newlyFilled > attachmentLimit()) {
-            tellLimit();
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * Moves the shift-clicked stack into the first free content slot, or leaves it and tells the
-     * player the limit when the page holds as many attachments as it accepts.
-     */
-    private void placeFromPlayerInventory(InventoryClickEvent event) {
-        ItemStack moving = event.getCurrentItem();
-        if (isEmpty(moving)) {
-            return;
-        }
-        int target = -1;
-        if (occupiedContentSlots() < attachmentLimit()) {
-            for (int i = 0; i < CONTENT_SIZE; i++) {
-                if (isEmpty(getInventory().getItem(i))) {
-                    target = i;
-                    break;
-                }
-            }
-        }
-        if (target < 0) {
-            tellLimit();
-            return;
-        }
-        getInventory().setItem(target, moving.clone());
-        event.setCurrentItem(null);
-    }
-
-    /** How many attachments this page accepts: the configured limit, at most the content area. */
-    private int attachmentLimit() {
+    int acceptedAttachments() {
         return Math.min(maxItems, CONTENT_SIZE);
     }
 
-    private int occupiedContentSlots() {
-        int occupied = 0;
-        for (int i = 0; i < CONTENT_SIZE; i++) {
-            if (!isEmpty(getInventory().getItem(i))) {
-                occupied++;
+    /**
+     * Restores the 6.x placement-time cap (UltiKits/UltiMail#26, #32; 75 review P2-5): once the
+     * page holds as many attachments as it accepts, a further PUT_IN is refused WHOLE with the
+     * limit notice and the stack stays in the sender's inventory. The framework decides each
+     * transfer of a gesture in order against {@link SlotContainer#contents()}, so a multi-slot
+     * drag cannot bypass the cap; the confirm-time truncation below stays as the defensive net.
+     */
+    private TransferDecision limitPlacements(TransferRequest request) {
+        if (request.kind() == TransferKind.PUT_IN
+                && nonEmpty(container.contents()).size() >= acceptedAttachments()) {
+            return TransferDecision.refuse(Text.of(messages.key("mail.gui.selector.limit"),
+                    Arg.number("max", maxItems)));
+        }
+        return TransferDecision.allow();
+    }
+
+    @Override
+    public Widget build(BuildContext context) {
+        var root = Container.builder().child(ItemSlotArea.builder(container)
+                .count(CONTENT_SIZE).mode(BindingMode.EDITABLE).build());
+        var confirm = ItemSpec.builder(Material.EMERALD)
+                .name(Text.of(messages.key("mail.gui.selector.confirm"))).build();
+        root.child(ItemDisplay.builder(confirm).slot(CONFIRM_SLOT)
+                .onClick(click -> confirm(click.session())).build());
+        var cancel = ItemSpec.builder(Material.REDSTONE)
+                .name(Text.of(messages.key("mail.gui.selector.cancel"))).build();
+        root.child(ItemDisplay.builder(cancel).slot(CANCEL_SLOT)
+                .onClick(click -> cancel(click.session())).build());
+        var glass = ItemSpec.builder(Material.BLACK_STAINED_GLASS_PANE).name(Text.plain(" ")).build();
+        for (int slot = CONTENT_SIZE; slot < 54; slot++) {
+            if (slot != CONFIRM_SLOT && slot != CANCEL_SLOT) {
+                root.child(ItemDisplay.builder(glass).slot(slot).build());
             }
         }
-        return occupied;
+        return root.build();
     }
 
-    private void tellLimit() {
-        player.sendMessage(ChatColor.YELLOW + i18n("send_items_too_many")
-                .replace("{0}", String.valueOf(attachmentLimit())));
-    }
-
-    private static boolean isEmpty(ItemStack item) {
-        return item == null || item.getType().isAir();
-    }
-
-    @Override
-    protected String getOkButtonName() {
-        return ChatColor.GREEN + i18n("send_confirm_attachments");
-    }
-    
-    @Override
-    protected String getCancelButtonName() {
-        return ChatColor.RED + i18n("send_cancel_attachments");
-    }
-    
     /**
      * Hands the selection to the confirm callback, keeping at most {@code maxItems} of it and
      * giving the rest back.
      * <p>
-     * <b>Every slot this method hands over is emptied before anything leaves the page.</b> The
-     * content area is this page's record of what it still owes the player, so draining it is what
-     * makes a second return impossible -- and it is why this class needs no "already settled"
-     * flag: {@link #returnAllItems()} reached afterwards by a close, a quit or a module unload
-     * finds nothing left to give. The flag this class used to carry was set by {@link #onCancel}
-     * as well as by a confirm, so it answered "confirmed" for a page the player had cancelled;
-     * once the close and quit handlers began reading it that mislabel was load-bearing, and
-     * draining the kept slots removes the need for it entirely.
-     * <p>
-     * Draining first is also what makes a failing callback dangerous, since the items are then in
-     * neither the page nor a mail -- so if the callback does not complete, the kept items are
-     * handed back before its failure propagates.
-     *
-     * @param event the click on the confirm icon; unused, the selection is read from the page
+     * The items stay in the container until the screen ends; from {@link #settle(ContainerSnapshot)}
+     * on, this class is their only custodian, and {@link #onGuiClose(UiResult)} returns them for
+     * every ending except a confirm. If the callback itself fails, the kept items are handed back
+     * before its failure propagates -- the same rule 6.x enforced by draining slots first.
      */
-    @Override
-    protected void onConfirm(InventoryClickEvent event) {
-        Map<Integer, ItemStack> placed = collectPlacedItems();
-        List<Integer> slots = new ArrayList<>(placed.keySet());
-        List<ItemStack> items = new ArrayList<>(placed.values());
-
-        List<ItemStack> excess = new ArrayList<>();
-        if (items.size() > maxItems) {
-            player.sendMessage(ChatColor.YELLOW + i18n("send_items_too_many")
-                .replace("{0}", String.valueOf(maxItems)));
-            excess.addAll(items.subList(maxItems, items.size()));
-            items = new ArrayList<>(items.subList(0, maxItems));
+    void confirm(GridSession session) {
+        List<ItemStack> all = nonEmpty(container.contents());
+        List<ItemStack> kept = all;
+        if (all.size() > maxItems) {
+            messages.send(viewer(), messages.key("mail.gui.selector.limit"),
+                    Arg.number("max", maxItems));
+            List<ItemStack> excess = new ArrayList<>(all.subList(maxItems, all.size()));
+            kept = new ArrayList<>(all.subList(0, maxItems));
+            ItemReturns.giveOrDrop(viewer(), excess.toArray(new ItemStack[0]));
         }
-
-        for (Integer slot : slots) {
-            getInventory().setItem(slot, null);
-        }
-
-        if (!excess.isEmpty()) {
-            ItemReturns.giveOrDrop(player, excess.toArray(new ItemStack[0]));
-        }
-
-        List<ItemStack> kept = items;
-        boolean handedOver = false;
-        try {
-            if (onConfirmCallback != null) {
-                ItemStack[] result = kept.isEmpty() ? null : kept.toArray(new ItemStack[0]);
-                onConfirmCallback.accept(result);
-            }
-            handedOver = true;
-        } finally {
-            if (!handedOver) {
-                ItemReturns.giveOrDrop(player, kept.toArray(new ItemStack[0]));
+        confirmed = true;
+        session.close();
+        if (onConfirmCallback != null && !kept.isEmpty()) {
+            boolean handedOver = false;
+            try {
+                onConfirmCallback.accept(kept.toArray(new ItemStack[0]));
+                handedOver = true;
+            } finally {
+                if (!handedOver) {
+                    ItemReturns.giveOrDrop(viewer(), kept.toArray(new ItemStack[0]));
+                }
             }
         }
+    }
+
+    /** Cancel button: records the explicit cancel and ends the screen; settlement returns items. */
+    void cancel(GridSession session) {
+        cancelled = true;
+        session.close();
+    }
+
+    /** Test seam for the close callback the framework runs when the viewer's screen ends. */
+    void guiClosed() {
+        onGuiClose(null);
+    }
+
+    /** Takes custody of the container's final contents exactly once when the screen ends. */
+    private CompletableFuture<StoreAnswer> settle(ContainerSnapshot snapshot) {
+        escrow = snapshot.contents();
+        return CompletableFuture.completedFuture(StoreAnswer.written());
     }
 
     @Override
-    protected void onCancel(InventoryClickEvent event) {
-        returnAllItems();
-        if (onCancelCallback != null) {
-            onCancelCallback.run();
+    protected void onGuiClose(UiResult<com.ultikits.ultitools.ui.Ack> result) {
+        OPEN_PAGES.remove(viewer().getUniqueId(), this);
+        if (quitSettled) {
+            // Quit already handed the items back inside the quit event; the container's COMMIT
+            // settlement already swallowed the same stacks, so a second return would duplicate.
+            return;
         }
-    }
-    
-    /**
-     * Collects every item placed in the content area, keyed by the slot it sits in, in slot order.
-     * <p>
-     * The slot is part of the result because a caller that gives an item back has to be able to
-     * empty the slot it came from -- see {@link #returnAllItems()} for why that matters.
-     */
-    private Map<Integer, ItemStack> collectPlacedItems() {
-        Map<Integer, ItemStack> items = new LinkedHashMap<>();
-        for (int i = 0; i < CONTENT_SIZE; i++) {
-            ItemStack item = getInventory().getItem(i);
-            if (item != null && !item.getType().isAir()) {
-                items.put(i, item.clone());
+        if (!confirmed) {
+            List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
+            if (!leftover.isEmpty()) {
+                ItemReturns.giveOrDrop(viewer(), leftover.toArray(new ItemStack[0]));
+            }
+            if (cancelled && onCancelCallback != null) {
+                onCancelCallback.run();
             }
         }
-        return items;
     }
 
     /**
-     * Gives every item placed in the content area back to the player, exactly once.
-     * <p>
-     * <b>One-shot by construction, not by a flag.</b> Each slot is emptied before its item is
-     * handed over, so the items this page holds are the state that makes a second return
-     * impossible: a repeated call finds nothing left to give. That matters because more than one
-     * path can legitimately reach this method for the same page -- the Cancel button, a real
-     * {@code InventoryCloseEvent}, the library's own {@code FakeInventoryCloseEvent} when another
-     * page is opened over this one, the owner quitting, and this module being unloaded -- and a
-     * guard that only counted invocations would duplicate items the moment a new path was added.
-     * {@link #onConfirm} drains its slots on the same rule, so this method is safe to call after
-     * a confirm too and no caller needs to ask whether the page was confirmed.
-     * <p>
-     * Whatever the player's inventory has no room for is dropped at their feet rather than
-     * discarded (see {@link ItemReturns#giveOrDrop}).
+     * Quit settlement, run by {@link #settleOnQuit(UUID)} inside {@code PlayerQuitEvent}: items
+     * still held by an unconfirmed selector go back to the player while their save can still
+     * record them. The cancel callback does not run — its notice would go to a leaving player.
      */
-    public void returnAllItems() {
-        Map<Integer, ItemStack> placed = collectPlacedItems();
-        for (Integer slot : placed.keySet()) {
-            getInventory().setItem(slot, null);
+    void settleOnQuit() {
+        if (quitSettled) {
+            return;
         }
-        ItemReturns.giveOrDrop(player, placed.values().toArray(new ItemStack[0]));
+        quitSettled = true;
+        if (confirmed) {
+            return; // The confirm callback already owns the selection; nothing is owed back.
+        }
+        List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
+        if (!leftover.isEmpty()) {
+            ItemReturns.giveOrDrop(viewer(), leftover.toArray(new ItemStack[0]));
+        }
     }
-    
+
+    private static List<ItemStack> nonEmpty(List<ItemStack> contents) {
+        List<ItemStack> result = new ArrayList<>();
+        for (ItemStack item : contents) {
+            if (item != null && !item.isEmpty() && !item.getType().isAir()) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
     /**
-     * Checks if any items have been placed in the GUI.
+     * Checks if any items are currently placed in the content area.
      */
     public boolean hasItems() {
-        for (int i = 0; i < CONTENT_SIZE; i++) {
-            ItemStack item = getInventory().getItem(i);
-            if (item != null && !item.getType().isAir()) {
-                return true;
-            }
-        }
-        return false;
+        return !nonEmpty(container.contents()).isEmpty();
     }
-    
+
     /**
      * Gets the content area size.
      */
     public static int getContentSize() {
         return CONTENT_SIZE;
     }
-    
-    private String i18n(String key) {
-        return plugin.i18n(key);
+
+    /** Test seam: the framework container backing the content area. */
+    SlotContainer container() {
+        return container;
     }
 }

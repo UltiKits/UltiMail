@@ -1,9 +1,7 @@
 package com.ultikits.plugins.mail;
 
 import com.ultikits.plugins.mail.config.MailConfig;
-import com.ultikits.plugins.mail.listener.AttachmentGUIListener;
 import com.ultikits.ultitools.annotations.ConfigEntity;
-import com.ultikits.ultitools.context.SimpleContainer;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
 import org.junit.jupiter.api.*;
@@ -15,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -37,6 +36,17 @@ import static org.mockito.Mockito.*;
 @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
 class UltiMailTest {
 
+    /** Gives a mocked {@code UltiMail} the real English message catalogue as its {@code messages} field. */
+    static void withEnglishText(UltiMail plugin) {
+        try {
+            Field field = UltiMail.class.getDeclaredField("messages");
+            field.setAccessible(true); // NOPMD - intentional reflection for test mock injection
+            field.set(plugin, com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Nested
     @DisplayName("registerSelf 测试")
     class RegisterSelfTests {
@@ -46,10 +56,10 @@ class UltiMailTest {
         void shouldReturnTrue() {
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.1.0");
             PluginLogger logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
-            when(plugin.i18n(anyString())).thenAnswer(inv -> inv.getArgument(0));
+            withEnglishText(plugin);
             when(plugin.registerSelf()).thenCallRealMethod();
 
             boolean result = plugin.registerSelf();
@@ -62,10 +72,10 @@ class UltiMailTest {
         void shouldLogEnableMessage() {
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.1.0");
             PluginLogger logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
-            when(plugin.i18n(anyString())).thenAnswer(inv -> inv.getArgument(0));
+            withEnglishText(plugin);
             when(plugin.registerSelf()).thenCallRealMethod();
 
             plugin.registerSelf();
@@ -120,57 +130,20 @@ class UltiMailTest {
     }
 
     @Nested
-    @DisplayName("卸载钩子测试 (UltiKits/UltiMail#27)")
+    @DisplayName("卸载钩子测试 (7.x)")
     class UnloadHookTests {
 
         /**
-         * The hook's whole job is to reach the module's own attachment-selector listener while it
-         * is still alive and have it hand back every item an open selector is holding -- see
-         * {@code AttachmentGUIListenerTest.ModuleUnloadTests} for the behaviour itself, measured
-         * against real inventories. What is pinned here is the delegation: the listener is a
-         * container bean (it carries {@code @EventListener}, which
-         * {@code ComponentScanner#isComponent} treats as a component), so the hook resolves it
-         * from this module's own container.
+         * On 7.x the framework ends the module's UI sessions BEFORE {@code onUnregister()} and the
+         * attachment selector's container commits its items to the module's own settlement, so the
+         * hook is a documented no-op and the 6.x listener it delegated to is gone. This pins that
+         * the hook still runs and never throws, with or without a container.
          */
         @Test
-        @DisplayName("onUnregister 应经由模块容器取到监听器并要求它归还物品")
-        void returnsOpenSelectorsThroughTheListenerBean() {
+        void onUnregisterIsANoOpThatNeverThrows() {
             UltiMail plugin = mock(UltiMail.class);
-            lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
-            SimpleContainer container = mock(SimpleContainer.class);
-            AttachmentGUIListener listener = mock(AttachmentGUIListener.class);
-            when(plugin.getContext()).thenReturn(container);
-            when(container.getBean(AttachmentGUIListener.class)).thenReturn(listener);
             doCallRealMethod().when(plugin).onUnregister();
-
-            plugin.onUnregister();
-
-            verify(listener).returnEveryOpenSelector();
-        }
-
-        /**
-         * {@code SimpleContainer#getBean(Class)} returns {@code null} on a total miss rather than
-         * throwing, and {@code getContext()} is {@code null} for an instance that never went
-         * through {@code PluginManager#register(...)}. Neither may turn an unload into a
-         * NullPointerException: the framework surfaces a throwing hook to its caller, so throwing
-         * here would make an unrelated failure look like this module's.
-         */
-        @Test
-        @DisplayName("没有容器或没有该监听器 bean 时 onUnregister 不得抛异常")
-        void survivesAMissingContainerAndAMissingBean() {
-            UltiMail withoutContainer = mock(UltiMail.class);
-            when(withoutContainer.getContext()).thenReturn(null);
-            doCallRealMethod().when(withoutContainer).onUnregister();
-
-            UltiMail withoutBean = mock(UltiMail.class);
-            SimpleContainer container = mock(SimpleContainer.class);
-            when(withoutBean.getContext()).thenReturn(container);
-            when(container.getBean(AttachmentGUIListener.class)).thenReturn(null);
-            doCallRealMethod().when(withoutBean).onUnregister();
-
-            assertThatCode(withoutContainer::onUnregister).doesNotThrowAnyException();
-            assertThatCode(withoutBean::onUnregister).doesNotThrowAnyException();
+            assertThatCode(plugin::onUnregister).doesNotThrowAnyException();
         }
     }
 
@@ -204,11 +177,11 @@ class UltiMailTest {
 
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.1.0");
             logger = mock(PluginLogger.class);
             lenient().when(plugin.getLogger()).thenReturn(logger);
-            // The warnings come from the language file; answered from the real en catalogue.
-            lenient().when(plugin.i18n(anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
+            // The warnings render through the module's message service; backed by the real en catalogue.
+            withEnglishText(plugin);
             when(plugin.operatorConfigFile()).thenReturn(file);
             return plugin;
         }
@@ -255,7 +228,7 @@ class UltiMailTest {
             // @ConfigEntity value and the constructor argument.
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.1.0");
             when(plugin.operatorConfigPath()).thenCallRealMethod();
 
             String declared = MailConfig.class.getAnnotation(ConfigEntity.class).value();
@@ -272,10 +245,10 @@ class UltiMailTest {
             // server its whole mail module. Simulated with the file lookup itself failing.
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("6.3.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.1.0");
             logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
-            when(plugin.i18n(anyString())).thenAnswer(com.ultikits.plugins.mail.i18n.CatalogueText.answer("en"));
+            withEnglishText(plugin);
             when(plugin.operatorConfigFile())
                     .thenThrow(new UncheckedIOException(new IOException("disk unavailable")));
             when(plugin.registerSelf()).thenCallRealMethod();
@@ -285,7 +258,7 @@ class UltiMailTest {
             assertThatCode(plugin::onReload).doesNotThrowAnyException();
 
             ArgumentCaptor<String> messages = ArgumentCaptor.forClass(String.class);
-            verify(logger, times(2)).warn(any(Throwable.class), messages.capture());
+            verify(logger, times(2)).warn(messages.capture());
             assertThat(messages.getAllValues())
                     .allSatisfy(m -> assertThat(m).contains("removed").contains("mail.yml"));
         }

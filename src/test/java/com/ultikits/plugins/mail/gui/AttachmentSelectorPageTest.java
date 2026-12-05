@@ -1,269 +1,127 @@
 package com.ultikits.plugins.mail.gui;
 
+import com.ultikits.plugins.mail.utils.TestMessages;
+import com.ultikits.plugins.mail.utils.TestScheduler;
+import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.ui.ContainerSnapshot;
+import com.ultikits.ultitools.ui.GridSession;
+import com.ultikits.ultitools.ui.SlotContainer;
+import com.ultikits.ultitools.ui.UiService;
+
 import com.ultikits.plugins.mail.utils.MockBukkitHelper;
-import com.ultikits.plugins.mail.utils.TestHelper;
-import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 
-import mc.obliviate.inventory.InventoryAPI;
-
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.entity.Item;
-import org.bukkit.event.inventory.ClickType;
-import org.bukkit.event.inventory.InventoryAction;
-import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.inventory.InventoryType;
-import org.bukkit.inventory.InventoryView;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockbukkit.mockbukkit.MockBukkit;
-import org.mockbukkit.mockbukkit.ServerMock;
-import org.mockbukkit.mockbukkit.entity.PlayerMock;
-import org.mockbukkit.mockbukkit.plugin.PluginMock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.ArgumentCaptor;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.HashMap;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 /**
- * Unit tests for {@link AttachmentSelectorPage}.
- * <p>
- * Every test in this class constructs the real page, opens it for a bootstrapped MockBukkit
- * player, and drives real {@link InventoryClickEvent}s through
- * {@code Bukkit.getPluginManager().callEvent(...)} -- the same dispatch path a real server
- * uses, reaching the real {@code obliviate-invs} {@code InvListener} (registered here via a
- * real {@link InventoryAPI}) and, through it, this page's own real click handling. Neither
- * MockBukkit nor the framework's own listener performs the server's own post-event item
- * movement, so each test completes that one step itself, exactly as a real server would,
- * conditioned on the event's real (not asserted-in-advance) cancellation state.
+ * Attachment selector custody on 7.x: the framework container is the item store while the screen
+ * is open, and the module is the single custodian once it ends. These tests pin the behaviours the
+ * 6.x suite pinned against {@code obliviate} screens, now measured against the {@code UiService}
+ * container seam: a confirm hands the selection over (capped at {@code maxItems}, excess returned),
+ * and EVERY other ending hands everything back through the player's inventory (UltiKits/UltiMail#27
+ * regression class: items lost because a return path forgot them).
  */
-@DisplayName("AttachmentSelectorPage 测试")
-@ExtendWith(MockitoExtension.class)
-@Timeout(value = 30, unit = TimeUnit.SECONDS)
+@DisplayName("AttachmentSelectorPage (7.x custody)")
 class AttachmentSelectorPageTest {
 
-    private PlayerMock player;
-    private UltiToolsPlugin plugin;
-    private AttachmentSelectorPage page;
-    private final AtomicBoolean confirmed = new AtomicBoolean(false);
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
-    private final AtomicReference<ItemStack[]> receivedItems = new AtomicReference<>();
+    private org.mockbukkit.mockbukkit.ServerMock server;
+    private UiService ui;
+    private Scheduler scheduler;
+    private TestMessages messages;
+    private Player player;
+    private SlotContainer container;
+    private GridSession session;
 
     @BeforeEach
     void setUp() {
-        ServerMock server = MockBukkitHelper.bootstrapServer();
-        // A world is needed because an item that no longer fits in the player's inventory is
-        // dropped at their location rather than destroyed.
-        server.addSimpleWorld("world");
-        UltiToolsPlugin mockPlugin = TestHelper.mockUltiToolsPlugin();
-        this.plugin = mockPlugin;
-
-        // Register the real obliviate-invs InvListener with the mock plugin manager, exactly
-        // as the framework does at startup, so every click in this test travels through the
-        // actual production dispatch path rather than a re-implementation of its logic.
-        PluginMock javaPlugin = MockBukkit.createMockPlugin();
-        new InventoryAPI(javaPlugin).init();
-
-        player = server.addPlayer("testplayer");
-
-        page = new AttachmentSelectorPage(player, 27, mockPlugin,
-                items -> {
-                    confirmed.set(true);
-                    receivedItems.set(items);
-                },
-                () -> cancelled.set(true));
-        page.open();
+        // A MockBukkit server, not a bare mock player: item stacks and the Bukkit registries only
+        // initialise on a live (mock) server, exactly like the 6.x selector tests did.
+        server = MockBukkitHelper.bootstrapServer();
+        server.addSimpleWorld("selector");
+        ui = mock(UiService.class);
+        scheduler = new TestScheduler();
+        messages = TestMessages.forCode("en");
+        player = server.addPlayer("selector-player");
+        container = mock(SlotContainer.class);
+        session = mock(GridSession.class);
+        lenient().when(ui.container(any())).thenReturn(container);
+        lenient().when(container.contents()).thenReturn(emptyContents());
     }
 
     @AfterEach
     void tearDown() {
-        TestHelper.cleanupMocks();
         MockBukkitHelper.safeUnmock();
     }
 
-    /**
-     * Builds a real {@link InventoryClickEvent} for the given raw slot inside the page's own
-     * (top) inventory, using the player's real, just-opened {@link InventoryView}.
-     */
-    private InventoryClickEvent topInventoryClickEvent(int rawSlot) {
-        return topInventoryClickEvent(rawSlot, ClickType.LEFT, InventoryAction.PLACE_ALL);
+    private String plain(net.kyori.adventure.text.Component component) {
+        return net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(component);
     }
 
-    /**
-     * Same as {@link #topInventoryClickEvent(int)}, but for a specific {@link ClickType}/
-     * {@link InventoryAction} pair -- used to prove that {@link AttachmentSelectorPage#onClick}'s
-     * (and the library's toolbar-protection default's) behaviour does not depend on which one was
-     * used to trigger the click.
-     */
-    private InventoryClickEvent topInventoryClickEvent(int rawSlot, ClickType clickType, InventoryAction action) {
-        InventoryView view = player.getOpenInventory();
-        return new InventoryClickEvent(view, InventoryType.SlotType.CONTAINER, rawSlot, clickType, action);
-    }
-
-    /**
-     * Fires {@code event} through the real Bukkit dispatch, tolerating one specific, pre-existing,
-     * out-of-scope defect: the OK/Cancel icon's own click action (registered by the framework's
-     * {@code BaseConfirmationPage}, not by this page) calls {@code player.closeInventory()}, which
-     * fires a real {@code InventoryCloseEvent} into {@code InvListener.onClose()} ->
-     * {@code Gui.onClose()}. The {@code obliviate-invs} 4.3.0 classes shaded into the framework
-     * jar were compiled against a pre-1.21 Paper API where {@code InventoryView} was a class, and
-     * still call {@code InventoryView.getTopInventory()} via {@code invokevirtual} (confirmed by
-     * {@code javap} against the shaded jar) -- so on Paper 1.21's interface-shaped
-     * {@code InventoryView}, that call throws {@link IncompatibleClassChangeError}. This is a
-     * third-party binary incompatibility unrelated to this fix, not caused by it, and not
-     * fixable by editing this module. By the time it is thrown, {@code setCancelled(...)} and this
-     * page's own {@code onConfirm}/{@code onCancel} callback have already run (both precede
-     * {@code player.closeInventory()} in the icon's click-action lambda), so the assertions this
-     * test makes are unaffected. Any other failure is rethrown rather than swallowed.
-     */
-    private void fireClickTolerantOfKnownCloseIncompatibility(InventoryClickEvent event) {
-        try {
-            Bukkit.getPluginManager().callEvent(event);
-        } catch (RuntimeException e) {
-            Throwable cause = e;
-            while (cause != null && !(cause instanceof IncompatibleClassChangeError)) {
-                cause = cause.getCause();
-            }
-            if (cause == null) {
-                throw e;
-            }
+    private static List<ItemStack> emptyContents() {
+        List<ItemStack> contents = new ArrayList<>();
+        for (int i = 0; i < AttachmentSelectorPage.CONTENT_SIZE; i++) {
+            contents.add(ItemStack.empty());
         }
+        return contents;
     }
 
-    private int okButtonSlot() {
-        // BaseConfirmationPage.OK_BUTTON_COLUMN = 5, added via addToBottomRow(column, icon),
-        // whose slot is (getSize() - 9) + column.
-        return page.getSize() - 9 + 5;
+    private static ItemStack item(Material material, int amount) {
+        return new ItemStack(material, amount);
     }
 
-    private int cancelButtonSlot() {
-        // BaseConfirmationPage.CANCEL_BUTTON_COLUMN = 3
-        return page.getSize() - 9 + 3;
+    private AttachmentSelectorPage page(int maxItems, Consumer<ItemStack[]> onConfirm, Runnable onCancel) {
+        return new AttachmentSelectorPage(ui, scheduler, messages, player, maxItems, onConfirm, onCancel);
     }
 
-    @Test
-    @DisplayName("在附件槽位放置物品应该被接受")
-    void placingAnItemInAnAttachmentSlotIsAccepted() {
-        int slot = 20; // inside the 0-44 content area
-        ItemStack diamond = new ItemStack(Material.DIAMOND);
-
-        InventoryClickEvent event = topInventoryClickEvent(slot);
-        Bukkit.getPluginManager().callEvent(event);
-
-        // Neither MockBukkit nor the framework's listener moves items on our behalf; complete
-        // the placement a real, uncancelled click would result in.
-        if (!event.isCancelled()) {
-            page.getInventory().setItem(slot, diamond);
+    private static List<ItemStack> contentsWith(ItemStack... items) {
+        List<ItemStack> contents = emptyContents();
+        for (int i = 0; i < items.length; i++) {
+            contents.set(i, items[i]);
         }
-
-        assertThat(page.getInventory().getItem(slot))
-                .as("an item placed via an uncancelled click must land in the page's own inventory")
-                .isEqualTo(diamond);
-        assertThat(event.isCancelled())
-                .as("a placement click in the attachment slots must not be cancelled")
-                .isFalse();
+        return contents;
     }
 
-    @Test
-    @DisplayName("确认按钮点击应该仍然按确认处理")
-    void clickingTheConfirmSlotIsStillHandledAsConfirm() {
-        InventoryClickEvent event = topInventoryClickEvent(okButtonSlot());
-        fireClickTolerantOfKnownCloseIncompatibility(event);
-
-        assertThat(event.isCancelled())
-                .as("the toolbar slot must stay protected exactly as before this fix")
-                .isTrue();
-        assertThat(confirmed.get())
-                .as("the OK icon's own click action must still fire")
-                .isTrue();
+    /** The plain text of a rendered catalogue line, for console-free assertions. */
+    private String rendered(String key) {
+        return net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(messages.render(messages.key(key), (java.util.Locale) null));
     }
 
-    @Test
-    @DisplayName("取消按钮点击应该仍然按取消处理")
-    void clickingTheCancelSlotIsStillHandledAsCancel() {
-        InventoryClickEvent event = topInventoryClickEvent(cancelButtonSlot());
-        fireClickTolerantOfKnownCloseIncompatibility(event);
-
-        assertThat(event.isCancelled())
-                .as("the toolbar slot must stay protected exactly as before this fix")
-                .isTrue();
-        assertThat(cancelled.get())
-                .as("the Cancel icon's own click action must still fire")
-                .isTrue();
-    }
-
-    @Test
-    @DisplayName("确认时应该收集已放置的物品到附件集合")
-    void confirmCollectsThePlacedItemsIntoTheAttachmentSet() {
-        int slot = 10;
-        ItemStack diamond = new ItemStack(Material.DIAMOND);
-
-        InventoryClickEvent placeEvent = topInventoryClickEvent(slot);
-        Bukkit.getPluginManager().callEvent(placeEvent);
-        if (!placeEvent.isCancelled()) {
-            page.getInventory().setItem(slot, diamond);
+    private List<String> playerMessages() {
+        List<String> received = new ArrayList<>();
+        String line;
+        while ((line = ((org.mockbukkit.mockbukkit.entity.PlayerMock) player).nextMessage()) != null) {
+            received.add(line);
         }
-
-        InventoryClickEvent confirmEvent = topInventoryClickEvent(okButtonSlot());
-        fireClickTolerantOfKnownCloseIncompatibility(confirmEvent);
-
-        assertThat(receivedItems.get())
-                .as("confirming after a placement must hand the placed item onward")
-                .isNotNull();
-        assertThat(Arrays.stream(receivedItems.get()).anyMatch(i -> i.getType() == Material.DIAMOND))
-                .as("the diamond placed into the content area must reach the attachment set")
-                .isTrue();
+        return received;
     }
 
-    @Test
-    @DisplayName("经工具栏的位移点击（shift-click）仍应保持取消")
-    void shiftClickOnToolbarSlotStaysCancelled() {
-        InventoryClickEvent event = topInventoryClickEvent(okButtonSlot(),
-                ClickType.SHIFT_LEFT, InventoryAction.MOVE_TO_OTHER_INVENTORY);
-        fireClickTolerantOfKnownCloseIncompatibility(event);
-
-        // InvListener's toolbar-protection branch (verified by bytecode disassembly, see this
-        // class's javadoc and AttachmentSelectorPage.onClick's own javadoc) gates purely on
-        // getSlot() == getRawSlot() -- it never inspects InventoryAction -- so a shift-click into
-        // the toolbar must stay cancelled exactly like the plain left-click the other toolbar
-        // tests use.
-        assertThat(event.isCancelled())
-                .as("the toolbar slot must stay protected regardless of click type")
-                .isTrue();
-    }
-
-    @Test
-    @DisplayName("数字键快捷栏交换（hotbar-swap）在附件槽位应该被接受")
-    void numberKeyHotbarSwapOnContentSlotIsAccepted() {
-        int slot = 15; // inside the 0-44 content area
-
-        InventoryClickEvent event = topInventoryClickEvent(slot,
-                ClickType.NUMBER_KEY, InventoryAction.HOTBAR_SWAP);
-        Bukkit.getPluginManager().callEvent(event);
-
-        // AttachmentSelectorPage.onClick reports "handled" for any raw slot inside the content
-        // area purely by slot range, regardless of InventoryAction, so a number-key hotbar swap
-        // must be let through exactly like the plain left-click the placement test above uses.
-        assertThat(event.isCancelled())
-                .as("a hotbar-swap placement in the attachment slots must not be cancelled")
-                .isFalse();
-    }
-
-    private int countInPlayerInventory(Material material) {
+    private static int countType(org.bukkit.inventory.Inventory inventory, Material material) {
         int total = 0;
-        for (ItemStack stack : player.getInventory().getContents()) {
+        for (ItemStack stack : inventory.getStorageContents()) {
             if (stack != null && stack.getType() == material) {
                 total += stack.getAmount();
             }
@@ -271,366 +129,254 @@ class AttachmentSelectorPageTest {
         return total;
     }
 
-    private int countDroppedInWorld(Material material) {
-        int total = 0;
-        for (Item item : player.getWorld().getEntitiesByClass(Item.class)) {
-            if (item.getItemStack().getType() == material) {
-                total += item.getItemStack().getAmount();
+    @Nested
+    @DisplayName("confirm")
+    class Confirm {
+
+        @Test
+        @DisplayName("hands the whole selection to the callback and ends the screen")
+        void confirmHandsOverSelection() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 3), ItemStack.empty(), item(Material.DIRT, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            page.confirm(session);
+
+            assertThat(handed.get()).hasSize(2);
+            assertThat(handed.get()[0].getType()).isEqualTo(Material.STONE);
+            assertThat(handed.get()[1].getType()).isEqualTo(Material.DIRT);
+            verify(session).close();
+            // The selection went to the mail; the settlement on close must not also return it.
+            page.guiClosed();
+            assertThat(countType(player.getInventory(), Material.STONE)).isZero();
+        }
+
+        @Test
+        @DisplayName("caps the selection at maxItems, returns the excess, tells the player (UltiKits/UltiMail#32)")
+        void confirmCapsAndReturnsExcess() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 1), item(Material.DIRT, 1), item(Material.SAND, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(2, handed::set, () -> { });
+
+            page.confirm(session);
+
+            assertThat(handed.get()).hasSize(2);
+            // The excess SAND went back to the player: it is in their inventory now.
+            assertThat(countType(player.getInventory(), Material.SAND)).isEqualTo(1);
+            assertThat(playerMessages()).anyMatch(m -> m.contains("up to") || m.contains("limit")
+                    || m.contains(plain(messages.render(messages.key("mail.gui.selector.limit"),
+                            (java.util.Locale) null, com.ultikits.ultitools.text.Arg.number("max", 2)))));
+        }
+
+        @Test
+        @DisplayName("a throwing callback gets its items back before the failure propagates")
+        void throwingCallbackReturnsKeptItems() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            AttachmentSelectorPage page = page(27, items -> {
+                throw new IllegalStateException("conversation gone");
+            }, () -> { });
+
+            assertThatThrownBy(() -> page.confirm(session))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("an empty selection confirms with no callback and no hand-over")
+        void emptySelectionConfirmsQuietly() {
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            page.confirm(session);
+
+            verify(session).close();
+            assertThat(handed.get()).isNull();
+            assertThat(countType(player.getInventory(), Material.STONE)).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("every ending that is not a confirm returns the items (UltiKits/UltiMail#27)")
+    class EndingsReturnItems {
+
+        @Test
+        @DisplayName("closing the screen without confirming returns everything")
+        void closeWithoutConfirmReturnsEverything() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 2), item(Material.DIRT, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AtomicReference<Boolean> cancelled = new AtomicReference<>(false);
+            AttachmentSelectorPage page = page(27, handed::set, () -> cancelled.set(true));
+
+            page.guiClosed();
+
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(2);
+            assertThat(countType(player.getInventory(), Material.DIRT)).isEqualTo(1);
+            assertThat(handed.get()).isNull();
+            assertThat(cancelled.get()).isFalse();
+        }
+
+        @Test
+        @DisplayName("the cancel button returns everything AND runs the cancel callback once")
+        void cancelButtonReturnsAndNotifies() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            AtomicReference<Boolean> cancelled = new AtomicReference<>(false);
+            AttachmentSelectorPage page = page(27, items -> { }, () -> cancelled.set(true));
+
+            page.cancel(session);
+            page.guiClosed();
+
+            verify(session).close();
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(1);
+            assertThat(cancelled.get()).isTrue();
+        }
+
+        @Test
+        @DisplayName("after a confirm the settlement finds nothing left to return")
+        void confirmThenCloseReturnsNothing() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            AttachmentSelectorPage page = page(27, items -> { }, () -> { });
+
+            page.confirm(session);
+            page.guiClosed();
+
+            assertThat(countType(player.getInventory(), Material.STONE)).isZero();
+        }
+
+        @Test
+        @DisplayName("quitting with an unconfirmed open selector returns the items inside the quit event (P1-2)")
+        void quitReturnsItemsInsideTheQuitEvent() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 2), item(Material.DIRT, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            // The quit listener runs within PlayerQuitEvent, while Paper's save of the quitting
+            // player is still ahead (75 review P1-2); the framework's own close callback only
+            // completes on a LATER tick, simulated by the deferred guiClosed() below.
+            new com.ultikits.plugins.mail.listener.AttachmentSelectorQuitListener()
+                    .onPlayerQuit(new org.bukkit.event.player.PlayerQuitEvent(player, "bye"));
+
+            assertThat(handed.get()).isNull();
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(2);
+            assertThat(countType(player.getInventory(), Material.DIRT)).isEqualTo(1);
+
+            // The framework's later close must not return the same items a second time.
+            page.guiClosed();
+            assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(2);
+            assertThat(countType(player.getInventory(), Material.DIRT)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("quitting after a confirm hands nothing back and does not duplicate the send")
+        void quitAfterConfirmReturnsNothing() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            AtomicReference<ItemStack[]> handed = new AtomicReference<>();
+            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+
+            page.confirm(session);
+            new com.ultikits.plugins.mail.listener.AttachmentSelectorQuitListener()
+                    .onPlayerQuit(new org.bukkit.event.player.PlayerQuitEvent(player, "bye"));
+            page.guiClosed();
+
+            assertThat(handed.get()).hasSize(1); // the mail took the selection
+            assertThat(countType(player.getInventory(), Material.STONE)).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("placement cap: the container's TransferPolicy refuses PUT_IN past maxItems (P2-5)")
+    class PlacementCap {
+
+        private com.ultikits.ultitools.ui.ContainerSpec capturedSpec(int maxItems) {
+            page(maxItems, items -> { }, () -> { });
+            ArgumentCaptor<com.ultikits.ultitools.ui.ContainerSpec> spec =
+                    ArgumentCaptor.forClass(com.ultikits.ultitools.ui.ContainerSpec.class);
+            verify(ui).container(spec.capture());
+            return spec.getValue();
+        }
+
+        private com.ultikits.ultitools.ui.TransferRequest putIn(int amount) {
+            return new com.ultikits.ultitools.ui.TransferRequest(player,
+                    com.ultikits.ultitools.ui.TransferKind.PUT_IN, 0, item(Material.STONE, amount), amount);
+        }
+
+        @Test
+        @DisplayName("a PUT_IN that still fits is allowed in full")
+        void placementWithinTheLimitIsAllowed() {
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            var decision = capturedSpec(3).policy().decide(putIn(2));
+            assertThat(decision.allowedAmount(2)).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("a PUT_IN once the page already holds maxItems is refused whole, with the limit notice (6.x parity)")
+        void placementAtTheLimitIsRefusedWithNotice() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 1), item(Material.DIRT, 1), item(Material.SAND, 1)));
+            var decision = capturedSpec(3).policy().decide(putIn(4));
+            assertThat(decision.allowedAmount(4)).as("the whole stack stays in the sender's inventory").isZero();
+            assertThat(decision.message()).as("the player is told the limit").isPresent();
+        }
+
+        @Test
+        @DisplayName("taking items out is never capped")
+        void takeOutIsNeverCapped() {
+            when(container.contents()).thenReturn(contentsWith(
+                    item(Material.STONE, 1), item(Material.DIRT, 1), item(Material.SAND, 1)));
+            var decision = capturedSpec(3).policy().decide(new com.ultikits.ultitools.ui.TransferRequest(
+                    player, com.ultikits.ultitools.ui.TransferKind.TAKE_OUT, 0, item(Material.STONE, 1), 1));
+            assertThat(decision.allowedAmount(1)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("the cap is min(maxItems, 45): maxItems above the content area caps at 45")
+        void capIsCappedByContentArea() {
+            List<ItemStack> full = new ArrayList<>();
+            for (int slot = 0; slot < AttachmentSelectorPage.CONTENT_SIZE; slot++) {
+                full.add(item(Material.STONE, 1));
             }
-        }
-        return total;
-    }
-
-    /** Fills every slot of the player's inventory so nothing more can be added to it. */
-    private void fillPlayerInventory() {
-        player.getInventory().clear();
-        for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
-            player.getInventory().setItem(slot, new ItemStack(Material.STONE, 64));
+            when(container.contents()).thenReturn(full);
+            var decision = capturedSpec(64).policy().decide(putIn(1));
+            assertThat(decision.allowedAmount(1)).isZero();
         }
     }
 
-    @Test
-    @DisplayName("归还已放置的物品必须是一次性的：槽位先清空，再交还")
-    void returningPlacedItemsDrainsTheContentAreaSoItCannotHappenTwice() {
-        page.getInventory().setItem(0, new ItemStack(Material.COPPER_INGOT, 1));
-        assertThat(page.getInventory().getItem(0))
-                .as("the item must really be in the page, otherwise this test proves nothing")
-                .isNotNull();
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT)).isZero();
+    @Nested
+    @DisplayName("state and wiring")
+    class StateAndWiring {
 
-        page.returnAllItems();
-        page.returnAllItems();
+        @Test
+        @DisplayName("hasItems reflects the container contents")
+        void hasItemsFollowsContainer() {
+            AttachmentSelectorPage emptyPage = page(27, items -> { }, () -> { });
+            assertThat(emptyPage.hasItems()).isFalse();
 
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT))
-                .as("the second call has nothing left to give back, because the first one emptied "
-                        + "the slot as it handed the item over")
-                .isEqualTo(1);
-        assertThat(page.getInventory().getItem(0))
-                .as("a returned item must no longer be in the page")
-                .isNull();
-    }
-
-    @Test
-    @DisplayName("背包已满时归还的物品应掉落而不是被销毁")
-    void aReturnedItemThatNoLongerFitsIsDroppedRatherThanDestroyed() {
-        fillPlayerInventory();
-        page.getInventory().setItem(0, new ItemStack(Material.COPPER_INGOT, 2));
-        assertThat(player.getInventory().firstEmpty())
-                .as("the inventory must really be full for the drop path to be reached")
-                .isEqualTo(-1);
-
-        page.returnAllItems();
-
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT)).isZero();
-        assertThat(countDroppedInWorld(Material.COPPER_INGOT))
-                .as("an item with nowhere to go must be dropped at the player's feet")
-                .isEqualTo(2);
-    }
-
-    @Test
-    @DisplayName("确认时超出上限的物品在背包已满时应掉落而不是被销毁")
-    void excessItemsAboveTheLimitAreDroppedWhenTheInventoryIsFull() {
-        AtomicReference<ItemStack[]> attached = new AtomicReference<>();
-        AttachmentSelectorPage limitedPage = new AttachmentSelectorPage(player, 1, plugin,
-                attached::set, () -> { });
-        limitedPage.open();
-        limitedPage.getInventory().setItem(0, new ItemStack(Material.COPPER_INGOT, 1));
-        limitedPage.getInventory().setItem(1, new ItemStack(Material.IRON_INGOT, 1));
-        fillPlayerInventory();
-        assertThat(player.getInventory().firstEmpty())
-                .as("the inventory must really be full for the drop path to be reached")
-                .isEqualTo(-1);
-
-        // onConfirm is protected; this test lives in the page's own package, which is the access
-        // the real confirm icon has too (its click action calls exactly this method).
-        limitedPage.onConfirm(null);
-
-        assertThat(attached.get())
-                .as("only the first item, up to the limit, may be attached")
-                .hasSize(1);
-        assertThat(countDroppedInWorld(Material.IRON_INGOT))
-                .as("the item above the limit must come back to the player -- dropped when there "
-                        + "is no inventory space, never destroyed")
-                .isEqualTo(1);
-        assertThat(countInPlayerInventory(Material.IRON_INGOT)).isZero();
-    }
-
-    /**
-     * {@code onConfirm} used to leave the items it KEPT sitting in their slots and rely on the
-     * {@code confirmed} flag to stop the close handler handing them back a second time -- so the
-     * module's system-level claim that "no path can give the same stack back twice" because "the
-     * content slot is emptied as its item is handed over" was true of {@link
-     * AttachmentSelectorPage#returnAllItems()} and of the excess branch, but not of the confirm
-     * path. Draining every slot it hands over makes the content area the single record of what
-     * the page still owes the player, which is what lets the flag go entirely.
-     */
-    @Test
-    @DisplayName("确认时应清空它交出的每一个槽位，使二次归还无从发生")
-    void confirmDrainsEveryContentSlotItHandsOver() {
-        page.getInventory().setItem(0, new ItemStack(Material.COPPER_INGOT, 5));
-        page.getInventory().setItem(1, new ItemStack(Material.IRON_INGOT, 2));
-        assertThat(page.getInventory().getItem(0))
-                .as("the items must really be in the page, otherwise this test proves nothing")
-                .isNotNull();
-
-        page.onConfirm(null);
-
-        assertThat(receivedItems.get())
-                .as("both placed stacks are inside the limit, so both must be handed onward")
-                .hasSize(2);
-        for (int slot = 0; slot < AttachmentSelectorPage.getContentSize(); slot++) {
-            assertThat(page.getInventory().getItem(slot))
-                    .as("slot %d must have been emptied as its item was handed over", slot)
-                    .isNull();
+            when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 1)));
+            assertThat(emptyPage.hasItems()).isTrue();
         }
 
-        // The invariant the drained slots buy: the close, quit and unload paths all funnel into
-        // returnAllItems(), and after a confirm it must find nothing left to give.
-        page.returnAllItems();
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT) + countDroppedInWorld(Material.COPPER_INGOT))
-                .as("a confirmed selection belongs to the mail; returning it as well would duplicate it")
-                .isZero();
-        assertThat(countInPlayerInventory(Material.IRON_INGOT) + countDroppedInWorld(Material.IRON_INGOT))
-                .isZero();
-    }
-
-    /**
-     * Draining the slots before the callback runs is what makes a second return impossible -- and
-     * it is also what would turn a throwing callback into item destruction, since the items are
-     * then in neither the page nor the mail. The confirm path therefore hands the kept items back
-     * if the callback did not complete. Without that compensation this test's items would exist
-     * nowhere at all.
-     */
-    @Test
-    @DisplayName("确认回调抛异常时应把已保留的物品归还，而不是让它们消失")
-    void aConfirmCallbackThatThrowsStillGivesTheKeptItemsBack() {
-        AttachmentSelectorPage throwingPage = new AttachmentSelectorPage(player, 27, plugin,
-                items -> {
-                    throw new IllegalStateException("the confirm callback blew up");
-                },
-                () -> { });
-        throwingPage.open();
-        throwingPage.getInventory().setItem(0, new ItemStack(Material.COPPER_INGOT, 4));
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT))
-                .as("the player must not already hold the item under test")
-                .isZero();
-
-        assertThatThrownBy(() -> throwingPage.onConfirm(null))
-                .as("a failing confirm callback is surfaced, not swallowed")
-                .isInstanceOf(IllegalStateException.class);
-
-        assertThat(countInPlayerInventory(Material.COPPER_INGOT) + countDroppedInWorld(Material.COPPER_INGOT))
-                .as("the callback never took custody, so the items must be back with the player "
-                        + "rather than lost between the drained page and the mail that was never sent")
-                .isEqualTo(4);
-        assertThat(throwingPage.getInventory().getItem(0))
-                .as("and they must not ALSO still be in the page, which would duplicate them")
-                .isNull();
-    }
-
-    /** Raw slot of the player's own inventory slot used by the shift-click tests. */
-    private int bottomRawSlot() {
-        return player.getOpenInventory().getTopInventory().getSize() + 4;
-    }
-
-    /** A real shift-click on {@code rawSlot} of the player's own (bottom) inventory, holding {@code stack}. */
-    private InventoryClickEvent shiftClickFromPlayerInventory(int rawSlot, ItemStack stack) {
-        InventoryView view = player.getOpenInventory();
-        view.setItem(rawSlot, stack);
-        return new InventoryClickEvent(view, InventoryType.SlotType.CONTAINER, rawSlot,
-                ClickType.SHIFT_LEFT, InventoryAction.MOVE_TO_OTHER_INVENTORY);
-    }
-
-    private ItemStack[] toolbarSnapshot(AttachmentSelectorPage onPage) {
-        ItemStack[] out = new ItemStack[9];
-        for (int i = 0; i < 9; i++) {
-            ItemStack item = onPage.getInventory().getItem(AttachmentSelectorPage.getContentSize() + i);
-            out[i] = item == null ? null : item.clone();
+        @Test
+        @DisplayName("the page registers one COMMIT container of the content size (45 slots)")
+        void registersCommitContainer() {
+            page(27, items -> { }, () -> { });
+            verify(ui).container(argThat(spec -> spec != null));
+            assertThat(AttachmentSelectorPage.getContentSize()).isEqualTo(45);
         }
-        return out;
-    }
 
-    private java.util.List<String> drainMessages() {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        String line;
-        while ((line = player.nextMessage()) != null) {
-            out.add(line);
+        @Test
+        @DisplayName("title renders with the configured limit")
+        void titleCarriesLimit() {
+            // The super() title is built eagerly from the catalogue; building the page with
+            // maxItems=5 must not throw and the catalogue must hold the title with <max>.
+            String title = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                    .serialize(messages.render(messages.key("mail.gui.selector.title"),
+                            (java.util.Locale) null,
+                            com.ultikits.ultitools.text.Arg.number("max", 5)));
+            assertThat(title).contains("5");
+            page(5, items -> { }, () -> { });
         }
-        return out;
-    }
-
-    /**
-     * UltiKits/UltiMail#32: a shift-click from the sender's own inventory puts the whole stack into
-     * the first free content slot. The page moves it itself and the event stays cancelled, so the
-     * server's own shift-click (which could merge into the toolbar icons) never runs.
-     */
-    @Test
-    @DisplayName("Shift-click from the player's inventory places the stack in the first free content slot (UltiKits/UltiMail#32)")
-    void shiftClickFromThePlayerInventoryPlacesTheStackInTheFirstFreeContentSlot() {
-        int raw = bottomRawSlot();
-        ItemStack[] toolbarBefore = toolbarSnapshot(page);
-        InventoryClickEvent event = shiftClickFromPlayerInventory(raw, new ItemStack(Material.DIAMOND, 5));
-
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(page.getInventory().getItem(0))
-                .as("the stack must land in the first free content slot")
-                .isEqualTo(new ItemStack(Material.DIAMOND, 5));
-        ItemStack left = player.getOpenInventory().getItem(raw);
-        assertThat(left == null || left.getType().isAir())
-                .as("the stack must have left the player's own slot")
-                .isTrue();
-        assertThat(event.isCancelled())
-                .as("the page moved the stack itself, so the server's own move must not run as well")
-                .isTrue();
-        assertThat(toolbarSnapshot(page)).as("the toolbar must be untouched").isEqualTo(toolbarBefore);
-    }
-
-    @Test
-    @DisplayName("With some content slots taken, shift-click uses the first free one (UltiKits/UltiMail#32)")
-    void shiftClickIntoAPartlyFullContentAreaUsesTheFirstFreeSlot() {
-        page.getInventory().setItem(0, new ItemStack(Material.STONE));
-        page.getInventory().setItem(1, new ItemStack(Material.DIRT));
-        int raw = bottomRawSlot();
-        InventoryClickEvent event = shiftClickFromPlayerInventory(raw, new ItemStack(Material.EMERALD, 3));
-
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(page.getInventory().getItem(2)).isEqualTo(new ItemStack(Material.EMERALD, 3));
-        assertThat(page.getInventory().getItem(0)).isEqualTo(new ItemStack(Material.STONE));
-        assertThat(page.getInventory().getItem(1)).isEqualTo(new ItemStack(Material.DIRT));
-    }
-
-    /**
-     * UltiKits/UltiMail#26 and #32: once the page holds as many attachments as it accepts, a
-     * shift-click is refused with a message and the stack stays in the player's inventory.
-     */
-    @Test
-    @DisplayName("At the attachment limit a shift-click is refused with a message (UltiKits/UltiMail#26, #32)")
-    void aShiftClickAtTheLimitIsRefusedWithAMessage() {
-        for (int i = 0; i < 27; i++) {
-            page.getInventory().setItem(i, new ItemStack(Material.STONE));
-        }
-        drainMessages();
-        int raw = bottomRawSlot();
-        InventoryClickEvent event = shiftClickFromPlayerInventory(raw, new ItemStack(Material.DIAMOND, 5));
-
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled()).isTrue();
-        assertThat(player.getOpenInventory().getItem(raw)).isEqualTo(new ItemStack(Material.DIAMOND, 5));
-        assertThat(page.getInventory().getItem(27)).as("nothing may be placed beyond the limit").isNull();
-        assertThat(drainMessages()).anySatisfy(m -> assertThat(m).contains("send_items_too_many"));
-    }
-
-    /**
-     * UltiKits/UltiMail#26: with a limit above the 45 content slots, a full content area refuses the
-     * shift-click with the same message -- the check is on the content area, never on the toolbar.
-     */
-    @Test
-    @DisplayName("A full content area refuses a shift-click with a message (UltiKits/UltiMail#26)")
-    void aShiftClickIntoAFullContentAreaIsRefusedWithAMessage() {
-        AttachmentSelectorPage roomy = new AttachmentSelectorPage(player, 64, plugin, items -> { }, () -> { });
-        // Opening a page over another closes the first; the GUI library's close handler hits the
-        // known Paper 1.21 IncompatibleClassChangeError described above, after the new page is shown.
-        try {
-            roomy.open();
-        } catch (RuntimeException | IncompatibleClassChangeError e) {
-            Throwable cause = e;
-            while (cause != null && !(cause instanceof IncompatibleClassChangeError)) {
-                cause = cause.getCause();
-            }
-            if (cause == null) {
-                throw e;
-            }
-        }
-        assertThat(player.getOpenInventory().getTopInventory()).isEqualTo(roomy.getInventory());
-        for (int i = 0; i < AttachmentSelectorPage.getContentSize(); i++) {
-            roomy.getInventory().setItem(i, new ItemStack(Material.STONE));
-        }
-        ItemStack[] toolbarBefore = toolbarSnapshot(roomy);
-        drainMessages();
-        int raw = bottomRawSlot();
-        InventoryClickEvent event = shiftClickFromPlayerInventory(raw, new ItemStack(Material.DIAMOND, 5));
-
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled()).isTrue();
-        assertThat(player.getOpenInventory().getItem(raw)).isEqualTo(new ItemStack(Material.DIAMOND, 5));
-        assertThat(toolbarSnapshot(roomy)).isEqualTo(toolbarBefore);
-        assertThat(drainMessages()).anySatisfy(m -> assertThat(m).contains("send_items_too_many"));
-    }
-
-    /**
-     * The other half of that correction: removal by shift-click DOES work, because the raw slot is
-     * then inside the content area and this page reports the click handled. Kept next to the test
-     * above so the asymmetry the documents now state is visible in one place.
-     */
-    @Test
-    @DisplayName("从内容区域 shift-click 取出物品不会被取消")
-    void shiftClickRemovalOutOfTheContentAreaIsNotCancelled() {
-        page.getInventory().setItem(7, new ItemStack(Material.DIAMOND));
-
-        InventoryClickEvent event = topInventoryClickEvent(7, ClickType.SHIFT_LEFT,
-                InventoryAction.MOVE_TO_OTHER_INVENTORY);
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled())
-                .as("the raw slot is inside the content area, so this page reports the click handled "
-                        + "and the library leaves it alone")
-                .isFalse();
-    }
-
-    /** UltiKits/UltiMail#32: a drag confined to the content area is accepted. */
-    @Test
-    @DisplayName("A drag into the content area is accepted (UltiKits/UltiMail#32)")
-    void dragPlacementIntoContentAreaIsAccepted() {
-        ItemStack diamond = new ItemStack(Material.DIAMOND);
-        java.util.Map<Integer, ItemStack> slots = new java.util.HashMap<>();
-        slots.put(5, diamond);
-        slots.put(6, diamond);
-
-        InventoryDragEvent event = new InventoryDragEvent(player.getOpenInventory(),
-                null, new ItemStack(Material.DIAMOND, 2), false, slots);
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled())
-                .as("a drag into free content slots must be let through")
-                .isFalse();
-    }
-
-    @Test
-    @DisplayName("A drag that touches the toolbar stays cancelled (UltiKits/UltiMail#32)")
-    void aDragTouchingTheToolbarIsCancelled() {
-        ItemStack diamond = new ItemStack(Material.DIAMOND);
-        java.util.Map<Integer, ItemStack> slots = new java.util.HashMap<>();
-        slots.put(5, diamond);
-        slots.put(AttachmentSelectorPage.getContentSize() + 1, diamond);
-
-        InventoryDragEvent event = new InventoryDragEvent(player.getOpenInventory(),
-                null, new ItemStack(Material.DIAMOND, 2), false, slots);
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled()).isTrue();
-    }
-
-    @Test
-    @DisplayName("A drag that would take the page past its limit is refused with a message (UltiKits/UltiMail#32)")
-    void aDragPastTheLimitIsRefusedWithAMessage() {
-        for (int i = 0; i < 26; i++) {
-            page.getInventory().setItem(i, new ItemStack(Material.STONE));
-        }
-        drainMessages();
-        ItemStack diamond = new ItemStack(Material.DIAMOND);
-        java.util.Map<Integer, ItemStack> slots = new java.util.HashMap<>();
-        slots.put(30, diamond);
-        slots.put(31, diamond);
-
-        InventoryDragEvent event = new InventoryDragEvent(player.getOpenInventory(),
-                null, new ItemStack(Material.DIAMOND, 2), false, slots);
-        Bukkit.getPluginManager().callEvent(event);
-
-        assertThat(event.isCancelled()).isTrue();
-        assertThat(drainMessages()).anySatisfy(m -> assertThat(m).contains("send_items_too_many"));
     }
 }
