@@ -127,6 +127,7 @@ public class MailboxGUI extends DeclarativeGui {
         // This runs from a grid action, so attached commands are dispatched on a later tick: a
         // command body runs at the moment it is dispatched (UltiTools-Reborn#541), and an attached
         // command that opens or closes an inventory must not do that inside the click (UltiKits/UltiMail#43).
+        // A reader who logs off before that tick gets nothing run and the marker cleared (UltiKits/UltiMail#76).
         if (mail.hasCommands() && !mail.isCommandsExecuted()) {
             mailService.executeMailCommandsDeferred(player, mail);
         }

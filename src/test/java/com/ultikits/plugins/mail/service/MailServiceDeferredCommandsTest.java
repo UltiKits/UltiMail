@@ -72,6 +72,7 @@ class MailServiceDeferredCommandsTest {
         when(operator.updateCounted(any(MailData.class))).thenReturn(1);
         reader = mock(Player.class);
         when(reader.getName()).thenReturn("Reader");
+        when(reader.isOnline()).thenReturn(true);
         scheduler = mock(BukkitScheduler.class);
         console = mock(ConsoleCommandSender.class);
         bukkit = mockStatic(Bukkit.class);
@@ -205,28 +206,71 @@ class MailServiceDeferredCommandsTest {
     }
 
     @Test
-    @DisplayName("The reader disconnects before the next tick: the reward command is dispatched anyway (75 review P2-1, parity with 6.x)")
-    void quitBeforeTheDeferredTickDoesNotSwallowTheRewardCommands() {
-        List<Runnable> entityPending = new ArrayList<>();
-        List<Runnable> globalPending = new ArrayList<>();
-        testScheduler.entityOverride = entityPending::add;
-        testScheduler.globalOverride = globalPending::add;
+    @DisplayName("The reader disconnects before the next tick: no command runs, the marker is cleared in memory and in storage, and the next read runs them once (UltiMail#76)")
+    void quitBeforeTheDeferredTickRollsBackTheMarker() {
         bukkit.when(() -> Bukkit.dispatchCommand(any(), anyString())).thenReturn(true);
-        MailData mail = mailWith("[\"console:reward Reader\",\"give %player% diamond 1\"]");
+        List<Boolean> storedFlags = new ArrayList<>();
+        when(operator.updateCounted(any(MailData.class))).thenAnswer(inv -> {
+            storedFlags.add(((MailData) inv.getArgument(0)).isCommandsExecuted());
+            return 1;
+        });
+        MailData mail = mailWith("[\"console:reward %player%\",\"give %player% diamond 1\"]");
 
         service.executeMailCommandsDeferred(reader, mail);
-        assertThat(entityPending.size() + globalPending.size())
-                .as("the commands were deferred exactly once").isEqualTo(1);
+        assertThat(storedFlags).as("the marker is written before the task").containsExactly(true);
 
-        // The reader logs off before the next tick. The framework's entity lane ends tasks of a
-        // departed player RETIRED without running them (Scheduler#entity javadoc); the global
-        // lane runs its tick tasks regardless — which is how 6.x's Bukkit runTask behaved.
-        entityPending.clear();
-        globalPending.forEach(Runnable::run);
+        // The reader logs off before the next tick; the global lane still runs the task.
+        when(reader.isOnline()).thenReturn(false);
+        scheduledTask().run();
 
-        bukkit.verify(() -> Bukkit.dispatchCommand(console, "reward Reader"));
-        verify(reader).performCommand("give Reader diamond 1");
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        verify(reader, never()).performCommand(anyString());
+        assertThat(mail.isCommandsExecuted()).as("in memory").isFalse();
+        assertThat(storedFlags).as("the cleared marker is written back").containsExactly(true, false);
+        verify(logger).warn(contains("mail.log.commands_reader_offline"));
+
+        // The reader comes back and opens the mail again: the commands run, once.
+        when(reader.isOnline()).thenReturn(true);
+        service.executeMailCommandsDeferred(reader, mail);
+        scheduledTask().run();
+
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "reward Reader"), times(1));
+        verify(reader, times(1)).performCommand("give Reader diamond 1");
         assertThat(mail.isCommandsExecuted()).isTrue();
+        assertThat(storedFlags).containsExactly(true, false, true);
+    }
+
+    @Test
+    @DisplayName("an online reader gets each command exactly once and the marker is not touched again by the task (UltiMail#76 control)")
+    void onlineReaderRunsOnceWithoutRollback() {
+        bukkit.when(() -> Bukkit.dispatchCommand(any(), anyString())).thenReturn(true);
+        MailData mail = mailWith("[\"console:reward %player%\",\"give %player% diamond 1\"]");
+
+        service.executeMailCommandsDeferred(reader, mail);
+        scheduledTask().run();
+        // A second click on the same mail object finds the marker set and schedules nothing.
+        service.executeMailCommandsDeferred(reader, mail);
+
+        assertThat(deferred).isEmpty();
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "reward Reader"), times(1));
+        verify(reader, times(1)).performCommand("give Reader diamond 1");
+        verify(operator, times(1)).updateCounted(mail);
+        assertThat(mail.isCommandsExecuted()).isTrue();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+    }
+
+    @Test
+    @DisplayName("a failed write-back of the cleared marker is logged; nothing runs (UltiMail#76)")
+    void offlineRollbackWriteFailureIsLogged() {
+        MailData mail = mailWith("[\"give %player% diamond 1\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        when(operator.updateCounted(any(MailData.class))).thenReturn(0);
+        when(reader.isOnline()).thenReturn(false);
+
+        scheduledTask().run();
+
+        verify(reader, never()).performCommand(anyString());
+        verify(logger).error(contains("mail.log.commands_failed"));
     }
 
     @Test
