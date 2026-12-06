@@ -405,8 +405,8 @@ UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模�
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
 
-**3.0.0 reference audit.** The 3.0.0 release candidate JAR (`UltiMail-3.0.0.jar`, SHA-256
-`312f15d1e06309067c5b685426c21c5b154213ee4201b340b8f4d61f50ab55f0`) was checked against the **released**
+**3.0.0 reference audit.** The 3.0.0 release candidate JAR (`UltiMail-3.0.0.jar` from a clean build of commit
+`3955299`, SHA-256 `4858b5b0ba033cb3011e61b25db1513af5001f2e715e9067d6ff5c468e217de8`) was checked against the **released**
 UltiTools-API 7.1.0 JAR from Maven Central (SHA-256
 `98aa6b579b335301b86f57557967e41fe0f93932cceefbdc11b0b08b60d12db6`). Every `com.ultikits.ultitools` reference
 in the module's constant pools (read with `javap`) was resolved in the framework JAR: 67 classes (including
@@ -416,7 +416,7 @@ superclasses and superinterfaces; one, `DataAccessException.getMessage()`, resol
 Unresolved symbols: **0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 77 unresolved
 symbols. Reflection and behaviour behind unchanged signatures are outside such an audit.
 
-**3.0.0 引用核查。** 3.0.0 候选 JAR（`UltiMail-3.0.0.jar`，SHA-256 见上）对照 Maven Central 上的**正式版**
+**3.0.0 引用核查。** 3.0.0 候选 JAR（提交 `3955299` 的 clean build 产出的 `UltiMail-3.0.0.jar`，SHA-256 见上）对照 Maven Central 上的**正式版**
 UltiTools-API 7.1.0 JAR（SHA-256 见上）核查：用 `javap` 读出模块常量池中所有 `com.ultikits.ultitools` 引用，逐个在框架
 JAR 中解析——67 个类（含只出现在描述符、泛型签名和注解中的类型）和 86 个成员（字段 3、方法 52、接口方法 31，按名字和
 JVM 描述符匹配，继承成员沿父类和父接口查找；其中 `DataAccessException.getMessage()` 解析到 `java.lang.Throwable`）。
