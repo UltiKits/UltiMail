@@ -53,7 +53,7 @@ final class LegacyMailPaperIT {
         stage(directory, port);
         try (var paper = new PaperProcess(directory)) {
             await("Paper startup", () -> paper.log().matches("(?s).*Done \\(.*?s\\)! For help.*"), paper, 180);
-            assertThat(paper.log()).contains("UltiMail loaded! Version: 3.0.0-SNAPSHOT");
+            assertThat(paper.log()).contains("UltiMail loaded! Version: " + BuiltModule.version(Path.of("target")));
             assertThat(paper.log()).contains("[UltiTools] Enabling UltiTools v7.1.0");
 
             paper.console("ultimaillegacyread");
@@ -123,10 +123,7 @@ final class LegacyMailPaperIT {
     }
 
     private static Path moduleJar() throws IOException {
-        try (Stream<Path> jars = Files.list(Path.of("target"))) {
-            return jars.filter(path -> path.getFileName().toString().equals("UltiMail-3.0.0-SNAPSHOT.jar"))
-                    .findFirst().orElseThrow(() -> new IllegalStateException("run mvn package first"));
-        }
+        return BuiltModule.jar(Path.of("target"), "UltiMail");
     }
 
     private static void stagePaperJar(Path destination) throws Exception {
