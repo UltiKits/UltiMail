@@ -91,6 +91,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the mail ID, warns the sender, and neither returns the attachments nor retries.
 - 修复 6.x 的附件丢失问题：群发写库失败且确认零封投递时提示失败并退回附件；部分投递时保留已投递邮件、
   告知数量且不退另一份；投递结果不明时记录邮件 ID、提示发件人核对，不退附件、不重试。
+- Fixed attached mail commands being lost when the reader logs off in the server tick between
+  clicking the mail in the inbox GUI and the commands running (`UltiKits/UltiMail#76`). The commands
+  were run anyway (a `console:` command naming the reader usually found no player) and the mail was
+  marked as executed, so they never ran again. Now no command runs, the executed marker is cleared
+  again with a console WARNING, and the commands run the next time the mail is read.
+- 修复读者在收件箱 GUI 点击邮件后、附带命令执行前的那一个 tick 内下线时附带命令丢失的问题
+  （`UltiKits/UltiMail#76`）。以前命令照样执行（`console:` 命令通常找不到该玩家），邮件又已标记为已执行，
+  之后再也不会执行。现在一条命令也不执行，「已执行」标记被撤回并在控制台记一条 WARNING，下次读取该邮件时执行。
 
 ### Documentation
 

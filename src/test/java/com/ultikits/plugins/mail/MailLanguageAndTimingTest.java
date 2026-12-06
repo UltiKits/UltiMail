@@ -126,8 +126,8 @@ class MailLanguageAndTimingTest {
     }
 
     @Test
-    @DisplayName("deferred reward commands run on the next tick even when the reader logged off first (P2-1 on the real scheduler)")
-    void deferredCommandsRunAfterTheReaderQuits(ServerMock server) {
+    @DisplayName("a reader who logged off before the deferred tick gets no command run and the executed marker cleared, in memory and in storage (UltiMail#76 on the real scheduler)")
+    void deferredCommandsAreRolledBackWhenTheReaderQuits(ServerMock server) {
         TestTime time = new TestTime(server);
         PlayerMock reader = server.addPlayer("RewardedReader");
         var fixture = (org.bukkit.plugin.java.JavaPlugin) server.getPluginManager().getPlugin("UltiTools");
@@ -145,18 +145,20 @@ class MailLanguageAndTimingTest {
         assertThat(mail.isCommandsExecuted())
                 .as("the executed marker is written before scheduling, as in 6.x").isTrue();
 
-        // The reader logs off before the next tick; the global lane still runs the tick's task,
-        // while an entity-lane task of a departed player ends RETIRED, unrun.
+        // The reader logs off before the next tick. The global lane still runs the tick's task
+        // (an entity-lane task of a departed player would end RETIRED, unrun, leaving the marker
+        // set forever); the task sees the reader offline, runs nothing and clears the marker.
         reader.disconnect();
         time.advanceTicks(3);
 
-        // The attached command reached dispatch after the quit: dispatch answered the reader
-        // (help or the framework's unknown-command reply — either proves the task RAN; the
-        // entity lane would have ended it RETIRED, leaving the queue empty forever).
-        Component reply = reader.nextComponentMessage();
-        assertThat(reply)
-                .as("the deferred command was dispatched after the quit, not retired with the reader")
-                .isNotNull();
+        assertThat(reader.nextComponentMessage())
+                .as("no attached command was dispatched for the departed reader").isNull();
+        assertThat(mail.isCommandsExecuted())
+                .as("the task ran on the global lane and cleared the marker").isFalse();
+        MailData stored = plugin.getDataOperator(MailData.class).getById(mail.getId());
+        assertThat(stored).isNotNull();
+        assertThat(stored.isCommandsExecuted())
+                .as("the cleared marker reached storage, so the next read runs the commands").isFalse();
     }
 
     private static void drain(PlayerMock player) {
