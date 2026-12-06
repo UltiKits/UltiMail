@@ -52,7 +52,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 ## 📦 安装
 
 1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.1.0+（本模块声明 `api-version: 710`，更早的框架会拒绝加载它）
-2. 将 `UltiMail-3.0.0-SNAPSHOT.jar` 放入 `plugins/UltiTools/plugins/` 目录
+2. 将 `UltiMail.jar` 放入 `plugins/UltiTools/plugins/` 目录
 3. 重启服务器（`/ul reload` 只重载配置，不会加载新的模块 JAR）
 
 **或通过 UPM 安装:**
@@ -369,7 +369,7 @@ UltiMail/
 <dependency>
     <groupId>com.ultikits</groupId>
     <artifactId>UltiTools-API</artifactId>
-    <version>6.3.0</version>
+    <version>7.1.0</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -378,7 +378,7 @@ UltiMail/
 
 The dependency above is a build input; `plugin.yml`'s `api-version: 710` is the framework level
 checked at module load. Matching those declarations is not, by itself, a complete binary-compatibility proof.
-UltiTools-API [6.3.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/6.3.0/),
+UltiTools-API [7.1.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/7.1.0/),
 so the example uses the released dependency, not a snapshot.
 
 The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull/50) compared only
@@ -388,7 +388,7 @@ it did **not** check class or field references, or establish that every referenc
 released 6.3.0 JAR. [#51](https://github.com/UltiKits/UltiMail/issues/51) records that limitation.
 
 上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 710`，两者一致并不等于
-完整的二进制兼容性证明。6.3.0 正式版已在 Maven Central 上可用。旧检查只比较方法引用，6.3.0 一栏使用的是本地
+完整的二进制兼容性证明。7.1.0 正式版已在 Maven Central 上可用，示例用的是正式版依赖而不是快照。旧检查只比较方法引用，6.3.0 一栏使用的是本地
 SNAPSHOT；它证明旧框架缺少 `DataOperator.updateCounted`，但未核查类和字段引用，也未证明正式版能解析所有引用。
 
 **2.1.0 reference audit.** The 2.1.0 JAR was checked with the framework's `LinkageAudit` (shipped in
@@ -404,6 +404,25 @@ behaviour behind unchanged signatures are outside such an audit.
 UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模块引用的 19 个 UltiTools 类在 6.3.0 中都存在；
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
+
+**3.0.0 reference audit.** The audited JAR (`UltiMail-3.0.0.jar` from a clean build of commit `3955299`) has
+SHA-256 `4858b5b0ba033cb3011e61b25db1513af5001f2e715e9067d6ff5c468e217de8`. The released JAR is rebuilt from the
+merge commit; its class files are the same, and only the build timestamp in `pom.properties` differs. It was checked against the **released**
+UltiTools-API 7.1.0 JAR from Maven Central (SHA-256
+`98aa6b579b335301b86f57557967e41fe0f93932cceefbdc11b0b08b60d12db6`). Every `com.ultikits.ultitools` reference
+in the module's constant pools (read with `javap`) was resolved in the framework JAR: 67 classes (including
+types named only in descriptors, signatures and annotations) and 86 members (3 field, 52 method and 31
+interface-method references, matched by name and JVM descriptor, with inherited members found by walking
+superclasses and superinterfaces; one, `DataAccessException.getMessage()`, resolves to `java.lang.Throwable`).
+Unresolved symbols: **0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 77 unresolved
+symbols. Reflection and behaviour behind unchanged signatures are outside such an audit.
+
+**3.0.0 引用核查。** 核查对象 JAR（提交 `3955299` 的 clean build 产出的 `UltiMail-3.0.0.jar`）的 SHA-256 见上；发布的 JAR 由合并提交重新构建，class 文件与之相同（仅 `pom.properties` 时间戳不同）。核查对象 JAR 对照 Maven Central 上的**正式版**
+UltiTools-API 7.1.0 JAR（SHA-256 见上）核查：用 `javap` 读出模块常量池中所有 `com.ultikits.ultitools` 引用，逐个在框架
+JAR 中解析——67 个类（含只出现在描述符、泛型签名和注解中的类型）和 86 个成员（字段 3、方法 52、接口方法 31，按名字和
+JVM 描述符匹配，继承成员沿父类和父接口查找；其中 `DataAccessException.getMessage()` 解析到 `java.lang.Throwable`）。
+未解析符号：**0**。作为对照，同一 JAR 对照 UltiTools-API 6.4.0 会报 77 个未解析符号。反射以及签名不变的行为变化不在
+这类核查范围内。
 
 ## 📝 更新日志
 
