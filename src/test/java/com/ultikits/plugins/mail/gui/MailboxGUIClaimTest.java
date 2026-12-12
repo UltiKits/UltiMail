@@ -159,6 +159,12 @@ class MailboxGUIClaimTest {
     void refusedCommandsRunExactlyOnceAcrossClicks() throws Exception {
         List<String> ran = new ArrayList<>();
         PlayerMock reader = new PlayerMock(server, "commandreader") {
+            // MockBukkit does not implement isConnected(). This fixture has one session.
+            @Override
+            public boolean isConnected() {
+                return isOnline();
+            }
+
             @Override
             public boolean performCommand(String command) {
                 ran.add(command);
@@ -212,6 +218,12 @@ class MailboxGUIClaimTest {
         @SuppressWarnings("unchecked")
         ClickRig() throws Exception {
             PlayerMock reader = new PlayerMock(server, "clickreader") {
+                // MockBukkit does not implement isConnected(). This fixture has one session.
+                @Override
+                public boolean isConnected() {
+                    return isOnline();
+                }
+
                 @Override
                 public boolean performCommand(String command) {
                     ran.add(command);
