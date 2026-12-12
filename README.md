@@ -44,10 +44,13 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 
 | 权限 | 描述 | 默认 |
 |------|------|------|
-| `ultimail.use` | 使用邮件系统 | 玩家 |
-| `ultimail.send` | 发送邮件 | 玩家 |
+| `ultimail.use` | 使用 `/mail`（包括查看收件箱） | OP |
+| `ultimail.send` | 使用 `/sendmail` 发送邮件 | OP |
 | `ultimail.admin.sendall` | 群发邮件 | OP |
 | `ultimail.admin.multiattach` | 发送邮件时使用多物品附件 GUI | OP |
+
+普通玩家需要显式授予相应权限。只需查看收件箱的玩家授予 `ultimail.use`，需要发送邮件的玩家授予
+`ultimail.send`。
 
 ## 📦 安装
 
