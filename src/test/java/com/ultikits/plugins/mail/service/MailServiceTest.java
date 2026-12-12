@@ -116,6 +116,7 @@ class MailServiceTest {
         mockedBukkit = mockStatic(Bukkit.class);
         mockedBukkit.when(() -> Bukkit.getPlayerExact("ReceiverPlayer")).thenReturn(receiver);
         mockedBukkit.when(() -> Bukkit.getPlayerExact("SenderPlayer")).thenReturn(sender);
+        mockedBukkit.when(() -> Bukkit.getPlayer(senderUuid)).thenReturn(sender);
 
         // Create service and inject dependencies
         mailService = new MailService();
@@ -2215,8 +2216,9 @@ class MailServiceTest {
                 });
         }
 
-        @Test
-        void disconnectedBroadcastSenderLeavesRecoverableRefund() throws Exception {
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+        void disconnectedBroadcastSenderLeavesRecoverableRefund(boolean reconnected) throws Exception {
             var scheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
             List<Runnable> pending = new ArrayList<>();
             scheduler.globalOverride = pending::add;
@@ -2235,10 +2237,14 @@ class MailServiceTest {
             }
             ArgumentCaptor<MailData> attempted = ArgumentCaptor.forClass(MailData.class);
             verify(mockDataOperator).insert(attempted.capture());
-            when(sender.isOnline()).thenReturn(false);
+            Player replacement = mock(Player.class);
+            lenient().when(replacement.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(() -> Bukkit.getPlayer(senderUuid)).thenReturn(reconnected ? replacement : null);
+            lenient().when(sender.isOnline()).thenReturn(reconnected);
             pending.forEach(Runnable::run);
 
             verifyNoInteractions(senderInventory);
+            verify(replacement, never()).getInventory();
             verify(plugin.getLogger()).error(ArgumentMatchers.<String>argThat(line ->
                 line.contains(senderUuid.toString()) && line.contains(attempted.getValue().getId())
                     && line.contains("AQID")));

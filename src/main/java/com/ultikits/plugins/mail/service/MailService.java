@@ -297,7 +297,7 @@ public class MailService {
         boolean refund = returned != null && returned.length > 0;
         var context = refund ? scheduler.global() : scheduler.entity(sender);
         context.run(() -> {
-            if (refund && !sender.isOnline()) {
+            if (refund && Bukkit.getPlayer(sender.getUniqueId()) != sender) {
                 String details = failedMail == null || failedMail.getItems() == null
                     ? "unprepared items=" + Arrays.toString(returned)
                     : "mail=" + failedMail.getId() + " itemsBase64=" + failedMail.getItems().replaceAll("\\s", "");
