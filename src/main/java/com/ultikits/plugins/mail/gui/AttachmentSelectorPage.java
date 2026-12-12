@@ -206,7 +206,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         }
         confirmed = true;
         session.close();
-        if (onConfirmCallback != null && !kept.isEmpty()) {
+        if (onConfirmCallback != null) {
             boolean handedOver = false;
             try {
                 onConfirmCallback.accept(kept.toArray(new ItemStack[0]));
