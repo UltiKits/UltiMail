@@ -34,7 +34,7 @@ for UAT execution and issue reconciliation — the public description of these f
 - **Target**, exactly four: `player`, `console`, `both`, or `n/a` — the first three read straight
   off `@CmdTarget` for a `command` row; it is a property, not a tier. `n/a` is for every other
   Kind. `RecallCommand` carries no class-level `@CmdTarget` at all — Target is recorded `both` for
-  its two rows, matching the framework default and confirmed by the class accepting a plain
+  its three rows, matching the framework default and confirmed by the class accepting a plain
   `CommandSender` (not `Player`) parameter.
 - **Permission:** the required permission nodes, `none`, or `n/a`. A ` + ` between nodes means the
   sender needs every listed node. The value can have the suffix `(requireOp=true)` (preceded by one space) when the row's class-level
