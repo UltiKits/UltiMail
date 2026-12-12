@@ -862,7 +862,29 @@ public class MailService {
             return false;
         }
         try {
-            return deleteReservedMail(mail, playerUuid);
+            if (!mail.hasCommands()) {
+                return deleteReservedMail(mail, playerUuid);
+            }
+            // A caller may retry with a copy taken before a deferred command rolled back.
+            // Apply deletion to the current row so the counted write preserves that rollback.
+            MailData current;
+            try {
+                current = dataOperator.getById(mail.getId());
+            } catch (DataAccessException e) {
+                logError("mail.log.update_failed", Arg.string("error", String.valueOf(e.getMessage())));
+                return false;
+            }
+            if (current == null) {
+                logError("mail.log.update_failed", Arg.string("error", "no stored mail with id " + mail.getId()));
+                return false;
+            }
+            if (!deleteReservedMail(current, playerUuid)) {
+                return false;
+            }
+            mail.setDeletedBySender(current.isDeletedBySender());
+            mail.setDeletedByReceiver(current.isDeletedByReceiver());
+            mail.setCommandsExecuted(current.isCommandsExecuted());
+            return true;
         } finally {
             releaseMail(mail.getId());
         }

@@ -478,6 +478,68 @@ class MailServiceDeferredCommandsTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void senderRetryPreservesRolledBackReward() {
+        UUID sender = UUID.randomUUID();
+        MailData stored = oldReward();
+        stored.setSenderUuid(sender.toString());
+        stored.setReceiverUuid(UUID.randomUUID().toString());
+        when(operator.getById(stored.getId())).thenReturn(stored);
+        when(operator.updateCounted(any(MailData.class))).thenAnswer(inv -> {
+            MailData row = inv.getArgument(0);
+            stored.setCommandsExecuted(row.isCommandsExecuted());
+            stored.setDeletedBySender(row.isDeletedBySender());
+            return 1;
+        });
+        doAnswer(inv -> {
+            stored.setCommandsExecuted(false);
+            return null;
+        }).when(operator).update("commands_executed", false, stored.getId());
+
+        service.executeMailCommandsDeferred(reader, oldReward());
+        MailData copy = oldReward();
+        copy.setSenderUuid(stored.getSenderUuid());
+        copy.setReceiverUuid(stored.getReceiverUuid());
+        copy.setCommandsExecuted(stored.isCommandsExecuted());
+        Query<MailData> query = mock(Query.class, RETURNS_SELF);
+        when(operator.query()).thenReturn(query);
+        when(query.list()).thenReturn(List.of(copy));
+        MailData sent = service.getSentMails(sender).getFirst();
+        assertThat(sent.isCommandsExecuted()).isTrue();
+        assertThat(service.recordDeletion(sent, sender)).isFalse();
+
+        when(reader.isConnected()).thenReturn(false);
+        scheduledTask().run();
+        assertThat(stored.isCommandsExecuted()).isFalse();
+        assertThat(service.recordDeletion(sent, sender)).isTrue();
+        assertThat(sent.isDeletedBySender()).isTrue();
+        assertThat(sent.isCommandsExecuted()).isFalse();
+        assertThat(stored.isDeletedBySender()).isTrue();
+        assertThat(stored.isCommandsExecuted()).isFalse();
+
+        when(reader.isConnected()).thenReturn(true);
+        service.executeMailCommandsDeferred(reader, stored);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+    }
+
+    @Test
+    void failedRefreshDoesNotWriteTheStaleCopy() {
+        UUID sender = UUID.randomUUID();
+        MailData mail = oldReward();
+        mail.setSenderUuid(sender.toString());
+        mail.setReceiverUuid(UUID.randomUUID().toString());
+        when(operator.getById(mail.getId())).thenReturn(null)
+                .thenThrow(new DataAccessException("read failed")).thenReturn(mail);
+
+        assertThat(service.recordDeletion(mail, sender)).isFalse();
+        assertThat(service.recordDeletion(mail, sender)).isFalse();
+        assertThat(mail.isDeletedBySender()).isFalse();
+        verify(operator, never()).updateCounted(any(MailData.class));
+        assertThat(service.recordDeletion(mail, sender)).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void deletionsDuringDelivery() {
         UUID receiver = UUID.randomUUID();
         MailData copy = oldReward();
@@ -497,6 +559,7 @@ class MailServiceDeferredCommandsTest {
         assertThat(copy.isDeletedByReceiver()).isFalse();
         verify(operator, never()).delById(copy.getId());
         scheduledTask().run();
+        when(operator.getById(copy.getId())).thenReturn(copy);
         assertThat(service.recordDeletion(copy, receiver)).isTrue();
     }
 }
