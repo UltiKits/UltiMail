@@ -72,11 +72,23 @@ public class MailService {
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
 
+    // Storage may return different objects for the same row. Never block the server thread
+    // waiting for expiry, or hold a Java monitor across a scheduler tick.
+    private final Set<String> busyMail = Collections.synchronizedSet(new HashSet<>());
+
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>(){}.getType();
 
     /** The config path of the received-mail notice, for the built-in/operator split. */
     static final String MAIL_RECEIVED_PATH = "messages.mail-received";
+
+    boolean reserveMail(String id) {
+        return busyMail.add(id);
+    }
+
+    void releaseMail(String id) {
+        busyMail.remove(id);
+    }
 
     /**
      * Initialize the mail service.
@@ -684,7 +696,7 @@ public class MailService {
      * @param mail   the mail whose attached commands are run
      */
     public void executeMailCommandsDeferred(Player player, MailData mail) {
-        List<String> commands = recordCommandsExecuted(player, mail);
+        List<String> commands = reserveAndRecordCommands(player, mail);
         if (commands == null) {
             return;
         }
@@ -693,12 +705,42 @@ public class MailService {
         try {
             scheduler.global().run(() -> dispatchIfStillConnected(player, mail, commands));
         } catch (RuntimeException e) {
-            clearCommandMarker(mail);
+            try {
+                clearCommandMarker(mail);
+            } finally {
+                releaseMail(mail.getId());
+            }
             logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
         }
     }
 
+    private List<String> reserveAndRecordCommands(Player player, MailData mail) {
+        if (!reserveMail(mail.getId())) {
+            if (mail.hasCommands() && !mail.isCommandsExecuted()) {
+                messages.send(player, messages.key("mail.commands.not_recorded"));
+            }
+            return null;
+        }
+        List<String> commands = null;
+        try {
+            commands = recordCommandsExecuted(player, mail);
+            return commands;
+        } finally {
+            if (commands == null) {
+                releaseMail(mail.getId());
+            }
+        }
+    }
+
     private void dispatchIfStillConnected(Player player, MailData mail, List<String> commands) {
+        try {
+            completeDelivery(player, mail, commands);
+        } finally {
+            releaseMail(mail.getId());
+        }
+    }
+
+    private void completeDelivery(Player player, MailData mail, List<String> commands) {
         if (player.isConnected()) {
             dispatchCommands(player, mail, commands);
             return;
@@ -840,6 +882,39 @@ public class MailService {
      * @return whether the deletion was recorded / 删除是否已记录
      */
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
+        if (!reserveMail(mail.getId())) {
+            return false;
+        }
+        try {
+            if (!mail.hasCommands()) {
+                return deleteReservedMail(mail, playerUuid);
+            }
+            // A caller may retry with a copy taken before a deferred command rolled back.
+            // Apply deletion to the current row so the counted write preserves that rollback.
+            MailData current;
+            try {
+                current = dataOperator.getById(mail.getId());
+            } catch (DataAccessException e) {
+                logError("mail.log.update_failed", Arg.string("error", String.valueOf(e.getMessage())));
+                return false;
+            }
+            if (current == null) {
+                logError("mail.log.update_failed", Arg.string("error", "no stored mail with id " + mail.getId()));
+                return false;
+            }
+            if (!deleteReservedMail(current, playerUuid)) {
+                return false;
+            }
+            mail.setDeletedBySender(current.isDeletedBySender());
+            mail.setDeletedByReceiver(current.isDeletedByReceiver());
+            mail.setCommandsExecuted(current.isCommandsExecuted());
+            return true;
+        } finally {
+            releaseMail(mail.getId());
+        }
+    }
+
+    private boolean deleteReservedMail(MailData mail, UUID playerUuid) {
         boolean wasDeletedBySender = mail.isDeletedBySender();
         boolean isReceiver = mail.getReceiverUuid().equals(playerUuid.toString());
         if (isReceiver && mail.hasItems() && !mail.isClaimed()) {
