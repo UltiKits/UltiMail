@@ -103,6 +103,7 @@ class FreeTextTrailingFlagTest {
         @BeforeEach
         void setUp() throws Exception {
             UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+            lenient().when(player.hasPermission("ultimail.use")).thenReturn(true);
             command = spy(new MailCommand(mailService));
             TestHelper.injectField(command, "messages",
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
