@@ -123,6 +123,11 @@ The twelfth mapping accepts players and console. Its usage appears in the separa
 | ultimail.mail.sent | List every non-deleted sent mail as text, newest first, each line showing read status (by receiver), subject, and receiver | command | `/mail sent` | ultimail.use | player | player | brief | MailCommand#sent |
 | ultimail.mail.sentbox-gui | Open the paginated sentbox GUI (`SentboxGUI`) | command | `/mail sentgui` | ultimail.use | player | player | brief | MailCommand#openSentboxGUI |
 
+For ordinary mail, `MailService.recordDeletion` returns false and `deleteMail` leaves the inbox
+unchanged if the recipient has unclaimed items. If the sender and recipient are different players,
+the sender can still delete their sent copy.
+For self-sent mail, both copies stay visible until the player claims the items.
+
 ## Recall
 
 UltiMail leaves `/recall` to UltiEssentials. `MailCommand#recall` maps `recall <message...>`
