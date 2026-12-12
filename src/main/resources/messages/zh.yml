@@ -129,8 +129,8 @@ mail.help.sendmail.text: "<yellow>/sendmail \\<玩家> \\<标题> <white>- 发�
 mail.help.sendmail.attach: "<yellow>/sendmail \\<玩家> \\<标题> attach <white>- 发送带附件邮件"
 mail.help.cancel_hint: "<gray>输入 'cancel' 可取消发送"
 mail.help.recall.header: "<gold>=== 召回系统帮助 ==="
-mail.help.recall.default: "<yellow>/recall <white>- 发送默认召回消息"
-mail.help.recall.custom: "<yellow>/recall [message] <white>- 发送自定义召回消息"
+mail.help.recall.default: "<yellow><command> <white>- 发送默认召回消息"
+mail.help.recall.custom: "<yellow><command> [message] <white>- 发送自定义召回消息"
 
 # === 命令 ===
 mail.command.description: "邮件系统"
@@ -155,6 +155,9 @@ mail.recall.email_content: "亲爱的 <player>，\n\n<server> 服务器想念你
 mail.log.mark_read_failed: "将邮件标记为已读失败：<error>"
 mail.log.claim_failed: "领取附件失败：<error>"
 mail.log.commands_failed: "执行邮件命令失败：<error>"
+mail.log.commands_rollback_failed: "邮件 <mail> 的附带命令未执行，执行标记未清除：<error>"
+mail.log.commands_rollback_unconfirmed: "邮件 <mail> 的附带命令未执行，无法确认执行标记是否已清除：<error>"
+mail.log.commands_mail_deleted: "收件人已下线，邮件 <mail> 已从收件箱删除。附带命令均未执行。"
 mail.log.commands_reader_offline: "<player> 在邮件 <mail> 的附带命令执行前已下线；命令均未执行，下次读取该邮件时会执行"
 mail.log.command_failed: "邮件 <mail> 附带的命令执行失败，且不会再次执行：<command> - <error>"
 mail.log.command_rejected: "邮件 <mail> 附带的命令被服务器报告为未执行（未知命令，或其处理器报告失败），且不会再次执行：<command>"
