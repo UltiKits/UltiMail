@@ -86,7 +86,7 @@ rather than an error:
    same command is trustworthy unmodified against every repository in the fan-out.
 
 **Positive control:** the line-start form returns `@CmdExecutor` = 3, `@CmdMapping` = 15,
-`@EventListener` = 1 (class), `@EventHandler` = 1 (handler method), `@Scheduled` = 1,
+`@EventListener` = 3 (classes), `@EventHandler` = 3 (handler methods), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
 alone. `MailCommand`'s eleven `@CmdMapping` sites are this module's standing positive control —
@@ -160,9 +160,12 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 ## Notifications and Integration
 
-`MailNotifyListener` — the module's one `@EventListener`-annotated class, confirmed by the
-reconciliation table's own count (1); the attachment GUI's inventory handling is 7.x framework
-page behaviour now, not a module listener. `UltiMailGameMailService` is this module's
+`MailNotifyListener` handles joins and `AttachmentSelectorQuitListener` handles departures.
+`MailCommandListener` waits for Paper's `ServerTickEndEvent` on the tick after a mailbox click.
+Paper processes closed connections before this event. If the reader is then offline, neither
+console nor player commands run and a successful marker reset allows a retry after reconnecting (#108).
+
+`UltiMailGameMailService` is this module's
 `GameMailService` implementation, a framework-defined pluggable cross-module API — reachable by
 any other module or the framework holding a `GameMailService` reference, not only through this
 module's own commands.
