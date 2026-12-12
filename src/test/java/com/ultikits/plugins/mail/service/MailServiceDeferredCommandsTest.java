@@ -605,9 +605,11 @@ class MailServiceDeferredCommandsTest {
         copy.setDeletedBySender(true);
         service.deleteMail(copy, receiver);
         assertThat(copy.isDeletedByReceiver()).isFalse();
-        verify(operator, never()).delById(copy.getId());
+        verify(query, never()).delete();
         scheduledTask().run();
         when(operator.getById(copy.getId())).thenReturn(copy);
+        when(query.delete()).thenReturn(1);
         assertThat(service.recordDeletion(copy, receiver)).isTrue();
+        verify(query).delete();
     }
 }
