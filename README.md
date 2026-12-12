@@ -37,8 +37,8 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 
 | 命令 | 权限 | 描述 |
 |------|------|------|
-| `/mail sendall <内容>` | `ultimail.admin.sendall` | 向全服玩家群发邮件 |
-| `/mail sendall <内容> items` | `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
+| `/mail sendall <内容>` | `ultimail.use` + `ultimail.admin.sendall` | 向全服玩家群发邮件 |
+| `/mail sendall <内容> items` | `ultimail.use` + `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
 
 ## 🔐 权限节点
 
