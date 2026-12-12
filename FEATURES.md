@@ -28,16 +28,16 @@ for UAT execution and issue reconciliation — the public description of these f
 - **Tier**, exactly three: `player`, `admin`, `internal`. Judged from what the feature is for, not
   from whether it carries a permission string — this module's three `@CmdExecutor` classes each
   declare exactly one class-level permission node (`ultimail.use`, `ultimail.send`,
-  `ultimail.recall`), and two `@CmdMapping` sites additionally override with a stricter
-  method-level permission (`ultimail.admin.sendall`); none sets `requireOp = true`.
+  `ultimail.recall`), and one `@CmdMapping` site also requires
+  `ultimail.admin.sendall`; none sets `requireOp = true`.
 - **Manual**, exactly three: `detailed`, `brief`, `none`.
 - **Target**, exactly four: `player`, `console`, `both`, or `n/a` — the first three read straight
   off `@CmdTarget` for a `command` row; it is a property, not a tier. `n/a` is for every other
   Kind. `RecallCommand` carries no class-level `@CmdTarget` at all — Target is recorded `both` for
   its two rows, matching the framework default and confirmed by the class accepting a plain
   `CommandSender` (not `Player`) parameter.
-- **Permission:** the literal node string, `none`, or `n/a`, each optionally suffixed with the
-  literal text `(requireOp=true)` (preceded by one space) when the row's class-level
+- **Permission:** the required permission nodes, `none`, or `n/a`. A ` + ` between nodes means the
+  sender needs every listed node. The value can have the suffix `(requireOp=true)` (preceded by one space) when the row's class-level
   `@CmdExecutor` carries that flag — none of this module's three `@CmdExecutor` classes sets
   `requireOp = true`, so no row below carries the suffix. `n/a` is for every Kind that is not
   `command`.
