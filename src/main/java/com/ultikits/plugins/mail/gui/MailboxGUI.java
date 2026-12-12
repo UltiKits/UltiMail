@@ -116,6 +116,9 @@ public class MailboxGUI extends DeclarativeGui {
      */
     void handleMailClick(MailData mail) {
         Player player = viewer();
+        messages.send(player, messages.key("mail.detail.content"),
+                Arg.string("content", java.util.Objects.toString(mail.getContent(), "")));
+
         // Mark as read
         if (!mail.isRead()) {
             mailService.markAsRead(mail);
