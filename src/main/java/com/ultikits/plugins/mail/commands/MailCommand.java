@@ -57,7 +57,7 @@ public class MailCommand extends BaseCommandExecutor {
     @CmdMapping(format = "recall <message...>", permission = "ultimail.recall")
     public void recall(@CmdSender CommandSender sender, @CmdParam("message") String[] words) {
         if (words != null && words.length == 1 && "help".equalsIgnoreCase(words[0])) {
-            recallCommand.handleHelp(sender);
+            recallCommand.showRecallHelp(sender, "/mail recall");
             return;
         }
         recallCommand.sendRecallWithMessage(sender, words);

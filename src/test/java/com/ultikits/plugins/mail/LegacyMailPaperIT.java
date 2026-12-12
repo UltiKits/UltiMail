@@ -75,7 +75,7 @@ final class LegacyMailPaperIT {
 
             // Console replies the 7.x command surface must keep for a console sender.
             paper.expectReply("mail", "This command can only be performed in GAME!", 30);
-            paper.expectReply("callback help", "/mail recall [message]", 30);
+            paper.expectReply("callback help", "/callback [message]", 30);
             paper.expectReply("mail recall", "Sending recall notifications...", 60);
 
             List<String> errors = log.lines()

@@ -469,8 +469,13 @@ public class RecallCommand extends BaseCommandExecutor {
 
     @Override
     protected void handleHelp(CommandSender sender) {
+        showRecallHelp(sender, "/callback");
+    }
+
+    void showRecallHelp(CommandSender sender, String command) {
+        Arg route = Arg.string("command", command);
         messages.send(sender, messages.key("mail.help.recall.header"));
-        messages.send(sender, messages.key("mail.help.recall.default"));
-        messages.send(sender, messages.key("mail.help.recall.custom"));
+        messages.send(sender, messages.key("mail.help.recall.default"), route);
+        messages.send(sender, messages.key("mail.help.recall.custom"), route);
     }
 }

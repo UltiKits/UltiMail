@@ -46,8 +46,9 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 Replace standalone `/recall` in scripts, command blocks and console jobs with `/mail recall`.
 UltiEssentials can now own `/recall` for a different operation. UltiMail registers `/callback`
 separately, so existing callback scripts still work. Neither recall route requires `ultimail.use`. Use `/mail recall help` or `/callback help`
-to check usage without sending mail. Update any custom `mail.help.recall.default` and
-`mail.help.recall.custom` translations that still show the old command.
+to check usage without sending mail. In custom `mail.help.recall.default` and
+`mail.help.recall.custom` translations, use `<command>` for the full command including the slash.
+This lets each help page show its own route if another plugin owns the other command.
 
 ## 🔐 权限节点
 

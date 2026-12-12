@@ -55,6 +55,20 @@ class MailLanguageAndTimingTest {
     private com.ultikits.ultitools.abstracts.UltiToolsPlugin plugin;
 
     @Test
+    void recallHelpUsesTheRequestedRoute(ServerMock server) {
+        PlayerMock admin = server.addPlayer("HelpAdmin");
+        admin.setLocale(Locale.ENGLISH);
+        admin.setOp(true);
+        for (String route : java.util.List.of("mail recall", "callback")) {
+            drain(admin);
+            server.dispatchCommand(admin, route + " help");
+            assertThat(admin.nextMessage()).contains("Recall Help");
+            assertThat(admin.nextMessage()).contains("/" + route + " ");
+            assertThat(admin.nextMessage()).contains("/" + route + " [message]");
+        }
+    }
+
+    @Test
     void bareMailRejectsConsole(ServerMock server) {
         var console = server.getConsoleSender();
         while (console.nextMessage() != null) {

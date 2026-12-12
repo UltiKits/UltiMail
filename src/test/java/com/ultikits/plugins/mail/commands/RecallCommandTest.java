@@ -1138,7 +1138,7 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("Help shows the new mail recall command")
+        @DisplayName("Callback help shows its own command")
         void shouldContainRecallCommand() {
             CommandSender sender = mock(CommandSender.class);
 
@@ -1151,7 +1151,7 @@ class RecallCommandTest {
             }
 
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/mail recall")
+                msg.contains("/callback")
             ));
         }
     }
@@ -1514,7 +1514,7 @@ class RecallCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/mail recall [message]")
+                msg.contains("/callback [message]")
             ));
         }
     }
