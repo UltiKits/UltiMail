@@ -2216,6 +2216,35 @@ class MailServiceTest {
         }
 
         @Test
+        void disconnectedBroadcastSenderLeavesRecoverableRefund() throws Exception {
+            var scheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
+            List<Runnable> pending = new ArrayList<>();
+            scheduler.globalOverride = pending::add;
+            scheduler.entityOverride = ignored -> { }; // Retired on disconnect.
+            injectField(mailService, "scheduler", scheduler);
+            UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+            injectField(mailService, "plugin", plugin);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{receiver});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doThrow(new DataAccessException("rejected")).when(mockDataOperator).insert(any(MailData.class));
+
+            try (var ignored = mockConstruction(BukkitObjectOutputStream.class, (stream, context) ->
+                    ((java.io.ByteArrayOutputStream) context.arguments().get(0)).writeBytes(new byte[]{1, 2, 3}))) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+            ArgumentCaptor<MailData> attempted = ArgumentCaptor.forClass(MailData.class);
+            verify(mockDataOperator).insert(attempted.capture());
+            when(sender.isOnline()).thenReturn(false);
+            pending.forEach(Runnable::run);
+
+            verifyNoInteractions(senderInventory);
+            verify(plugin.getLogger()).error(ArgumentMatchers.<String>argThat(line ->
+                line.contains(senderUuid.toString()) && line.contains(attempted.getValue().getId())
+                    && line.contains("AQID")));
+        }
+
+        @Test
         @DisplayName("应该给所有离线玩家发送邮件")
         void shouldSendToAllOfflinePlayers() {
             UUID uuid1 = UUID.randomUUID();

@@ -228,7 +228,7 @@ public class MailService {
             try {
                 payload = prepareAttachmentPayload(items);
             } catch (AttachmentPreparationFailure failure) {
-                scheduleBroadcastFailure(sender, refundable, attachmentFailureKey(failure));
+                scheduleBroadcastFailure(sender, refundable, null, attachmentFailureKey(failure));
                 return;
             }
             int total = players.length;
@@ -256,13 +256,13 @@ public class MailService {
                         + " from " + senderUuid + " to " + mail.getReceiverUuid()
                         + " (confirmed deliveries: " + sent + "/" + recipients + ")");
                     if (readyToCommit.get() || failure.getSuppressed().length > 0) {
-                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_unknown",
+                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_unknown",
                             Arg.number("sent", sent), Arg.string("mail", mail.getId()));
                     } else if (sent > 0) {
-                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_partial",
+                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_partial",
                             Arg.number("sent", sent), Arg.number("total", recipients));
                     } else {
-                        scheduleBroadcastFailure(sender, refundable, "mail.sendall.storage_failed");
+                        scheduleBroadcastFailure(sender, refundable, mail, "mail.sendall.storage_failed");
                     }
                     return;
                 }
@@ -291,9 +291,21 @@ public class MailService {
         return true;
     }
 
-    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, String noticeKey, Arg... args) {
-        scheduler.entity(sender).run(() -> {
-            if (returned != null) {
+    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, MailData failedMail,
+                                          String noticeKey, Arg... args) {
+        // An entity task can retire on quit without ever reaching the refund.
+        boolean refund = returned != null && returned.length > 0;
+        var context = refund ? scheduler.global() : scheduler.entity(sender);
+        context.run(() -> {
+            if (refund && !sender.isOnline()) {
+                String details = failedMail == null || failedMail.getItems() == null
+                    ? "unprepared items=" + Arrays.toString(returned)
+                    : "mail=" + failedMail.getId() + " itemsBase64=" + failedMail.getItems().replaceAll("\\s", "");
+                plugin.getLogger().error("Undelivered broadcast refund for " + sender.getUniqueId()
+                    + " (zero deliveries). Restore manually: " + details);
+                return;
+            }
+            if (refund) {
                 ItemReturns.giveOrDrop(sender, returned);
             }
             messages.send(sender, messages.key(noticeKey), args);
