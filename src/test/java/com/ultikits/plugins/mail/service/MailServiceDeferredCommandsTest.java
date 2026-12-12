@@ -151,6 +151,27 @@ class MailServiceDeferredCommandsTest {
     }
 
     @Test
+    void failedReadBackLeavesRollbackUnconfirmed() {
+        MailData mail = mailWith("[\"reward\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        MailData stored = mailWith(mail.getCommands());
+        stored.setCommandsExecuted(mail.isCommandsExecuted());
+        doAnswer(inv -> {
+            stored.setCommandsExecuted(inv.getArgument(1));
+            return null;
+        }).when(operator).update("commands_executed", false, mail.getId());
+        when(operator.getById(mail.getId())).thenThrow(new DataAccessException("read failed"));
+        when(reader.isConnected()).thenReturn(false);
+
+        scheduledTask().run();
+
+        assertThat(stored.isCommandsExecuted()).isFalse();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+        verify(logger, never()).error(contains("mail.log.commands_rollback_failed"));
+        verify(logger).error(contains("mail.log.commands_rollback_unconfirmed"));
+    }
+
+    @Test
     void failedRollbackDoesNotPromiseRetry() {
         MailData mail = mailWith("[\"reward\"]");
         MailData stored = mailWith(mail.getCommands());

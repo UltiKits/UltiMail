@@ -142,6 +142,7 @@ for real-machine verification, not user-facing documentation.
 | ultimail.gui.mailbox.command-reward.neg-deleted | Unit test with a queued reward and a separate stored row | Run `MailServiceDeferredCommandsTest#laterDeletionSurvivesRollback` to delete the mail and disconnect before dispatch | The stored receiver deletion stays set and the executed marker clears | server | |
 | ultimail.gui.mailbox.command-reward.neg-reconnected | Unit test with a queued player command and console reward | Run `MailServiceDeferredCommandsTest#replacementSessionDoesNotReceiveCommands` with the UUID online and the clicking session disconnected | Neither command runs and the marker clears | server | |
 | ultimail.gui.mailbox.command-reward.neg-rollback | Unit test with a disconnected reader and a failing marker write | Run `MailServiceDeferredCommandsTest#failedRollbackDoesNotPromiseRetry` to execute the deferred task | ERROR `mail.log.commands_rollback_failed` reports the marker was not cleared. No retry WARNING appears | server | |
+| ultimail.gui.mailbox.command-reward.neg-readback | Unit test with a disconnected reader and a successful reset | Run `MailServiceDeferredCommandsTest#failedReadBackLeavesRollbackUnconfirmed` to fail the confirmation read | The stored marker clears. ERROR `mail.log.commands_rollback_unconfirmed` reports an unknown outcome without promising a retry | server | |
 
 ## Lifecycle Hooks
 

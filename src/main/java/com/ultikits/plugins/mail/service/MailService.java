@@ -692,7 +692,15 @@ public class MailService {
         try {
             dataOperator.update("commands_executed", false, mail.getId());
             // The single-column update returns no row count, even when the row is gone.
-            MailData stored = dataOperator.getById(mail.getId());
+            MailData stored;
+            try {
+                stored = dataOperator.getById(mail.getId());
+            } catch (DataAccessException e) {
+                logError("mail.log.commands_rollback_unconfirmed",
+                    Arg.string("mail", String.valueOf(mail.getId())),
+                    Arg.string("error", String.valueOf(e.getMessage())));
+                return false;
+            }
             if (stored != null && !stored.isCommandsExecuted()) {
                 mail.setCommandsExecuted(false);
                 return true;
