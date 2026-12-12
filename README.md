@@ -220,11 +220,29 @@ Login↔Mail mailbox-lookup contract would remove the reflection entirely.
 
 ## 🔌 API 使用
 
-UltiMail 提供了完整的 API 供其他插件调用。
-
 ### 获取 MailService
 
-UltiMail 模块加载后，从该模块获取 `MailService`。
+独立的 Bukkit 或 Paper 插件只需使用下方的 UltiTools-API 编译依赖。在 Bukkit `plugin.yml` 中设置
+`depend: [UltiTools]`，并在 UltiMail 模块加载后获取服务。
+
+```java
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.services.GameMailService;
+
+UltiToolsPlugin module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(plugin -> "UltiMail".equals(plugin.getPluginName()))
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+GameMailService gameMail = module.getContext().getBean(GameMailService.class);
+boolean sent = gameMail.sendSystemMail("targetPlayer", "系统通知", "服务器将于今晚维护");
+```
+
+`GameMailService` 支持单独发送邮件（可附物品）、发送系统邮件、查询未读数和通知玩家。
+群发、读取邮件列表和附加命令使用下面的 `MailService`。
+
+下面的 `MailService` 示例适用于与 UltiMail 共用模块类加载器的 UltiTools 模块。
+将 `UltiMail.jar` 加入编译类路径，在模块的 `plugin.yml` 中设置 `loadAfter: [UltiMail]`，
+并在 UltiMail 加载后获取服务。部署时将 UltiMail 作为独立模块安装。
 
 ```java
 import com.ultikits.plugins.mail.UltiMail;
