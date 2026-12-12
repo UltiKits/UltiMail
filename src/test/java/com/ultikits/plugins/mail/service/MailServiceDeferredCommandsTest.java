@@ -6,6 +6,7 @@ import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.Query;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
 import org.bukkit.Bukkit;
@@ -24,6 +25,7 @@ import org.mockito.MockedStatic;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -53,6 +56,7 @@ import static org.mockito.Mockito.when;
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class MailServiceDeferredCommandsTest {
 
+    private UltiToolsPlugin plugin;
     private MailService service;
     private DataOperator<MailData> operator;
     private PluginLogger logger;
@@ -66,7 +70,7 @@ class MailServiceDeferredCommandsTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() throws Exception {
-        UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+        plugin = TestHelper.mockUltiToolsPlugin();
         logger = plugin.getLogger();
         operator = mock(DataOperator.class);
         when(plugin.getDataOperator(MailData.class)).thenReturn(operator);
@@ -411,5 +415,88 @@ class MailServiceDeferredCommandsTest {
 
         verify(reader).performCommand("give Reader diamond 1");
         assertThat(deferred).isEmpty();
+    }
+
+    private MailExpiryService expiry() throws Exception {
+        MailConfig config = new MailConfig();
+        config.setExpiryRetentionDays(1);
+        MailExpiryService expiry = new MailExpiryService(plugin, config, java.time.Clock.systemUTC());
+        TestHelper.injectField(expiry, "mailService", service);
+        return expiry;
+    }
+
+    private MailData oldReward() {
+        MailData mail = mailWith("[\"reward\"]");
+        mail.setSentTime(1);
+        mail.setRead(true);
+        return mail;
+    }
+
+    @Test
+    void expiryDuringRollback() throws Exception {
+        MailData mail = oldReward();
+        MailData snapshot = oldReward();
+        snapshot.setCommandsExecuted(true);
+        when(operator.getAll()).thenReturn(List.of(snapshot));
+        when(operator.getById(mail.getId())).thenReturn(snapshot);
+        service.executeMailCommandsDeferred(reader, mail);
+        assertThat(mail.isCommandsExecuted()).isTrue();
+        when(reader.isConnected()).thenReturn(false);
+        expiry().purgeExpiredMail();
+        verify(operator, never()).getById(mail.getId());
+        when(operator.getById(mail.getId())).thenReturn(oldReward());
+        scheduledTask().run();
+
+        verify(operator, never()).delById(mail.getId());
+        assertThat(mail.isCommandsExecuted()).isFalse();
+
+        when(reader.isConnected()).thenReturn(true);
+        service.executeMailCommandsDeferred(reader, mail);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+        when(operator.getById(mail.getId())).thenReturn(mail);
+        expiry().purgeExpiredMail();
+        verify(operator).delById(mail.getId());
+    }
+
+    @Test
+    void expiryAfterSnapshot() throws Exception {
+        MailData mail = oldReward();
+        service.executeMailCommandsDeferred(reader, mail);
+        when(reader.isConnected()).thenReturn(false);
+        when(operator.getById(mail.getId())).thenReturn(oldReward());
+        when(operator.getAll()).thenAnswer(inv -> {
+            MailData snapshot = oldReward();
+            snapshot.setCommandsExecuted(mail.isCommandsExecuted());
+            scheduledTask().run();
+            return List.of(snapshot);
+        });
+        expiry().purgeExpiredMail();
+        assertThat(mail.isCommandsExecuted()).isFalse();
+        verify(operator, never()).delById(mail.getId());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deletionsDuringDelivery() {
+        UUID receiver = UUID.randomUUID();
+        MailData copy = oldReward();
+        copy.setSenderUuid("system");
+        copy.setReceiverUuid(receiver.toString());
+        copy.setCommandsExecuted(true);
+        Query<MailData> query = mock(Query.class, RETURNS_SELF);
+        when(operator.query()).thenReturn(query);
+        when(query.list()).thenReturn(List.of(copy));
+
+        service.executeMailCommandsDeferred(reader, oldReward());
+        assertThat(service.recordDeletion(copy, receiver)).isFalse();
+        assertThat(service.deleteAllFromInbox(receiver).getNotRecorded()).isOne();
+        assertThat(service.deleteReadFromInbox(receiver).getNotRecorded()).isOne();
+        copy.setDeletedBySender(true);
+        service.deleteMail(copy, receiver);
+        assertThat(copy.isDeletedByReceiver()).isFalse();
+        verify(operator, never()).delById(copy.getId());
+        scheduledTask().run();
+        assertThat(service.recordDeletion(copy, receiver)).isTrue();
     }
 }

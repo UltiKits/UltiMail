@@ -25,6 +25,9 @@ public class MailExpiryService {
     @Autowired
     private Messages messages;
 
+    @Autowired
+    private MailService mailService;
+
     public MailExpiryService(UltiToolsPlugin plugin, MailConfig config, Clock clock) {
         this.plugin = plugin;
         this.config = config;
@@ -57,13 +60,15 @@ public class MailExpiryService {
         try {
             DataOperator<MailData> operator = plugin.getDataOperator(MailData.class);
             for (MailData mail : operator.getAll()) {
-                if (!mail.isRead() || mail.getSentTime() <= 0 || mail.getSentTime() > cutoff
-                        || (mail.hasItems() && !mail.isClaimed())
-                        || (mail.hasCommands() && !mail.isCommandsExecuted())) {
+                if (!eligible(mail, cutoff)) {
                     continue;
                 }
                 try {
-                    operator.delById(mail.getId());
+                    if (mail.hasCommands()) {
+                        expireCommandMail(operator, mail.getId(), cutoff);
+                    } else {
+                        operator.delById(mail.getId());
+                    }
                 } catch (RuntimeException e) {
                     // Not only DataAccessException: a store closing at unload throws
                     // IllegalStateException, and one row must not end the pass (UltiKits/UltiMail#69).
@@ -74,6 +79,26 @@ public class MailExpiryService {
             }
         } catch (DataAccessException e) {
             logWarn("mail.log.expiry_scan_failed", Arg.string("error", String.valueOf(e.getMessage())));
+        }
+    }
+
+    private boolean eligible(MailData mail, long cutoff) {
+        return mail != null && mail.isRead() && mail.getSentTime() > 0 && mail.getSentTime() <= cutoff
+                && (!mail.hasItems() || mail.isClaimed())
+                && (!mail.hasCommands() || mail.isCommandsExecuted());
+    }
+
+    private void expireCommandMail(DataOperator<MailData> operator, String id, long cutoff) {
+        if (!mailService.reserveMail(id)) {
+            return;
+        }
+        try {
+            // The scan may have read a provisional marker just before rollback finished.
+            if (eligible(operator.getById(id), cutoff)) {
+                operator.delById(id);
+            }
+        } finally {
+            mailService.releaseMail(id);
         }
     }
 
