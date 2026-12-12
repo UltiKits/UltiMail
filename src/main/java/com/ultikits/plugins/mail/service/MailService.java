@@ -14,6 +14,7 @@ import com.ultikits.ultitools.annotations.PostConstruct;
 import com.ultikits.ultitools.annotations.Service;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
@@ -32,6 +33,7 @@ import org.yaml.snakeyaml.external.biz.base64Coder.Base64Coder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +71,7 @@ public class MailService {
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
 
+    private static final int MYSQL_TEXT_BYTES = 65_535;
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>(){}.getType();
 
@@ -289,12 +292,15 @@ public class MailService {
     }
 
     private static String attachmentFailureKey(AttachmentPreparationFailure failure) {
+        if (failure.issue == AttachmentIssue.SIZE) {
+            return "mail.send.attachments_too_large";
+        }
         return failure.issue == AttachmentIssue.LIMIT
             ? "mail.send.items_too_many"
             : "mail.send.attachment_failed";
     }
 
-    private enum AttachmentIssue { LIMIT, SERIALIZATION }
+    private enum AttachmentIssue { LIMIT, SIZE, SERIALIZATION }
 
     private static final class AttachmentPreparationFailure extends RuntimeException {
         private final AttachmentIssue issue;
@@ -350,7 +356,19 @@ public class MailService {
         if (validItems.size() > config.getMaxItems()) {
             throw new AttachmentPreparationFailure(AttachmentIssue.LIMIT, null);
         }
-        return validItems.isEmpty() ? null : serializeItems(validItems.toArray(new ItemStack[0]));
+        if (validItems.isEmpty()) {
+            return null;
+        }
+        String payload = serializeItems(validItems.toArray(new ItemStack[0]));
+        if (exceedsTextCapacity(payload)) {
+            throw new AttachmentPreparationFailure(AttachmentIssue.SIZE, null);
+        }
+        return payload;
+    }
+
+    private boolean exceedsTextCapacity(String value) {
+        return dataOperator instanceof MysqlDataOperator<?>
+            && value.getBytes(StandardCharsets.UTF_8).length > MYSQL_TEXT_BYTES;
     }
 
     /**

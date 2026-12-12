@@ -7,6 +7,7 @@ import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.UltiTools;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.interfaces.Query;
 
 import org.bukkit.Bukkit;
@@ -146,6 +147,25 @@ class MailServiceTest {
         Field field = MailService.class.getDeclaredField("sendCooldowns");
         field.setAccessible(true);
         return (Map<UUID, Long>) field.get(mailService);
+    }
+
+    @Test
+    void mysqlRejectsOversizedEncodedAttachmentsBeforeInsert() throws Exception {
+        DataOperator<MailData> mysql = mock(MysqlDataOperator.class);
+        injectField(mailService, "dataOperator", mysql);
+        ItemStack item = mock(ItemStack.class);
+        when(item.getType()).thenReturn(Material.DIAMOND);
+        try (var ignored = mockConstruction(BukkitObjectOutputStream.class, (stream, context) ->
+                ((java.io.ByteArrayOutputStream) context.arguments().get(0)).writeBytes(new byte[48_511]))) {
+            assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Gift", "Body", new ItemStack[]{item}))
+                .isFalse();
+            verify(sender).sendRawMessage(contains("[mail.send.attachments_too_large]"));
+            verifyNoInteractions(mysql);
+            assertThat(getCooldownMap()).isEmpty();
+            injectField(mailService, "dataOperator", mockDataOperator);
+            assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Gift", "Body", new ItemStack[]{item}))
+                .isTrue();
+        }
     }
 
     // ==================== sendMail Tests ====================
