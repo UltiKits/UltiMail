@@ -55,6 +55,16 @@ class MailLanguageAndTimingTest {
     private com.ultikits.ultitools.abstracts.UltiToolsPlugin plugin;
 
     @Test
+    void bareMailRejectsConsole(ServerMock server) {
+        var console = server.getConsoleSender();
+        while (console.nextMessage() != null) {
+            // Discard startup output.
+        }
+        server.dispatchCommand(console, "mail");
+        assertThat(console.nextMessage()).contains("This command can only be performed in GAME!");
+    }
+
+    @Test
     void broadcastPermissionAloneDoesNotGrantMailboxAccess(ServerMock server) {
         PlayerMock sender = server.addPlayer("Broadcaster");
         sender.setLocale(Locale.ENGLISH);

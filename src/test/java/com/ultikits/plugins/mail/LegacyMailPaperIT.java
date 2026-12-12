@@ -56,8 +56,7 @@ final class LegacyMailPaperIT {
             assertThat(paper.log()).contains("UltiMail loaded! Version: " + BuiltModule.version(Path.of("target")));
             assertThat(paper.log()).contains("[UltiTools] Enabling UltiTools v7.1.0");
 
-            paper.console("ultimaillegacyread");
-            await("legacy fixture read", () -> paper.log().contains("LEGACY_MAIL_READ_COMPLETE mismatches=0"), paper, 120);
+            paper.expectReply("ultimaillegacyread", "LEGACY_MAIL_READ_COMPLETE mismatches=0", 120);
             String log = paper.log();
             assertThat(log).withFailMessage(() -> "Fixture read reported failures:\n" + log)
                     .doesNotContainPattern(LEGACY_READ_ERROR);
@@ -75,12 +74,9 @@ final class LegacyMailPaperIT {
             assertThat(checks).as("field-by-field LEGACY_MAIL_CHECK ok lines").isGreaterThanOrEqualTo(30);
 
             // Console replies the 7.x command surface must keep for a console sender.
-            paper.console("mail");
-            await("console mail rejection", () -> paper.log().contains("Unknown or incomplete command"), paper, 30);
-            paper.console("callback help");
-            await("console callback help", () -> paper.log().contains("/mail recall [message]"), paper, 30);
-            paper.console("mail recall");
-            await("console recall reply", () -> paper.log().contains("Sending recall notifications..."), paper, 60);
+            paper.expectReply("mail", "This command can only be performed in GAME!", 30);
+            paper.expectReply("callback help", "/mail recall [message]", 30);
+            paper.expectReply("mail recall", "Sending recall notifications...", 60);
 
             List<String> errors = log.lines()
                     .filter(line -> LOG_ERROR.matcher(line).find())
@@ -211,6 +207,12 @@ final class LegacyMailPaperIT {
 
         private boolean alive() {
             return process.isAlive();
+        }
+
+        private void expectReply(String command, String expected, long seconds) throws InterruptedException {
+            int start = log().length();
+            console(command);
+            await("console reply to " + command, () -> log().indexOf(expected, start) >= 0, this, seconds);
         }
 
         private void console(String command) {
