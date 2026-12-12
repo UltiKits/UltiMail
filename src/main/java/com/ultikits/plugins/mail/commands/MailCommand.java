@@ -1,5 +1,6 @@
 package com.ultikits.plugins.mail.commands;
 
+import com.google.common.collect.MapMaker;
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.gui.AttachmentSelectorPage;
 import com.ultikits.plugins.mail.gui.MailboxGUI;
@@ -20,6 +21,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Mail command executor.
@@ -49,6 +51,9 @@ public class MailCommand extends BaseCommandExecutor {
 
     private final MailService mailService;
 
+    // Weak identity keys keep numbers local to the player session, even across a quick rejoin.
+    private final Map<Player, List<String>> listedIds = new MapMaker().weakKeys().makeMap();
+
     public MailCommand(MailService mailService) {
         this.mailService = mailService;
     }
@@ -77,6 +82,7 @@ public class MailCommand extends BaseCommandExecutor {
     public void inbox(@CmdSender Player player) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
 
+        listedIds.put(player, mails.stream().map(MailData::getId).toList());
         if (mails.isEmpty()) {
             messages.send(player, messages.key("mail.inbox.empty"));
             return;
@@ -121,16 +127,29 @@ public class MailCommand extends BaseCommandExecutor {
         }
     }
 
+    private MailData listedMail(Player player, int index) {
+        List<String> ids = listedIds.get(player);
+        if (ids != null && index > 0 && index <= ids.size()) {
+            String id = ids.get(index - 1);
+            // The current inbox filters by recipient and deletion status and has fresh claim flags.
+            for (MailData mail : mailService.getInbox(player.getUniqueId())) {
+                if (id != null && id.equals(mail.getId())) {
+                    return mail;
+                }
+            }
+        }
+        messages.send(player, messages.key("mail.error.invalid_index"));
+        messages.send(player, messages.key("mail.help.inbox"));
+        return null;
+    }
+
     @CmdMapping(format = "read <index>")
     public void readByIndex(@CmdSender Player player, @CmdParam("index") int index) {
-        List<MailData> mails = mailService.getInbox(player.getUniqueId());
-
-        if (index < 1 || index > mails.size()) {
-            messages.send(player, messages.key("mail.error.invalid_index"));
+        MailData mail = listedMail(player, index);
+        if (mail == null) {
             return;
         }
 
-        MailData mail = mails.get(index - 1);
         mailService.markAsRead(mail);
 
         // Execute commands if any
@@ -163,14 +182,10 @@ public class MailCommand extends BaseCommandExecutor {
 
     @CmdMapping(format = "claim <index>")
     public void claim(@CmdSender Player player, @CmdParam("index") int index) {
-        List<MailData> mails = mailService.getInbox(player.getUniqueId());
-
-        if (index < 1 || index > mails.size()) {
-            messages.send(player, messages.key("mail.error.invalid_index"));
+        MailData mail = listedMail(player, index);
+        if (mail == null) {
             return;
         }
-
-        MailData mail = mails.get(index - 1);
 
         if (mail.isClaimed()) {
             messages.send(player, messages.key("mail.claim.already_claimed"));
@@ -212,14 +227,10 @@ public class MailCommand extends BaseCommandExecutor {
 
     @CmdMapping(format = "delete <index>")
     public void delete(@CmdSender Player player, @CmdParam("index") int index) {
-        List<MailData> mails = mailService.getInbox(player.getUniqueId());
-
-        if (index < 1 || index > mails.size()) {
-            messages.send(player, messages.key("mail.error.invalid_index"));
+        MailData mail = listedMail(player, index);
+        if (mail == null) {
             return;
         }
-
-        MailData mail = mails.get(index - 1);
 
         // Check if has unclaimed items
         if (mail.hasItems() && !mail.isClaimed()) {
