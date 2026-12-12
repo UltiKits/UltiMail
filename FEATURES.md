@@ -85,7 +85,9 @@ rather than an error:
    positive exists in this module's source — but the anchored form is still the one used, so the
    same command is trustworthy unmodified against every repository in the fan-out.
 
-**Positive control:** the line-start form returns `@CmdExecutor` = 3, `@CmdMapping` = 15,
+**Positive control:** the `find | xargs | wc -l` command above, with `@CmdMapping` in place of
+`@AnnotationName`, counts 15 mappings (12 in `MailCommand`, one in `RecallCommand`, and two in
+`SendMailCommand`). The same command counts `@CmdExecutor` = 3,
 `@EventListener` = 2 (classes), `@EventHandler` = 2 (handler methods), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
@@ -93,8 +95,9 @@ alone. `MailCommand` has twelve mappings in `MailCommand.java` including `recall
 (line 57), `read` (72), `sentgui` (81), `inbox` (89), `sent` (116), `read <index>` (139),
 `claim <index>` (180), `delete <index>` (230), `delall` (260), `delread` (272),
 `sendall <content...>` (299) and bare `""` (348). The 18 command rows cover 15 mappings.
-Two recall mappings serve three rows (help, default and custom). Two free-text mappings each serve two rows because a final flag word selects the
-attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
+The `/mail recall` and `/callback` mappings share the same three feature rows: help, default
+message and custom message. Each route offers all three forms. Two free-text mappings each
+serve two rows because a final flag word selects the attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
 `sendall <content...>` serves `ultimail.mail.broadcast` and `ultimail.mail.broadcast-with-items` (final word
 `items`), and `SendMailCommand`'s `<player> <subject...>` serves `ultimail.sendmail.text` and
 `ultimail.sendmail.attach` (final word `attach`). The Scheduled section carries one row against
