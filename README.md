@@ -224,14 +224,19 @@ UltiMail 提供了完整的 API 供其他插件调用。
 
 ### 获取 MailService
 
-```java
-import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.UltiTools;
+UltiMail 模块加载后，从该模块获取 `MailService`。
 
-// 通过容器获取
-MailService mailService = UltiTools.getInstance()
-    .getContext()
-    .getBean(MailService.class);
+```java
+import com.ultikits.plugins.mail.UltiMail;
+import com.ultikits.plugins.mail.service.MailService;
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+
+UltiMail module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(UltiMail.class::isInstance)
+    .map(UltiMail.class::cast)
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+MailService mailService = module.getContext().getBean(MailService.class);
 ```
 
 ### 发送邮件
