@@ -39,6 +39,18 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 |------|------|------|
 | `/mail sendall <内容>` | `ultimail.use` + `ultimail.admin.sendall` | 向全服玩家群发邮件 |
 | `/mail sendall <内容> items` | `ultimail.use` + `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
+| `/mail recall [message...]` or `/callback [message...]` | `ultimail.recall` plus OP or `ultimail.recall.admin` | Invite offline players back with the configured text or a custom message. |
+
+Both broadcast commands require `ultimail.use` and `ultimail.admin.sendall`. Recall has separate permissions.
+
+**Administrator migration (#87)**
+
+Replace standalone `/recall` in scripts, command blocks and console jobs with `/mail recall`.
+UltiEssentials can now own `/recall` for a different operation. UltiMail registers `/callback`
+separately, so existing callback scripts still work. Neither recall route requires `ultimail.use`. Use `/mail recall help` or `/callback help`
+to check usage without sending mail. In custom `mail.help.recall.default` and
+`mail.help.recall.custom` translations, use `<command>` for the full command including the slash.
+This lets each help page show its own route if another plugin owns the other command.
 
 ## 🔐 权限节点
 
