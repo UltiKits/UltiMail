@@ -28,16 +28,16 @@ for UAT execution and issue reconciliation — the public description of these f
 - **Tier**, exactly three: `player`, `admin`, `internal`. Judged from what the feature is for, not
   from whether it carries a permission string — this module's three `@CmdExecutor` classes each
   declare exactly one class-level permission node (`ultimail.use`, `ultimail.send`,
-  `ultimail.recall`), and two `@CmdMapping` sites additionally override with a stricter
-  method-level permission (`ultimail.admin.sendall`); none sets `requireOp = true`.
+  `ultimail.recall`), and one `@CmdMapping` site also requires
+  `ultimail.admin.sendall`; none sets `requireOp = true`.
 - **Manual**, exactly three: `detailed`, `brief`, `none`.
 - **Target**, exactly four: `player`, `console`, `both`, or `n/a` — the first three read straight
   off `@CmdTarget` for a `command` row; it is a property, not a tier. `n/a` is for every other
   Kind. `RecallCommand` carries no class-level `@CmdTarget` at all — Target is recorded `both` for
   its two rows, matching the framework default and confirmed by the class accepting a plain
   `CommandSender` (not `Player`) parameter.
-- **Permission:** the literal node string, `none`, or `n/a`, each optionally suffixed with the
-  literal text `(requireOp=true)` (preceded by one space) when the row's class-level
+- **Permission:** the required permission nodes, `none`, or `n/a`. A ` + ` between nodes means the
+  sender needs every listed node. The value can have the suffix `(requireOp=true)` (preceded by one space) when the row's class-level
   `@CmdExecutor` carries that flag — none of this module's three `@CmdExecutor` classes sets
   `requireOp = true`, so no row below carries the suffix. `n/a` is for every Kind that is not
   `command`.
@@ -112,8 +112,8 @@ resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` s
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
-| ultimail.mail.broadcast | Send a text-only mail to every other offline/online player at once (admin), progress-reported every 50 recipients, running asynchronously; if there are no other players, report that mail was not sent | command | `/mail sendall <content>` (several words allowed) | ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAll |
-| ultimail.mail.broadcast-with-items | Broadcast mail with attached items selected via `AttachmentSelectorPage`; each recipient gets their own clone. If there are no other players, report that mail was not sent and return the unchanged selection to the sender, dropping overflow at their feet | command | `/mail sendall <content> items` (several words allowed; the final word `items` selects this path) | ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAllWithItems |
+| ultimail.mail.broadcast | Send a text-only mail to every other offline/online player at once (admin), progress-reported every 50 recipients, running asynchronously; if there are no other players, report that mail was not sent | command | `/mail sendall <content>` (several words allowed) | ultimail.use + ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAll |
+| ultimail.mail.broadcast-with-items | Broadcast mail with attached items selected via `AttachmentSelectorPage`; each recipient gets their own clone. If there are no other players, report that mail was not sent and return the unchanged selection to the sender, dropping overflow at their feet | command | `/mail sendall <content> items` (several words allowed; the final word `items` selects this path) | ultimail.use + ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAllWithItems |
 | ultimail.mail.claim | Claim the item attachments of a specific inbox mail by its listed index, refusing if already claimed, has no items, or the player's inventory lacks enough empty slots. The claim is recorded before the items are handed over; a claim the storage cannot record is refused with `Your claim could not be recorded, so nothing was given. Please try again.` (red), nothing is given, and the mail stays claimable. A write that matches no stored row, because the mail was removed from storage after the reader loaded it, is such a failure too, on every storage type (`UltiKits/UltiMail#44`). On the JSON storage backend a write reaches only an in-memory cache flushed to disk on a timer, so a disk failure there is not seen at claim time | command | `/mail claim <index>` | ultimail.use | player | player | brief | MailCommand#claim |
 | ultimail.mail.delete | Soft-delete a specific inbox mail by its listed index; refuses if it has unclaimed item attachments. A deletion the storage cannot record is logged (`mail.log.update_failed`), the mail stays, and the player is told `mail.delete.not_recorded` instead of `mail.delete.success` (UltiKits/UltiMail#38); a write that matches no stored row, because another writer removed the mail between the inbox read and the write, is a failure here too (`UltiKits/UltiMail#44`) | command | `/mail delete <index>` | ultimail.use | player | player | brief | MailCommand#delete |
 | ultimail.mail.delete-all | Soft-delete every inbox mail with no unclaimed items, reporting the count deleted; a mail whose deletion the storage cannot record stays and is counted in a second, red `mail.delete.batch_not_recorded` line, and the command carries on with the rest (UltiKits/UltiMail#38); a write that matches no stored row counts as not recorded too (`UltiKits/UltiMail#44`) | command | `/mail delall` | ultimail.use | player | player | brief | MailCommand#deleteAll |

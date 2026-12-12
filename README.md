@@ -12,7 +12,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 - 📢 **群发邮件** - 管理员可向全服玩家群发邮件（支持多物品附件）
 - 🔔 **登录通知** - 玩家上线时提示未读邮件数量（可点击打开收件箱）
 - 🗑️ **批量删除** - 一键删除所有邮件或已读邮件
-- ⚙️ **命令执行 API** - 支持邮件携带命令（领取时自动执行）
+- ⚙️ **命令执行 API** - 支持邮件携带命令（收件人阅读邮件时触发）
 - 🌐 **多语言支持** - 内置中英文语言包
 
 ## 📋 命令
@@ -37,17 +37,20 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 
 | 命令 | 权限 | 描述 |
 |------|------|------|
-| `/mail sendall <内容>` | `ultimail.admin.sendall` | 向全服玩家群发邮件 |
-| `/mail sendall <内容> items` | `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
+| `/mail sendall <内容>` | `ultimail.use` + `ultimail.admin.sendall` | 向全服玩家群发邮件 |
+| `/mail sendall <内容> items` | `ultimail.use` + `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
 
 ## 🔐 权限节点
 
 | 权限 | 描述 | 默认 |
 |------|------|------|
-| `ultimail.use` | 使用邮件系统 | 玩家 |
-| `ultimail.send` | 发送邮件 | 玩家 |
+| `ultimail.use` | 使用 `/mail`（包括查看收件箱） | OP |
+| `ultimail.send` | 使用 `/sendmail` 发送邮件 | OP |
 | `ultimail.admin.sendall` | 群发邮件 | OP |
 | `ultimail.admin.multiattach` | 发送邮件时使用多物品附件 GUI | OP |
+
+普通玩家需要显式授予相应权限。只需查看收件箱的玩家授予 `ultimail.use`，需要发送邮件的玩家授予
+`ultimail.send`。
 
 ## 📦 安装
 
@@ -217,21 +220,46 @@ Login↔Mail mailbox-lookup contract would remove the reflection entirely.
 
 ## 🔌 API 使用
 
-UltiMail 提供了完整的 API 供其他插件调用。
-
 ### 获取 MailService
 
-```java
-import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.UltiTools;
+独立的 Bukkit 或 Paper 插件只需使用下方的 UltiTools-API 编译依赖。在 Bukkit `plugin.yml` 中设置
+`depend: [UltiTools]`，并在 UltiMail 模块加载后获取服务。
 
-// 通过容器获取
-MailService mailService = UltiTools.getInstance()
-    .getContext()
-    .getBean(MailService.class);
+```java
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.services.GameMailService;
+
+UltiToolsPlugin module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(plugin -> "UltiMail".equals(plugin.getPluginName()))
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+GameMailService gameMail = module.getContext().getBean(GameMailService.class);
+boolean sent = gameMail.sendSystemMail("targetPlayer", "系统通知", "服务器将于今晚维护");
+```
+
+`GameMailService` 支持单独发送邮件（可附物品）、发送系统邮件、查询未读数和通知玩家。
+群发、读取邮件列表和附加命令使用下面的 `MailService`。
+
+下面的 `MailService` 示例适用于与 UltiMail 共用模块类加载器的 UltiTools 模块。
+将 `UltiMail.jar` 加入编译类路径，在模块的 `plugin.yml` 中设置 `loadAfter: [UltiMail]`，
+并在 UltiMail 加载后获取服务。部署时将 UltiMail 作为独立模块安装。
+
+```java
+import com.ultikits.plugins.mail.UltiMail;
+import com.ultikits.plugins.mail.service.MailService;
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+
+UltiMail module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(UltiMail.class::isInstance)
+    .map(UltiMail.class::cast)
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+MailService mailService = module.getContext().getBean(MailService.class);
 ```
 
 ### 发送邮件
+
+请分别运行以下示例。同一发送者成功发送邮件后，需等待 `send-cooldown` 设定的时间再发送下一封。
 
 ```java
 // 发送纯文本邮件
@@ -247,25 +275,16 @@ boolean success = mailService.sendMail(
 ItemStack[] items = new ItemStack[] { itemStack1, itemStack2 };
 mailService.sendMail(sender, "target", "标题", "内容", items);
 
-// 发送带命令的邮件（领取时自动执行）
-List<String> commands = Arrays.asList(
-    "give {player} diamond 1",
-    "eco give {player} 100"
-);
+// Attach a trusted, administrator-defined reward.
+List<String> commands = List.of("console:minecraft:give %player% minecraft:diamond 1");
 mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ```
 
 ### 群发邮件
 
 ```java
-// 向所有玩家群发（异步执行）
-mailService.sendToAll(
-    senderPlayer,
-    "系统公告",
-    "服务器将于今晚维护",
-    null,   // 附件
-    null    // 命令
-);
+// Broadcast asynchronously to all other players without attachments.
+mailService.sendToAll(senderPlayer, "服务器将于今晚维护", null);
 ```
 
 ### 查询邮件
@@ -283,28 +302,29 @@ List<MailData> sentbox = mailService.getSentMails(playerUUID);
 
 ### 命令执行模式
 
-邮件支持携带命令，在玩家领取附件时自动执行：
+收件人通过 `/mail read <编号>` 或在收件箱 GUI 中打开邮件时，会触发附带的命令。命令中的
+`%player%` 会替换为收件人的名称。以 `console:` 开头的命令由控制台执行，只应附加由可信管理员定义
+的此类命令。没有此前缀的命令以收件人的身份执行。
+
+系统在执行命令前先写入「已执行」标记。如果写入失败，命令不会执行，再次阅读邮件可以重试。
+如果命令已提交执行但被服务器拒绝，再次阅读邮件时不会自动重试该命令。
 
 ```java
-// 命令中的 {player} 会被替换为领取者名称
-List<String> commands = Arrays.asList(
-    "give {player} diamond 1",      // 控制台执行
-    "eco give {player} 100"
-);
+List<String> commands = List.of("console:minecraft:give %player% minecraft:diamond 1");
+mailService.sendMail(sender, receiverName, subject, content, items, commands);
 
-// 通过 API 发送
-mailService.sendMail(sender, receiver, subject, content, items, commands);
-
-// 手动执行命令（如果需要）
-mailService.executeMailCommands(mail, player);
+// To invoke manually, pass the recipient Player first.
+mailService.executeMailCommands(player, mail);
 ```
 
 ### MailData 实体
 
+下面列出 `MailData` 的主要字段。
+
 ```java
 public class MailData extends BaseDataEntity<String> {
-    private UUID sender;        // 发送者 UUID
-    private UUID receiver;      // 接收者 UUID
+    private String senderUuid;  // Sender UUID, null, or "SYSTEM"
+    private String receiverUuid; // Receiver UUID as text
     private String senderName;  // 发送者名称
     private String receiverName;// 接收者名称
     private String subject;     // 标题
@@ -314,12 +334,18 @@ public class MailData extends BaseDataEntity<String> {
     private boolean read;       // 是否已读
     private boolean claimed;    // 附件是否已领取
     private boolean commandsExecuted; // 命令是否已执行
-    private Date createTime;    // 创建时间
-    
-    // 辅助方法
-    boolean hasItems();         // 是否有附件
-    boolean hasCommands();      // 是否有命令
+    private long sentTime;      // Send time in milliseconds since the Unix epoch
 }
+```
+
+从邮件对象 `mail` 读取发送者标识、接收者 UUID 和发送时间。玩家发送的邮件使用 UUID 字符串作为
+发送者标识。系统邮件的发送者标识可以是 `null`，召回邮件则使用 `"SYSTEM"`。将发送者标识解析为
+UUID 前，请先区分这两种情况。
+
+```java
+String senderUuid = mail.getSenderUuid();
+String receiverUuid = mail.getReceiverUuid();
+long sentTime = mail.getSentTime();
 ```
 
 ## 🔄 与旧版 UltiTools 的区别
