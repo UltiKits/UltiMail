@@ -162,8 +162,10 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 `MailNotifyListener` handles joins and `AttachmentSelectorQuitListener` handles departures.
 `MailCommandListener` waits for Paper's `ServerTickEndEvent` on the tick after a mailbox click.
-Paper processes closed connections before this event. If the reader is then offline, neither
+Paper processes connections before this event. If Paper reports the reader disconnected at tick end, neither
 console nor player commands run and a successful marker reset allows a retry after reconnecting (#108).
+If the channel closes after Paper checks the connection, the tick-end reader check may still
+report a connected player. In that case the commands can run and the marker stays set.
 
 `UltiMailGameMailService` is this module's
 `GameMailService` implementation, a framework-defined pluggable cross-module API — reachable by
