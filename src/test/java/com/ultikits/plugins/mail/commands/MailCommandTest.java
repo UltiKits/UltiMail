@@ -780,9 +780,8 @@ class MailCommandTest {
 
             mailCommand.help(player);
 
-            // handleHelp is called, but the sendall line should not be sent
-            // The sendall line contains ChatColor.RED, and is only sent if hasPermission is true
-            // We need to verify the exact calls
+            verify(player).sendMessage("[mail.help.inbox]");
+            verify(player, never()).sendMessage("[mail.help.sendall]");
         }
 
         @Test
