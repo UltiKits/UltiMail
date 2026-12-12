@@ -321,7 +321,7 @@ mailService.executeMailCommands(player, mail);
 
 ```java
 public class MailData extends BaseDataEntity<String> {
-    private String senderUuid;  // Sender UUID as text
+    private String senderUuid;  // Sender UUID, null, or "SYSTEM"
     private String receiverUuid; // Receiver UUID as text
     private String senderName;  // 发送者名称
     private String receiverName;// 接收者名称
@@ -340,7 +340,9 @@ public class MailData extends BaseDataEntity<String> {
 }
 ```
 
-从邮件对象 `mail` 读取发送者 UUID、接收者 UUID 和发送时间。
+从邮件对象 `mail` 读取发送者标识、接收者 UUID 和发送时间。玩家发送的邮件使用 UUID 字符串作为
+发送者标识。系统邮件的发送者标识可以是 `null`，召回邮件则使用 `"SYSTEM"`。将发送者标识解析为
+UUID 前，请先区分这两种情况。
 
 ```java
 String senderUuid = mail.getSenderUuid();
