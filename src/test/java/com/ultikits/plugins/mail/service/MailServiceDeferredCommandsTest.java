@@ -133,6 +133,8 @@ class MailServiceDeferredCommandsTest {
 
         assertThat(stored.isDeletedByReceiver()).as("later deletion survives rollback").isTrue();
         assertThat(stored.isCommandsExecuted()).isFalse();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+        verify(logger).warn(contains("mail.log.commands_mail_deleted"));
     }
 
     @Test

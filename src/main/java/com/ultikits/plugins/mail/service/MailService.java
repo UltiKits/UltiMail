@@ -680,14 +680,23 @@ public class MailService {
     private void dispatchIfStillConnected(Player player, MailData mail, List<String> commands) {
         if (player.isConnected()) {
             dispatchCommands(player, mail, commands);
-        } else if (clearCommandMarker(mail)) {
+            return;
+        }
+        MailData stored = clearCommandMarker(mail);
+        if (stored == null) {
+            return;
+        }
+        if (stored.isDeletedByReceiver()) {
+            logWarn("mail.log.commands_mail_deleted", Arg.string("mail", String.valueOf(mail.getId())));
+        } else {
             logWarn("mail.log.commands_reader_offline",
                 Arg.string("player", String.valueOf(player.getName())),
                 Arg.string("mail", String.valueOf(mail.getId())));
         }
     }
 
-    private boolean clearCommandMarker(MailData mail) {
+    /** Returns the stored row after a confirmed reset, or null if the reset could not be confirmed. */
+    private MailData clearCommandMarker(MailData mail) {
         String failure;
         try {
             dataOperator.update("commands_executed", false, mail.getId());
@@ -699,11 +708,11 @@ public class MailService {
                 logError("mail.log.commands_rollback_unconfirmed",
                     Arg.string("mail", String.valueOf(mail.getId())),
                     Arg.string("error", String.valueOf(e.getMessage())));
-                return false;
+                return null;
             }
             if (stored != null && !stored.isCommandsExecuted()) {
                 mail.setCommandsExecuted(false);
-                return true;
+                return stored;
             }
             failure = stored == null ? "mail no longer exists" : "marker still set";
         } catch (DataAccessException e) {
@@ -711,7 +720,7 @@ public class MailService {
         }
         logError("mail.log.commands_rollback_failed",
             Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", failure));
-        return false;
+        return null;
     }
 
     /**
