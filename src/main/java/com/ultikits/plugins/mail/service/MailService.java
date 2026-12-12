@@ -804,7 +804,7 @@ public class MailService {
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
         boolean wasDeletedBySender = mail.isDeletedBySender();
         boolean wasDeletedByReceiver = mail.isDeletedByReceiver();
-        if (mail.getSenderUuid().equals(playerUuid.toString())) {
+        if (playerUuid.toString().equals(mail.getSenderUuid())) {
             mail.setDeletedBySender(true);
         }
         if (mail.getReceiverUuid().equals(playerUuid.toString())) {
@@ -812,8 +812,8 @@ public class MailService {
         }
 
         String failure;
-        if (mail.isDeletedBySender() && mail.isDeletedByReceiver()) {
-            // Both sides deleted it: remove it for good.
+        if ((mail.getSenderUuid() == null || mail.isDeletedBySender()) && mail.isDeletedByReceiver()) {
+            // No mailbox still needs it: remove it for good.
             failure = deleteFailure(mail);
         } else {
             failure = writeFailure(mail);

@@ -962,6 +962,35 @@ class MailServiceTest {
         }
     }
 
+    @Test
+    void systemMailHasNoSenderMailboxToKeep() {
+        MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        mail.setId("system");
+
+        assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
+        verify(mockDataOperator).delById("system");
+    }
+
+    @Test
+    void systemMailRespectsBulkReadAndClaimFilters() throws Exception {
+        MailData reward = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        reward.setId("reward");
+        reward.setRead(true);
+        reward.setItems("items");
+        MailData note = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        note.setId("note");
+        MailData ordinary = createTestMail("sender", "Sender", receiverUuid.toString(), "Receiver");
+        when(mockQueryBuilder.list()).thenReturn(List.of(reward, note, ordinary));
+
+        assertThat(mailService.deleteReadByReceiver(receiverUuid)).isZero();
+        reward.setClaimed(true);
+        assertThat(mailService.deleteReadByReceiver(receiverUuid)).isOne();
+        verify(mockDataOperator).delById("reward");
+        assertThat(mailService.deleteAllByReceiver(receiverUuid)).isEqualTo(2);
+        verify(mockDataOperator).delById("note");
+        assertThat(ordinary.isDeletedByReceiver()).isTrue();
+    }
+
     // ==================== deleteMail Tests ====================
 
     @Nested
