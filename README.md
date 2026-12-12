@@ -37,8 +37,8 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 
 | 命令 | 权限 | 描述 |
 |------|------|------|
-| `/mail sendall <内容>` | `ultimail.admin.sendall` | 向全服玩家群发邮件 |
-| `/mail sendall <内容> items` | `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
+| `/mail sendall <内容>` | `ultimail.use` + `ultimail.admin.sendall` | 向全服玩家群发邮件 |
+| `/mail sendall <内容> items` | `ultimail.use` + `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
 
 ## 🔐 权限节点
 
@@ -220,18 +220,41 @@ Login↔Mail mailbox-lookup contract would remove the reflection entirely.
 
 ## 🔌 API 使用
 
-UltiMail 提供了完整的 API 供其他插件调用。
-
 ### 获取 MailService
 
-```java
-import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.UltiTools;
+独立的 Bukkit 或 Paper 插件只需使用下方的 UltiTools-API 编译依赖。在 Bukkit `plugin.yml` 中设置
+`depend: [UltiTools]`，并在 UltiMail 模块加载后获取服务。
 
-// 通过容器获取
-MailService mailService = UltiTools.getInstance()
-    .getContext()
-    .getBean(MailService.class);
+```java
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.services.GameMailService;
+
+UltiToolsPlugin module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(plugin -> "UltiMail".equals(plugin.getPluginName()))
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+GameMailService gameMail = module.getContext().getBean(GameMailService.class);
+boolean sent = gameMail.sendSystemMail("targetPlayer", "系统通知", "服务器将于今晚维护");
+```
+
+`GameMailService` 支持单独发送邮件（可附物品）、发送系统邮件、查询未读数和通知玩家。
+群发、读取邮件列表和附加命令使用下面的 `MailService`。
+
+下面的 `MailService` 示例适用于与 UltiMail 共用模块类加载器的 UltiTools 模块。
+将 `UltiMail.jar` 加入编译类路径，在模块的 `plugin.yml` 中设置 `loadAfter: [UltiMail]`，
+并在 UltiMail 加载后获取服务。部署时将 UltiMail 作为独立模块安装。
+
+```java
+import com.ultikits.plugins.mail.UltiMail;
+import com.ultikits.plugins.mail.service.MailService;
+import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+
+UltiMail module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
+    .filter(UltiMail.class::isInstance)
+    .map(UltiMail.class::cast)
+    .findFirst()
+    .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
+MailService mailService = module.getContext().getBean(MailService.class);
 ```
 
 ### 发送邮件
@@ -260,14 +283,8 @@ mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ### 群发邮件
 
 ```java
-// 向所有玩家群发（异步执行）
-mailService.sendToAll(
-    senderPlayer,
-    "系统公告",
-    "服务器将于今晚维护",
-    null,   // 附件
-    null    // 命令
-);
+// Broadcast asynchronously to all other players without attachments.
+mailService.sendToAll(senderPlayer, "服务器将于今晚维护", null);
 ```
 
 ### 查询邮件
@@ -302,10 +319,12 @@ mailService.executeMailCommands(player, mail);
 
 ### MailData 实体
 
+下面列出 `MailData` 的主要字段。
+
 ```java
 public class MailData extends BaseDataEntity<String> {
-    private UUID sender;        // 发送者 UUID
-    private UUID receiver;      // 接收者 UUID
+    private String senderUuid;  // Sender UUID, null, or "SYSTEM"
+    private String receiverUuid; // Receiver UUID as text
     private String senderName;  // 发送者名称
     private String receiverName;// 接收者名称
     private String subject;     // 标题
@@ -315,12 +334,18 @@ public class MailData extends BaseDataEntity<String> {
     private boolean read;       // 是否已读
     private boolean claimed;    // 附件是否已领取
     private boolean commandsExecuted; // 命令是否已执行
-    private Date createTime;    // 创建时间
-    
-    // 辅助方法
-    boolean hasItems();         // 是否有附件
-    boolean hasCommands();      // 是否有命令
+    private long sentTime;      // Send time in milliseconds since the Unix epoch
 }
+```
+
+从邮件对象 `mail` 读取发送者标识、接收者 UUID 和发送时间。玩家发送的邮件使用 UUID 字符串作为
+发送者标识。系统邮件的发送者标识可以是 `null`，召回邮件则使用 `"SYSTEM"`。将发送者标识解析为
+UUID 前，请先区分这两种情况。
+
+```java
+String senderUuid = mail.getSenderUuid();
+String receiverUuid = mail.getReceiverUuid();
+long sentTime = mail.getSentTime();
 ```
 
 ## 🔄 与旧版 UltiTools 的区别
