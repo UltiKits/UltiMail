@@ -85,7 +85,9 @@ rather than an error:
    positive exists in this module's source — but the anchored form is still the one used, so the
    same command is trustworthy unmodified against every repository in the fan-out.
 
-**Positive control:** the line-start form returns `@CmdExecutor` = 3, `@CmdMapping` = 15,
+**Positive control:** the `find | xargs | wc -l` command above, with `@CmdMapping` in place of
+`@AnnotationName`, counts 14 mappings (11 in `MailCommand`, one in `RecallCommand`, and two in
+`SendMailCommand`). The same command counts `@CmdExecutor` = 3,
 `@EventListener` = 1 (class), `@EventHandler` = 1 (handler method), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
@@ -94,13 +96,12 @@ the class with the most sub-commands behind one executor, the shape most likely 
 a row under a naive approach, confirmed present one by one against `MailCommand.java`'s own
 source (`read` line 61, `sentgui` line 69, `inbox` line 76, `sent` line 102, `read <index>` line
 124, `claim <index>` line 164, `delete <index>` line 213, `delall` line 242, `delread` line 253,
-`sendall <content...>` line 279, bare `""` line 323). This document's command-row count (18) diverges
-from the `@CmdMapping` count (15) for three explained reasons: `/recall help`, stated in the `## Recall`
-section below; and two free-text mappings that each serve two rows, because a final flag word selects the
-attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
-`sendall <content...>` serves `ultimail.mail.broadcast` and `ultimail.mail.broadcast-with-items` (final word
-`items`), and `SendMailCommand`'s `<player> <subject...>` serves `ultimail.sendmail.text` and
-`ultimail.sendmail.attach` (final word `attach`). The Scheduled section carries one row against
+`sendall <content...>` line 279, bare `""` line 323). The 14 mappings account for 18 command rows. Three
+mappings each serve two rows: `RecallCommand`'s `<message...>` serves both bare `/recall` and
+`/recall <message...>`, `sendall <content...>` serves the text and item broadcast rows (final
+word `items` selects items), and `SendMailCommand`'s `<player> <subject...>` serves the text and
+attachment rows (final word `attach` selects attachments). The fourth extra row, `/recall help`,
+uses the framework help handler. The Scheduled section carries one row against
 `@Scheduled` = 1: opt-in expiry added for `UltiKits/UltiMail#34`, using a new disabled-by-default
 key instead of the removed `mail-expire-days` (`UltiKits/UltiMail#23`).
 
@@ -129,8 +130,8 @@ resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` s
 
 `RecallCommand` — class-level `@CmdExecutor(alias = {"recall", "callback"}, permission =
 "ultimail.recall", description = "mail.command.recall.description")` (a message-catalogue key the
-framework resolves in the viewer's language), no class-level `@CmdTarget` (defaults to accepting a plain `CommandSender`). Two
-`@CmdMapping` sites. `sendRecallWithMessage` additionally re-checks `sender.isOp() ||
+framework resolves in the viewer's language), no class-level `@CmdTarget` (defaults to accepting a plain `CommandSender`). One
+`@CmdMapping` site, `sendRecallWithMessage`, handles both forms. It also checks `sender.isOp() ||
 hasPermission("ultimail.recall.admin")` by hand inside the method body — a SECOND, stricter gate
 than the class-level `ultimail.recall` permission the framework's own validator already enforced
 before this method runs at all, so a sender holding only `ultimail.recall` (and not OP or
@@ -142,9 +143,9 @@ before this method runs at all, so a sender holding only `ultimail.recall` (and 
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
-| ultimail.recall.help | Print `/recall` usage from the message catalogue (`mail.help.recall.header`, `mail.help.recall.default`, `mail.help.recall.custom`; UltiKits/UltiMail#22) | command | literal `/recall help` (bare `/recall` reaches `sendRecall` instead, see below) | ultimail.recall | both | admin | none | RecallCommand#handleHelp |
+| ultimail.recall.help | Print `/recall` usage from the message catalogue (`mail.help.recall.header`, `mail.help.recall.default`, `mail.help.recall.custom`; UltiKits/UltiMail#22) | command | literal `/recall help` (bare `/recall` sends the default message, see below) | ultimail.recall | both | admin | none | RecallCommand#handleHelp |
 | ultimail.recall.send-custom | Send a custom recall message (in-game mail, and real email if `email.enabled`) to every known offline registered player, skipping online players; requires OP or `ultimail.recall.admin` in addition to the class-level `ultimail.recall` permission. Registered-player discovery tries `UltiLogin`'s `AccountData` via reflection first, falls back to distinct mail receivers, then adds every offline player who has played before. The custom message replaces the recall mail's CONTENT only — the in-game subject always comes from the `recall.subject` text and the real-email subject from `email.recall-subject`, exactly as 6.x did (`UltiKits/UltiMail#75` UAT b2) | command | `/recall <message...>` (the rest of the line, any number of words) | ultimail.recall | both | admin | detailed | RecallCommand#sendRecallWithMessage |
-| ultimail.recall.send-default | Send the configured default recall message (same delivery and permission rules as the custom-message form) | command | `/recall` | ultimail.recall | both | admin | brief | RecallCommand#sendRecall |
+| ultimail.recall.send-default | Send the configured default recall message (same delivery and permission rules as the custom-message form) | command | `/recall` | ultimail.recall | both | admin | brief | RecallCommand#sendRecallWithMessage |
 
 ## Send Mail
 
