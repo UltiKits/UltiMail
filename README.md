@@ -12,7 +12,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 - 📢 **群发邮件** - 管理员可向全服玩家群发邮件（支持多物品附件）
 - 🔔 **登录通知** - 玩家上线时提示未读邮件数量（可点击打开收件箱）
 - 🗑️ **批量删除** - 一键删除所有邮件或已读邮件
-- ⚙️ **命令执行 API** - 支持邮件携带命令（领取时自动执行）
+- ⚙️ **命令执行 API** - 支持邮件携带命令（收件人阅读邮件时触发）
 - 🌐 **多语言支持** - 内置中英文语言包
 
 ## 📋 命令
@@ -247,11 +247,8 @@ boolean success = mailService.sendMail(
 ItemStack[] items = new ItemStack[] { itemStack1, itemStack2 };
 mailService.sendMail(sender, "target", "标题", "内容", items);
 
-// 发送带命令的邮件（领取时自动执行）
-List<String> commands = Arrays.asList(
-    "give {player} diamond 1",
-    "eco give {player} 100"
-);
+// Attach a trusted, administrator-defined reward.
+List<String> commands = List.of("console:minecraft:give %player% minecraft:diamond 1");
 mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ```
 
@@ -283,20 +280,19 @@ List<MailData> sentbox = mailService.getSentMails(playerUUID);
 
 ### 命令执行模式
 
-邮件支持携带命令，在玩家领取附件时自动执行：
+收件人通过 `/mail read <编号>` 或在收件箱 GUI 中打开邮件时，会触发附带的命令。命令中的
+`%player%` 会替换为收件人的名称。以 `console:` 开头的命令由控制台执行，只应附加由可信管理员定义
+的此类命令。没有此前缀的命令以收件人的身份执行。
+
+系统在执行命令前先写入「已执行」标记。如果写入失败，命令不会执行，再次阅读邮件可以重试。
+如果命令已提交执行但被服务器拒绝，再次阅读邮件时不会自动重试该命令。
 
 ```java
-// 命令中的 {player} 会被替换为领取者名称
-List<String> commands = Arrays.asList(
-    "give {player} diamond 1",      // 控制台执行
-    "eco give {player} 100"
-);
+List<String> commands = List.of("console:minecraft:give %player% minecraft:diamond 1");
+mailService.sendMail(sender, receiverName, subject, content, items, commands);
 
-// 通过 API 发送
-mailService.sendMail(sender, receiver, subject, content, items, commands);
-
-// 手动执行命令（如果需要）
-mailService.executeMailCommands(mail, player);
+// To invoke manually, pass the recipient Player first.
+mailService.executeMailCommands(player, mail);
 ```
 
 ### MailData 实体
