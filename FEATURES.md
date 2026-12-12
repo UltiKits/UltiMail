@@ -88,7 +88,7 @@ rather than an error:
 **Positive control:** the `find | xargs | wc -l` command above, with `@CmdMapping` in place of
 `@AnnotationName`, counts 15 mappings (12 in `MailCommand`, one in `RecallCommand`, and two in
 `SendMailCommand`). The same command counts `@CmdExecutor` = 3,
-`@EventListener` = 1 (class), `@EventHandler` = 1 (handler method), `@Scheduled` = 1,
+`@EventListener` = 2 (classes), `@EventHandler` = 2 (handler methods), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
 alone. `MailCommand` has twelve mappings in `MailCommand.java` including `recall <message...>`
@@ -136,7 +136,9 @@ For self-sent mail, both copies stay visible until the player claims the items.
 UltiMail leaves `/recall` to UltiEssentials. `MailCommand#recall` maps `recall <message...>`
 under `/mail` (also `/inbox`). `RecallCommand` independently registers only `/callback` with
 `<message...>`. Both accept players and console, require `ultimail.recall` and share the
-same send handler. A lone `help` displays usage. Sending also requires OP or
+same send handler. For `/callback help`, UltiTools 7.1.0 adds a literal `help` to the command tree
+and calls `RecallCommand#handleHelp`. For `/mail recall help`, `MailCommand#recall` recognizes
+`help` as the only message word and shows usage. Sending also requires OP or
 `ultimail.recall.admin`. Online status is captured when the command runs. UUID letter case does not affect
 online checks or recipient deduplication.
 
@@ -160,9 +162,10 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 ## Notifications and Integration
 
-`MailNotifyListener` — the module's one `@EventListener`-annotated class, confirmed by the
-reconciliation table's own count (1); the attachment GUI's inventory handling is 7.x framework
-page behaviour now, not a module listener. `UltiMailGameMailService` is this module's
+The reconciliation command above (`find | xargs | wc -l`) counts two `@EventListener` classes
+and two `@EventHandler` methods. `MailNotifyListener` checks for unread mail when a player joins.
+`AttachmentSelectorQuitListener` settles the player's open attachment selector during the quit event
+so unconfirmed items can be returned before the player is saved. `UltiMailGameMailService` is this module's
 `GameMailService` implementation, a framework-defined pluggable cross-module API — reachable by
 any other module or the framework holding a `GameMailService` reference, not only through this
 module's own commands.
