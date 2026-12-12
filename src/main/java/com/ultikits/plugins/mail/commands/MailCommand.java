@@ -152,11 +152,9 @@ public class MailCommand extends BaseCommandExecutor {
 
         mailService.markAsRead(mail);
 
-        // Execute commands if any
-        if (mail.hasCommands() && !mail.isCommandsExecuted()) {
+        boolean dispatchCommands = mail.hasCommands() && !mail.isCommandsExecuted();
+        if (dispatchCommands) {
             mailService.executeMailCommands(player, mail);
-            // An attached command can synchronously refresh the numbered inbox.
-            index = listedIds.get(player).indexOf(mail.getId()) + 1;
         }
 
         messages.send(player, messages.key("mail.detail.header"));
@@ -170,6 +168,19 @@ public class MailCommand extends BaseCommandExecutor {
         messages.send(player, messages.key("mail.detail.content"),
             Arg.string("content", mail.getContent()));
 
+        if (dispatchCommands) {
+            // Paper can queue nested commands until this handler returns. Resolve the number
+            // on the reader's next tick, after any nested inbox listing has been displayed.
+            scheduler.entity(player).run(() -> {
+                int currentIndex = listedIds.get(player).indexOf(mail.getId()) + 1;
+                sendActionHints(player, mail, currentIndex);
+            });
+        } else {
+            sendActionHints(player, mail, index);
+        }
+    }
+
+    private void sendActionHints(Player player, MailData mail, int index) {
         if (index == 0) {
             messages.send(player, messages.key("mail.help.inbox"));
             return;

@@ -8,6 +8,7 @@ import com.ultikits.plugins.mail.gui.MailboxGUI;
 import com.ultikits.plugins.mail.gui.SentboxGUI;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.TestHelper;
+import com.ultikits.plugins.mail.utils.TestScheduler;
 
 import org.bukkit.Material;
 import org.bukkit.command.CommandSender;
@@ -563,6 +564,41 @@ class MailCommandTest {
             assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.not_recorded]"));
             assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
         }
+    }
+
+    @Test
+    void hintsFollowNestedInboxQueuedUntilReadReturns() throws Exception {
+        List<Runnable> nestedCommands = new ArrayList<>();
+        List<Runnable> nextTick = new ArrayList<>();
+        TestScheduler scheduler = new TestScheduler();
+        scheduler.entityOverride = nextTick::add;
+        TestHelper.injectField(mailCommand, "scheduler", scheduler);
+
+        MailData first = createTestMail("First", false, false);
+        first.setCommands("[\"mail inbox\"]");
+        first.setItems("attachment");
+        MailData second = createTestMail("Second", false, false);
+        MailData third = createTestMail("Third", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(second, first))
+                .thenReturn(List.of(third, second, first));
+        doAnswer(call -> {
+            // Paper queues nested commands until the outer handler has returned.
+            nestedCommands.add(() -> mailCommand.inbox(player));
+            return null;
+        }).when(mockMailService).executeMailCommands(player, first);
+
+        listInbox();
+        mailCommand.readByIndex(player, 2);
+        nestedCommands.forEach(Runnable::run);
+        nextTick.forEach(Runnable::run);
+
+        verify(player, never()).sendMessage("[mail.detail.items_hint] index=2");
+        verify(player, never()).sendMessage("[mail.detail.delete_hint] index=2");
+        var chat = inOrder(player);
+        chat.verify(player).sendMessage("[mail.inbox.hint]");
+        chat.verify(player).sendMessage("[mail.detail.items_hint] index=3");
+        chat.verify(player).sendMessage("[mail.detail.delete_hint] index=3");
+        verify(mockMailService).executeMailCommands(player, first);
     }
 
     @Test
