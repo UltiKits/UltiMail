@@ -832,7 +832,18 @@ class MailCommandTest {
                     com.ultikits.ultitools.annotations.command.CmdExecutor.class
                 );
 
-            assertThat(annotation.permission()).isEqualTo("ultimail.use");
+            assertThat(annotation.permission()).isEmpty();
+            for (var method : MailCommand.class.getDeclaredMethods()) {
+                CmdMapping mapping = method.getAnnotation(CmdMapping.class);
+                if (mapping != null) {
+                    String expected = switch (mapping.format()) {
+                        case "recall <message...>" -> "ultimail.recall";
+                        case "sendall <content...>" -> "ultimail.admin.sendall";
+                        default -> "ultimail.use";
+                    };
+                    assertThat(mapping.permission()).as(method.getName()).isEqualTo(expected);
+                }
+            }
         }
 
         @Test

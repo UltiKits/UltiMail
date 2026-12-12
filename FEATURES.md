@@ -26,10 +26,8 @@ for UAT execution and issue reconciliation — the public description of these f
   `/upm uninstall` are framework-invoked lifecycle steps, not commands this repository maps or
   config reads, so `event` is the closest-fitting Kind.
 - **Tier**, exactly three: `player`, `admin`, `internal`. Judged from what the feature is for, not
-  from whether it carries a permission string — this module's three `@CmdExecutor` classes each
-  declare exactly one class-level permission node (`ultimail.use`, `ultimail.send`,
-  `ultimail.recall`), and `MailCommand` overrides the class permission for broadcast
-  (`ultimail.admin.sendall`) and recall (`ultimail.recall`); none sets `requireOp = true`.
+  from whether it carries a permission string. Class and mapping permissions are cumulative.
+  `MailCommand` declares permissions per mapping so recall can work without mailbox access.
 - **Manual**, exactly three: `detailed`, `brief`, `none`.
 - **Target**, exactly four: `player`, `console`, `both`, or `n/a` — the first three read straight
   off `@CmdTarget` for a `command` row; it is a property, not a tier. `n/a` is for every other
@@ -90,9 +88,9 @@ rather than an error:
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
 alone. `MailCommand` has twelve mappings in `MailCommand.java` including `recall <message...>`
-(line 58), `read` (73), `sentgui` (82), `inbox` (90), `sent` (117), `read <index>` (140),
-`claim <index>` (181), `delete <index>` (231), `delall` (261), `delread` (273),
-`sendall <content...>` (300) and bare `""` (345). The 18 command rows cover 15 mappings.
+(line 57), `read` (72), `sentgui` (81), `inbox` (89), `sent` (116), `read <index>` (139),
+`claim <index>` (180), `delete <index>` (230), `delall` (260), `delread` (272),
+`sendall <content...>` (299) and bare `""` (348). The 18 command rows cover 15 mappings.
 Two recall mappings serve three rows (help, default and custom). Two free-text mappings each serve two rows because a final flag word selects the
 attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
 `sendall <content...>` serves `ultimail.mail.broadcast` and `ultimail.mail.broadcast-with-items` (final word
@@ -103,9 +101,9 @@ key instead of the removed `mail-expire-days` (`UltiKits/UltiMail#23`).
 
 ## Mail
 
-`MailCommand` — class-level `@CmdExecutor(alias = {"mail", "inbox"}, permission =
-"ultimail.use", description = "mail.command.description")` (a message-catalogue key the framework
-resolves in the viewer's language), with `@CmdTarget(PLAYER)` on the eleven mappings below.
+`MailCommand` registers `mail` and `inbox`. The eleven player-only mappings below require
+`ultimail.use`. Broadcast requires both `ultimail.admin.sendall` on the mapping and
+`ultimail.use` in the handler.
 The twelfth mapping accepts players and console. Its usage appears in the separate recall help.
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |

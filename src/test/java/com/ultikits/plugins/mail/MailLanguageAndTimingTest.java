@@ -55,6 +55,34 @@ class MailLanguageAndTimingTest {
     private com.ultikits.ultitools.abstracts.UltiToolsPlugin plugin;
 
     @Test
+    void broadcastPermissionAloneDoesNotGrantMailboxAccess(ServerMock server) {
+        PlayerMock sender = server.addPlayer("Broadcaster");
+        sender.setLocale(Locale.ENGLISH);
+        var fixture = server.getPluginManager().getPlugin("UltiTools");
+        sender.addAttachment(fixture, "ultimail.admin.sendall", true);
+        sender.addAttachment(fixture, "ultimail.use", false);
+        drain(sender);
+
+        server.dispatchCommand(sender, "mail sendall");
+        new MessageAssertions(messages).assertMessage(sender, messages.key("mail.recall.no_permission"));
+    }
+
+    @Test
+    void recallDoesNotRequireMailboxAccess(ServerMock server) {
+        PlayerMock admin = server.addPlayer("RecallAdmin");
+        admin.setLocale(Locale.ENGLISH);
+        var fixture = server.getPluginManager().getPlugin("UltiTools");
+        admin.addAttachment(fixture, "ultimail.recall", true);
+        admin.addAttachment(fixture, "ultimail.recall.admin", true);
+        admin.addAttachment(fixture, "ultimail.use", false);
+        assertThat(admin.isOp()).isFalse();
+        drain(admin);
+
+        server.dispatchCommand(admin, "mail recall Come back");
+        new MessageAssertions(messages).assertMessage(admin, messages.key("mail.recall.sending"));
+    }
+
+    @Test
     @DisplayName("the help pages follow each viewer's client language, brackets included")
     void helpFollowsViewerLanguage(ServerMock server) {
         PlayerMock english = server.addPlayer("EnglishReader");
