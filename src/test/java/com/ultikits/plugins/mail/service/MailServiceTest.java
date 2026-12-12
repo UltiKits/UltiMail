@@ -980,6 +980,40 @@ class MailServiceTest {
         }
 
         @Test
+        void receiverCannotDeleteUnclaimedItemsThroughEitherApi() {
+            MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer",
+                receiverUuid.toString(), "ReceiverPlayer");
+            mail.setItems("someItems");
+            mail.setClaimed(false);
+
+            assertThat(mailService.recordDeletion(mail, receiverUuid)).isFalse();
+            mailService.deleteMail(mail, receiverUuid);
+
+            assertThat(mail.isDeletedByReceiver()).isFalse();
+            verifyNoInteractions(mockDataOperator);
+
+            mail.setClaimed(true);
+            assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
+            assertThat(mail.isDeletedByReceiver()).isTrue();
+        }
+
+        @Test
+        void senderCanDeleteButReceiverCannotRemoveUnclaimedItems() {
+            MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer",
+                receiverUuid.toString(), "ReceiverPlayer");
+            mail.setItems("someItems");
+            mail.setClaimed(false);
+
+            assertThat(mailService.recordDeletion(mail, senderUuid)).isTrue();
+            assertThat(mail.isDeletedBySender()).isTrue();
+            verify(mockDataOperator).updateCounted(mail);
+
+            mailService.deleteMail(mail, receiverUuid);
+            assertThat(mail.isDeletedByReceiver()).isFalse();
+            verifyNoMoreInteractions(mockDataOperator);
+        }
+
+        @Test
         @DisplayName("发件者删除应标记 deletedBySender")
         void shouldMarkDeletedBySender() throws Exception {
             MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer", "r1", "receiver1");

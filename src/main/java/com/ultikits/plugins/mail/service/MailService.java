@@ -803,11 +803,15 @@ public class MailService {
      */
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
         boolean wasDeletedBySender = mail.isDeletedBySender();
+        boolean isReceiver = mail.getReceiverUuid().equals(playerUuid.toString());
+        if (isReceiver && mail.hasItems() && !mail.isClaimed()) {
+            return false;
+        }
         boolean wasDeletedByReceiver = mail.isDeletedByReceiver();
         if (mail.getSenderUuid().equals(playerUuid.toString())) {
             mail.setDeletedBySender(true);
         }
-        if (mail.getReceiverUuid().equals(playerUuid.toString())) {
+        if (isReceiver) {
             mail.setDeletedByReceiver(true);
         }
 
