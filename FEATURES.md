@@ -136,7 +136,9 @@ For self-sent mail, both copies stay visible until the player claims the items.
 UltiMail leaves `/recall` to UltiEssentials. `MailCommand#recall` maps `recall <message...>`
 under `/mail` (also `/inbox`). `RecallCommand` independently registers only `/callback` with
 `<message...>`. Both accept players and console, require `ultimail.recall` and share the
-same send handler. A lone `help` displays usage. Sending also requires OP or
+same send handler. For `/callback help`, UltiTools 7.1.0 adds a literal `help` to the command tree
+and calls `RecallCommand#handleHelp`. For `/mail recall help`, `MailCommand#recall` recognizes
+`help` as the only message word and shows usage. Sending also requires OP or
 `ultimail.recall.admin`. Online status is captured when the command runs. UUID letter case does not affect
 online checks or recipient deduplication.
 
@@ -160,7 +162,10 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 ## Notifications and Integration
 
-`MailNotifyListener` handles joins and `AttachmentSelectorQuitListener` handles departures.
+The reconciliation command above (`find | xargs | wc -l`) counts three `@EventListener` classes
+and three `@EventHandler` methods. `MailNotifyListener` checks for unread mail when a player joins.
+`AttachmentSelectorQuitListener` settles the player's open attachment selector during the quit event
+so unconfirmed items can be returned before the player is saved.
 `MailCommandListener` waits for Paper's `ServerTickEndEvent` on the tick after a mailbox click.
 Paper processes connections before this event. If Paper reports the reader disconnected at tick end, neither
 console nor player commands run and a successful marker reset allows a retry after reconnecting (#108).
