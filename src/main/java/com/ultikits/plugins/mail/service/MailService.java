@@ -695,6 +695,9 @@ public class MailService {
 
     private List<String> reserveAndRecordCommands(Player player, MailData mail) {
         if (!reserveMail(mail.getId())) {
+            if (mail.hasCommands() && !mail.isCommandsExecuted()) {
+                messages.send(player, messages.key("mail.commands.not_recorded"));
+            }
             return null;
         }
         List<String> commands = null;

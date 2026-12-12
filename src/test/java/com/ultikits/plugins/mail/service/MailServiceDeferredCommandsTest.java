@@ -477,6 +477,28 @@ class MailServiceDeferredCommandsTest {
     }
 
     @Test
+    void retryDuringExpiryRefreshTellsReaderToTryAgain() throws Exception {
+        MailData snapshot = oldReward();
+        snapshot.setCommandsExecuted(true);
+        MailData rolledBack = oldReward();
+        when(operator.getAll()).thenReturn(List.of(snapshot));
+        when(operator.getById(snapshot.getId())).thenAnswer(inv -> {
+            // A fresh mailbox click arrives while expiry checks its stale snapshot.
+            service.executeMailCommandsDeferred(reader, rolledBack);
+            return rolledBack;
+        });
+
+        expiry().purgeExpiredMail();
+
+        verify(reader).sendMessage(contains("[mail.commands.not_recorded]"));
+        assertThat(deferred).isEmpty();
+        verify(operator, never()).delById(snapshot.getId());
+        service.executeMailCommandsDeferred(reader, rolledBack);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void senderRetryPreservesRolledBackReward() {
         UUID sender = UUID.randomUUID();
