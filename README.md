@@ -303,8 +303,8 @@ mailService.executeMailCommands(player, mail);
 
 ```java
 public class MailData extends BaseDataEntity<String> {
-    private UUID sender;        // 发送者 UUID
-    private UUID receiver;      // 接收者 UUID
+    private String senderUuid;  // Sender UUID as text
+    private String receiverUuid; // Receiver UUID as text
     private String senderName;  // 发送者名称
     private String receiverName;// 接收者名称
     private String subject;     // 标题
@@ -314,12 +314,20 @@ public class MailData extends BaseDataEntity<String> {
     private boolean read;       // 是否已读
     private boolean claimed;    // 附件是否已领取
     private boolean commandsExecuted; // 命令是否已执行
-    private Date createTime;    // 创建时间
-    
+    private long sentTime;      // Send time in milliseconds since the Unix epoch
+
     // 辅助方法
     boolean hasItems();         // 是否有附件
     boolean hasCommands();      // 是否有命令
 }
+```
+
+从邮件对象 `mail` 读取发送者 UUID、接收者 UUID 和发送时间。
+
+```java
+String senderUuid = mail.getSenderUuid();
+String receiverUuid = mail.getReceiverUuid();
+long sentTime = mail.getSentTime();
 ```
 
 ## 🔄 与旧版 UltiTools 的区别
