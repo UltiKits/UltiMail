@@ -26,15 +26,15 @@ for UAT execution and issue reconciliation — the public description of these f
   `/upm uninstall` are framework-invoked lifecycle steps, not commands this repository maps or
   config reads, so `event` is the closest-fitting Kind.
 - **Tier**, exactly three: `player`, `admin`, `internal`. Judged from what the feature is for, not
-  from whether it carries a permission string — this module's three `@CmdExecutor` classes each
-  declare exactly one class-level permission node (`ultimail.use`, `ultimail.send`,
-  `ultimail.recall`), and one `@CmdMapping` site also requires
-  `ultimail.admin.sendall`; none sets `requireOp = true`.
+  from whether it carries a permission string. Class and mapping permissions are cumulative.
+  `SendMailCommand` and `RecallCommand` require `ultimail.send` and `ultimail.recall` respectively.
+  `MailCommand` declares permissions per mapping so recall works without `ultimail.use`.
+  Both broadcast forms share one mapping and require `ultimail.use` + `ultimail.admin.sendall`.
 - **Manual**, exactly three: `detailed`, `brief`, `none`.
 - **Target**, exactly four: `player`, `console`, `both`, or `n/a` — the first three read straight
   off `@CmdTarget` for a `command` row; it is a property, not a tier. `n/a` is for every other
   Kind. `RecallCommand` carries no class-level `@CmdTarget` at all — Target is recorded `both` for
-  its two rows, matching the framework default and confirmed by the class accepting a plain
+  its three rows, matching the framework default and confirmed by the class accepting a plain
   `CommandSender` (not `Player`) parameter.
 - **Permission:** the required permission nodes, `none`, or `n/a`. A ` + ` between nodes means the
   sender needs every listed node. The value can have the suffix `(requireOp=true)` (preceded by one space) when the row's class-level
@@ -85,19 +85,19 @@ rather than an error:
    positive exists in this module's source — but the anchored form is still the one used, so the
    same command is trustworthy unmodified against every repository in the fan-out.
 
-**Positive control:** the line-start form returns `@CmdExecutor` = 3, `@CmdMapping` = 15,
-`@EventListener` = 1 (class), `@EventHandler` = 1 (handler method), `@Scheduled` = 1,
+**Positive control:** the `find | xargs | wc -l` command above, with `@CmdMapping` in place of
+`@AnnotationName`, counts 15 mappings (12 in `MailCommand`, one in `RecallCommand`, and two in
+`SendMailCommand`). The same command counts `@CmdExecutor` = 3,
+`@EventListener` = 3 (classes), `@EventHandler` = 3 (handler methods), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
-alone. `MailCommand`'s eleven `@CmdMapping` sites are this module's standing positive control —
-the class with the most sub-commands behind one executor, the shape most likely to silently drop
-a row under a naive approach, confirmed present one by one against `MailCommand.java`'s own
-source (`read` line 61, `sentgui` line 69, `inbox` line 76, `sent` line 102, `read <index>` line
-124, `claim <index>` line 164, `delete <index>` line 213, `delall` line 242, `delread` line 253,
-`sendall <content...>` line 279, bare `""` line 323). This document's command-row count (18) diverges
-from the `@CmdMapping` count (15) for three explained reasons: `/recall help`, stated in the `## Recall`
-section below; and two free-text mappings that each serve two rows, because a final flag word selects the
-attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
+alone. `MailCommand` has twelve mappings in `MailCommand.java` including `recall <message...>`
+(line 57), `read` (72), `sentgui` (81), `inbox` (89), `sent` (116), `read <index>` (139),
+`claim <index>` (180), `delete <index>` (230), `delall` (260), `delread` (272),
+`sendall <content...>` (299) and bare `""` (348). The 18 command rows cover 15 mappings.
+The `/mail recall` and `/callback` mappings share the same three feature rows: help, default
+message and custom message. Each route offers all three forms. Two free-text mappings each
+serve two rows because a final flag word selects the attachment path (UltiTools-API 6.3.0 Phase 19, maintainer ruling of 2026-10-14; `TrailingFlag`):
 `sendall <content...>` serves `ultimail.mail.broadcast` and `ultimail.mail.broadcast-with-items` (final word
 `items`), and `SendMailCommand`'s `<player> <subject...>` serves `ultimail.sendmail.text` and
 `ultimail.sendmail.attach` (final word `attach`). The Scheduled section carries one row against
@@ -106,9 +106,17 @@ key instead of the removed `mail-expire-days` (`UltiKits/UltiMail#23`).
 
 ## Mail
 
-`MailCommand` — class-level `@CmdExecutor(alias = {"mail", "inbox"}, permission =
-"ultimail.use", description = "mail.command.description")` (a message-catalogue key the framework
-resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` sites, all listed below.
+`MailCommand` registers `mail` and `inbox`. The eleven player-only mappings below require
+`ultimail.use`. Broadcast requires both `ultimail.admin.sendall` on the mapping and
+`ultimail.use` in the handler.
+The twelfth mapping accepts players and console. Its usage appears in the separate recall help.
+
+**Deletion during reward delivery (#114).** The commands check unclaimed items first.
+`/mail delete` returns `mail.delete.claim_first` for those mails. Both `/mail delall` and
+`/mail delread` skip them without counting a failure. For otherwise eligible mail reserved
+for deferred command delivery or rollback, single deletion returns `mail.delete.not_recorded`
+and both batches count the mail as not recorded. A deletion retry through the API uses the
+current command mail from storage so it preserves a completed rollback.
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
@@ -118,33 +126,34 @@ resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` s
 | ultimail.mail.delete | Soft-delete a specific inbox mail by index; refuses if it has unclaimed item attachments. A deletion the storage cannot record is logged (`mail.log.update_failed`), the mail stays, and the player is told `mail.delete.not_recorded` instead of `mail.delete.success` (UltiKits/UltiMail#38); a write that matches no stored row, because another writer removed the mail between the inbox read and the write, is a failure here too (`UltiKits/UltiMail#44`) | command | `/mail delete <index>` | ultimail.use | player | player | brief | MailCommand#delete |
 | ultimail.mail.delete-all | Soft-delete every inbox mail with no unclaimed items, reporting the count deleted; a mail whose deletion the storage cannot record stays and is counted in a second, red `mail.delete.batch_not_recorded` line, and the command carries on with the rest (UltiKits/UltiMail#38); a write that matches no stored row counts as not recorded too (`UltiKits/UltiMail#44`) | command | `/mail delall` | ultimail.use | player | player | brief | MailCommand#deleteAll |
 | ultimail.mail.delete-read | Soft-delete every READ inbox mail with no unclaimed items, reporting the count deleted; a mail whose deletion the storage cannot record stays and is counted in a second, red `mail.delete.batch_not_recorded` line, and the command carries on with the rest (UltiKits/UltiMail#38); a write that matches no stored row counts as not recorded too (`UltiKits/UltiMail#44`) | command | `/mail delread` | ultimail.use | player | player | brief | MailCommand#deleteRead |
-| ultimail.mail.help | Print `/mail` usage, one line per sub-command including `sentgui` (UltiKits/UltiMail#21), each line a `mail.help.*` message-catalogue entry rendered in the viewer's language with the command part coloured and written once; the `sendall` line is shown only to a sender holding `ultimail.admin.sendall` | command | bare `/mail` | ultimail.use | player | player | none | MailCommand#handleHelp |
+| ultimail.mail.help | Print mailbox usage including `sentgui` (UltiKits/UltiMail#21), each line a `mail.help.*` message-catalogue entry rendered in the viewer's language with the command part coloured and written once; the `sendall` line is shown only to a sender holding `ultimail.admin.sendall` | command | bare `/mail` | ultimail.use | player | player | none | MailCommand#handleHelp |
 | ultimail.mail.inbox | List every non-deleted received mail as text, newest first, each line showing read/claim status, subject, and sender | command | `/mail inbox` | ultimail.use | player | player | brief | MailCommand#inbox |
 | ultimail.mail.read-detail | Open a specific inbox mail's full detail view by its listed index: sender, subject, timestamp, content, and (if applicable) claim-hint or already-claimed status; marks the mail read and executes any attached commands that have not run yet, at most once: the executed marker is written before any command runs, and when it cannot be written, including a write that matches no stored row (`UltiKits/UltiMail#44`), none runs and the reader is told `This mail's attached commands could not be recorded as run, so none of them ran. Read the mail again to retry.` (red); a command that throws, or that the server reports as not run (an unknown command, or one whose handler reported failure), is logged at WARNING naming the mail and the command, is not run again, and does not stop the commands after it | command | `/mail read <index>` | ultimail.use | player | player | brief | MailCommand#readByIndex |
 | ultimail.mail.read-gui | Open the paginated inbox GUI (`MailboxGUI`) | command | `/mail read` | ultimail.use | player | player | brief | MailCommand#openInboxGUI |
 | ultimail.mail.sent | List every non-deleted sent mail as text, newest first, each line showing read status (by receiver), subject, and receiver | command | `/mail sent` | ultimail.use | player | player | brief | MailCommand#sent |
 | ultimail.mail.sentbox-gui | Open the paginated sentbox GUI (`SentboxGUI`) | command | `/mail sentgui` | ultimail.use | player | player | brief | MailCommand#openSentboxGUI |
 
+For ordinary mail, `MailService.recordDeletion` returns false and `deleteMail` leaves the inbox
+unchanged if the recipient has unclaimed items. If the sender and recipient are different players,
+the sender can still delete their sent copy.
+For self-sent mail, both copies stay visible until the player claims the items.
+
 ## Recall
 
-`RecallCommand` — class-level `@CmdExecutor(alias = {"recall", "callback"}, permission =
-"ultimail.recall", description = "mail.command.recall.description")` (a message-catalogue key the
-framework resolves in the viewer's language), no class-level `@CmdTarget` (defaults to accepting a plain `CommandSender`). Two
-`@CmdMapping` sites. `sendRecallWithMessage` additionally re-checks `sender.isOp() ||
-hasPermission("ultimail.recall.admin")` by hand inside the method body — a SECOND, stricter gate
-than the class-level `ultimail.recall` permission the framework's own validator already enforced
-before this method runs at all, so a sender holding only `ultimail.recall` (and not OP or
-`ultimail.recall.admin`) is admitted past the framework's check and then refused here. Literal
-`/recall help` reaches `#handleHelp` through the framework's own short-circuit ahead of
-`matchMethod`, with no `@CmdMapping` site of its own — the same mechanism the framework's own
-`FEATURES.md` documents for `/upm help` — and is this section's contribution to the
-`@CmdMapping`-vs-command-row divergence noted above.
+UltiMail leaves `/recall` to UltiEssentials. `MailCommand#recall` maps `recall <message...>`
+under `/mail` (also `/inbox`). `RecallCommand` independently registers only `/callback` with
+`<message...>`. Both accept players and console, require `ultimail.recall` and share the
+same send handler. For `/callback help`, UltiTools 7.1.0 adds a literal `help` to the command tree
+and calls `RecallCommand#handleHelp`. For `/mail recall help`, `MailCommand#recall` recognizes
+`help` as the only message word and shows usage. Sending also requires OP or
+`ultimail.recall.admin`. Online status is captured when the command runs. UUID letter case does not affect
+online checks or recipient deduplication.
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
-| ultimail.recall.help | Print `/recall` usage from the message catalogue (`mail.help.recall.header`, `mail.help.recall.default`, `mail.help.recall.custom`; UltiKits/UltiMail#22) | command | literal `/recall help` (bare `/recall` reaches `sendRecall` instead, see below) | ultimail.recall | both | admin | none | RecallCommand#handleHelp |
-| ultimail.recall.send-custom | Send a custom recall message (in-game mail, and real email if `email.enabled`) to every known offline registered player, skipping online players; requires OP or `ultimail.recall.admin` in addition to the class-level `ultimail.recall` permission. Registered-player discovery tries `UltiLogin`'s `AccountData` via reflection first, falls back to distinct mail receivers, then adds every offline player who has played before. The custom message replaces the recall mail's CONTENT only — the in-game subject always comes from the `recall.subject` text and the real-email subject from `email.recall-subject`, exactly as 6.x did (`UltiKits/UltiMail#75` UAT b2) | command | `/recall <message...>` (the rest of the line, any number of words) | ultimail.recall | both | admin | detailed | RecallCommand#sendRecallWithMessage |
-| ultimail.recall.send-default | Send the configured default recall message (same delivery and permission rules as the custom-message form) | command | `/recall` | ultimail.recall | both | admin | brief | RecallCommand#sendRecall |
+| ultimail.recall.help | Print usage for the requested route (`/mail recall` or `/callback`) from the message catalogue (`mail.help.recall.header`, `mail.help.recall.default`, `mail.help.recall.custom`; UltiKits/UltiMail#22) | command | `/mail recall help` or `/callback help` | ultimail.recall | both | admin | none | RecallCommand#showRecallHelp |
+| ultimail.recall.send-custom | Send a custom recall message (in-game mail, and real email if `email.enabled`) to every known offline registered player, skipping online players; requires OP or `ultimail.recall.admin` in addition to the `ultimail.recall` permission. Registered-player discovery tries `UltiLogin`'s `AccountData` via reflection first, falls back to distinct mail receivers, then adds every offline player who has played before. The custom message replaces the recall mail's CONTENT only — the in-game subject always comes from the `recall.subject` text and the real-email subject from `email.recall-subject`, exactly as 6.x did (`UltiKits/UltiMail#75` UAT b2) | command | `/mail recall <message...>` or `/callback <message...>` (the rest of the line, any number of words) | ultimail.recall | both | admin | detailed | RecallCommand#sendRecallWithMessage |
+| ultimail.recall.send-default | Send the configured default recall message (same delivery and permission rules as the custom-message form) | command | `/mail recall` or `/callback` | ultimail.recall | both | admin | brief | RecallCommand#sendRecallWithMessage |
 
 ## Send Mail
 
@@ -160,9 +169,17 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 ## Notifications and Integration
 
-`MailNotifyListener` — the module's one `@EventListener`-annotated class, confirmed by the
-reconciliation table's own count (1); the attachment GUI's inventory handling is 7.x framework
-page behaviour now, not a module listener. `UltiMailGameMailService` is this module's
+The reconciliation command above (`find | xargs | wc -l`) counts three `@EventListener` classes
+and three `@EventHandler` methods. `MailNotifyListener` checks for unread mail when a player joins.
+`AttachmentSelectorQuitListener` settles the player's open attachment selector during the quit event
+so unconfirmed items can be returned before the player is saved.
+`MailCommandListener` waits for Paper's `ServerTickEndEvent` on the tick after a mailbox click.
+Paper processes connections before this event. If Paper reports the reader disconnected at tick end, neither
+console nor player commands run and a successful marker reset allows a retry after reconnecting (#108).
+If the channel closes after Paper checks the connection, the tick-end reader check may still
+report a connected player. In that case the commands can run and the marker stays set.
+
+`UltiMailGameMailService` is this module's
 `GameMailService` implementation, a framework-defined pluggable cross-module API — reachable by
 any other module or the framework holding a `GameMailService` reference, not only through this
 module's own commands.
@@ -180,7 +197,7 @@ All three classes below are excluded from this module's JaCoCo `check` gate.
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
 | ultimail.gui.attachment-selector | 45-slot content area for selecting mail attachments plus a confirm/cancel toolbar. A placement beyond `max-items` is refused AT PLACEMENT TIME by the page's transfer policy with the `mail.gui.selector.limit` notice (yellow), so the excess stack never leaves the player's inventory; taking items back out is never capped. Confirming while the container still holds more than `max-items` (items placed before the cap changed) returns the excess to the player and truncates the selection; cancelling or closing without confirming returns every placed item. The content area IS the record of what the page still owes the player: the items stay IN the container until the framework settles the screen (COMMIT) on a tick after the close, and that settlement hands back whatever the container still holds — the page keeps one-way guards that an ending already settled (`confirmed`, `quitSettled`) purely so later callbacks do nothing, while WHAT a settlement hands back is decided solely by what the container still holds — amounts are never re-derived from a parallel ledger. The same settlement runs from the quit event (`AttachmentSelectorQuitListener` settling through `AttachmentSelectorPage.settleOnQuit`, at MONITOR priority inside Paper's `closeContainer → PlayerQuitEvent → save(player)` sequence), so quitting with the screen open returns the items into the inventory the server is about to write; a later close callback after a quit settlement or a confirm is a no-op. If the confirm callback fails, the kept items are handed back before the failure propagates. Whatever the player's inventory no longer has room for is dropped at their feet rather than destroyed | gui | opened by `ultimail.mail.broadcast-with-items` or `ultimail.sendmail.attach` (admin branch) | n/a | n/a | player | detailed | AttachmentSelectorPage#settle, AttachmentSelectorPage#onGuiClose, AttachmentSelectorQuitListener#onPlayerQuit |
-| ultimail.gui.mailbox | Paginated inbox: one icon per mail (book if read, writable book if unread), lore shows sender/time/content preview and claim state; clicking marks read, executes attached commands that have not run yet (at most once, as `ultimail.mail.read-detail` describes, except that from this GUI the commands run on the next server tick, after the click has been handled, in their written order, because the click is an inventory click handler and an attached command can open or close an inventory, `UltiKits/UltiMail#43`; the executed marker is still written inside the click, before anything is scheduled; a reader who has logged off before that tick gets no command run and the marker cleared again, with a console WARNING, so the commands run the next time the mail is read, `UltiKits/UltiMail#76`), and claims items if space allows — the claim happens in the click, so it now comes before the attached commands, which run one tick later — a claim the storage cannot record is answered with `Your claim could not be recorded, so nothing was given. Please try again.` and nothing is given | gui | `ultimail.mail.read-gui` | n/a | n/a | player | detailed | MailboxGUI#handleMailClick |
+| ultimail.gui.mailbox | Paginated inbox: one icon per mail (book if read, writable book if unread), lore shows sender/time/content preview and claim state; clicking marks read, executes attached commands that have not run yet (at most once, as `ultimail.mail.read-detail` describes, except that from this GUI the commands run on the next server tick, after the click has been handled, in their written order, because the click is an inventory click handler and an attached command can open or close an inventory, `UltiKits/UltiMail#43`; if expiry is rechecking the mail and the click cannot reserve it, the reader sees `mail.commands.not_recorded` and can read it again to retry. Otherwise the executed marker is written inside the click before scheduling; if Paper reports the clicking session disconnected at dispatch, even when the same account reconnects, no command runs. Only the executed marker is reset, preserving changes by external writers such as deletion. After a confirmed reset, the WARNING reports a receiver deletion or, for mail still in the inbox, a retry on the next read. A failed reset logs an ERROR without promising a retry. If the confirmation read fails, the ERROR says the reset could not be confirmed, `UltiKits/UltiMail#78`), and claims items if space allows — the claim happens in the click, so it now comes before the attached commands, which run one tick later — a claim the storage cannot record is answered with `Your claim could not be recorded, so nothing was given. Please try again.` and nothing is given | gui | `ultimail.mail.read-gui` | n/a | n/a | player | detailed | MailboxGUI#handleMailClick |
 | ultimail.gui.sentbox | Paginated sentbox: one icon per sent mail (map if read by receiver, paper if unread), lore shows receiver/time/content preview and claim state; read-only — clicking only redisplays the content in chat, no state changes | gui | `ultimail.mail.sentbox-gui` | n/a | n/a | player | brief | SentboxGUI#createMailIcon |
 
 ## Lifecycle Hooks
@@ -217,7 +234,7 @@ re-initialises, in place, the same `MailConfig` instance the container injected 
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
-| ultimail.expiry.purge | Opt-in asynchronous full-table expiry scan, first after 1200 ticks and every 1200 ticks thereafter. A row is permanently removed from both boxes only when read, its positive sent_time is at least expiry.retention-days full 24-hour days old, and it has no unclaimed items or unexecuted commands (the existing recorded-attempt marker counts as executed). Unread mail, future/invalid timestamps and pending value are retained; no attachment is returned or executed. Disabled by default; reads the current retention each pass, so reload takes effect next pass. A failed scan is logged and retried next pass; each failed deletion is logged with its mail id and the pass continues. Until physically removed, mail remains visible; an already-open GUI may still display its old text. JSON durability follows the framework's cache-flush contract | scheduled | set expiry.retention-days to 1-365 in config/mail.yml and reload; wait for the scheduled pass | n/a | n/a | admin | detailed | MailExpiryService#purgeExpiredMail |
+| ultimail.expiry.purge | Opt-in asynchronous full-table expiry scan, first after 1200 ticks and every 1200 ticks thereafter. A row is permanently removed from both boxes only when read, its positive sent_time is at least expiry.retention-days full 24-hour days old, and it has no unclaimed items or unexecuted commands (a deferred command marker counts only after delivery or rollback finishes; expiry rechecks command mail against storage before deletion, #114). Unread mail, future/invalid timestamps and pending value are retained; no attachment is returned or executed. Disabled by default; reads the current retention each pass, so reload takes effect next pass. A failed scan is logged and retried next pass; each failed deletion is logged with its mail id and the pass continues. Until physically removed, mail remains visible; an already-open GUI may still display its old text. JSON durability follows the framework's cache-flush contract | scheduled | set expiry.retention-days to 1-365 in config/mail.yml and reload; wait for the scheduled pass | n/a | n/a | admin | detailed | MailExpiryService#purgeExpiredMail |
 
 ## Data persistence
 
@@ -256,7 +273,7 @@ text the message catalogue already supplies (`mail.notify.new_mail`, `mail.sent.
 | ultimail.config.mail.email.recall-content | Real-email recall body template; `{SERVER}`/`{PLAYER}`/`{SENDER}` placeholders | config | `config/mail.yml: email.recall-content (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.email_content` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | none | MailConfig#getRecallEmailContent, RecallCommand#sendRealEmail |
 | ultimail.config.mail.email.recall-subject | Real-email recall subject template; `{SERVER}` placeholder | config | `config/mail.yml: email.recall-subject (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.email_subject` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | none | MailConfig#getRecallEmailSubject, RecallCommand#sendRealEmail |
 | ultimail.config.mail.email.smtp-from-email | Sender address stamped on the recall email | config | `config/mail.yml: email.smtp-from-email (default: "noreply@example.com")` | n/a | n/a | admin | brief | RecallCommand#sendRealEmail |
-| ultimail.config.mail.email.smtp-host | SMTP server host used only by `/recall`'s optional real-email path (independent of the framework's own `email.smtp.*` block) | config | `config/mail.yml: email.smtp-host (default: "smtp.example.com")` | n/a | n/a | admin | brief | RecallCommand#sendRealEmail |
+| ultimail.config.mail.email.smtp-host | SMTP server host used only by `/mail recall`'s optional real-email path (independent of the framework's own `email.smtp.*` block) | config | `config/mail.yml: email.smtp-host (default: "smtp.example.com")` | n/a | n/a | admin | brief | RecallCommand#sendRealEmail |
 | ultimail.config.mail.email.smtp-password | SMTP authentication password for the recall email path | config | `config/mail.yml: email.smtp-password (default: "")` | n/a | n/a | admin | brief | RecallCommand#sendRealEmail |
 | ultimail.config.mail.email.smtp-port | SMTP port for the recall email path | config | `config/mail.yml: email.smtp-port (default: 587)` | n/a | n/a | admin | none | RecallCommand#sendRealEmail |
 | ultimail.config.mail.email.smtp-ssl | Use SSL for the recall email path's SMTP connection | config | `config/mail.yml: email.smtp-ssl (default: false)` | n/a | n/a | admin | none | RecallCommand#sendRealEmail |
@@ -269,7 +286,7 @@ text the message catalogue already supplies (`mail.notify.new_mail`, `mail.sent.
 | ultimail.config.mail.messages.mail-received | Chat message shown to an ONLINE receiver the instant a mail arrives; `{SENDER}` substituted. This file's only `messages.*` key: its two former siblings, `messages.new-mail` and `messages.mail-sent`, were never read and were removed by UltiKits/UltiMail#23 | config | `config/mail.yml: messages.mail-received (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.notify.received` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | brief | MailConfig#getMailReceivedMessage, MailService#notifyReceiver |
 | ultimail.config.mail.notify-delay | Delay, in seconds, before the join notification fires, letting other join-time plugins finish first | config | `config/mail.yml: notify-delay (default: 3)` | n/a | n/a | admin | none | MailNotifyListener#onPlayerJoin |
 | ultimail.config.mail.notify-on-join | Whether an unread-mail notification is sent on join at all | config | `config/mail.yml: notify-on-join (default: true)` | n/a | n/a | admin | brief | MailNotifyListener#onPlayerJoin |
-| ultimail.config.mail.recall.content | In-game recall mail body template; `{SERVER}`/`{SENDER}` placeholders (overridden entirely if `/recall <message>`'s custom message argument is supplied) | config | `config/mail.yml: recall.content (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.content` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | brief | MailConfig#getRecallContent, RecallCommand#sendGameMail |
+| ultimail.config.mail.recall.content | In-game recall mail body template; `{SERVER}`/`{SENDER}` placeholders (overridden entirely if `/mail recall <message>`'s custom message argument is supplied) | config | `config/mail.yml: recall.content (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.content` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | brief | MailConfig#getRecallContent, RecallCommand#sendGameMail |
 | ultimail.config.mail.recall.server-name | Server display name substituted into recall mail/email subject and content, and used as the in-game mail's sender name — NOT shown in the admin's own recall-summary lines, which contain only fixed text and numeric counts and never read this key | config | `config/mail.yml: recall.server-name (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.server_name` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | brief | MailConfig#getServerName, RecallCommand#sendGameMail, RecallCommand#sendRealEmail |
 | ultimail.config.mail.recall.subject | In-game recall mail subject template; `{SERVER}` placeholder | config | `config/mail.yml: recall.subject (default: the shipped Chinese marker text — a value still equal to it is built-in text and renders from `mail.recall.subject` in the viewer's language; an edited value is used verbatim with `&` codes and the placeholders, see `ultimail.lifecycle.config-text-language`)` | n/a | n/a | admin | brief | MailConfig#getRecallSubject, RecallCommand#sendGameMail |
 | ultimail.config.mail.send-cooldown | Minimum seconds between a player's own `/sendmail`/mail-sending actions | config | `config/mail.yml: send-cooldown (default: 10)` | n/a | n/a | admin | brief | MailService#isOnCooldown |

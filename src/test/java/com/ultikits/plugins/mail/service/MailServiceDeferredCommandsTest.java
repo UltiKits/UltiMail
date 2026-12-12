@@ -6,6 +6,7 @@ import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.Query;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
 import org.bukkit.Bukkit;
@@ -24,6 +25,7 @@ import org.mockito.MockedStatic;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +33,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -52,6 +56,7 @@ import static org.mockito.Mockito.when;
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class MailServiceDeferredCommandsTest {
 
+    private UltiToolsPlugin plugin;
     private MailService service;
     private DataOperator<MailData> operator;
     private PluginLogger logger;
@@ -65,14 +70,14 @@ class MailServiceDeferredCommandsTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() throws Exception {
-        UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+        plugin = TestHelper.mockUltiToolsPlugin();
         logger = plugin.getLogger();
         operator = mock(DataOperator.class);
         when(plugin.getDataOperator(MailData.class)).thenReturn(operator);
         when(operator.updateCounted(any(MailData.class))).thenReturn(1);
         reader = mock(Player.class);
         when(reader.getName()).thenReturn("Reader");
-        when(reader.isOnline()).thenReturn(true);
+        when(reader.isConnected()).thenReturn(true);
         scheduler = mock(BukkitScheduler.class);
         console = mock(ConsoleCommandSender.class);
         bukkit = mockStatic(Bukkit.class);
@@ -107,7 +112,119 @@ class MailServiceDeferredCommandsTest {
     /** The task the service deferred through the injected 7.x scheduler, or a failure if it deferred none. */
     private Runnable scheduledTask() {
         org.assertj.core.api.Assertions.assertThat(deferred).as("deferred tasks").hasSize(1);
-        return deferred.remove(0);
+        Runnable globalTask = deferred.removeFirst();
+        return () -> {
+            globalTask.run();
+            service.dispatchPendingCommands();
+        };
+    }
+
+    @Test
+    void disconnectProcessedAfterGlobalTaskPreventsBothCommands() {
+        MailData mail = mailWith("[\"console:reward %player%\",\"reward\"]");
+        when(reader.isOnline()).thenReturn(true);
+        when(reader.isConnected()).thenReturn(true);
+        when(operator.getById(mail.getId())).thenReturn(mailWith("[]"));
+        service.executeMailCommandsDeferred(reader, mail);
+
+        deferred.removeFirst().run();
+        verify(reader, never()).performCommand(anyString());
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertThat(mail.isCommandsExecuted()).isTrue();
+
+        // Paper processes the closed connection between the global task and tick end.
+        when(reader.isOnline()).thenReturn(false);
+        when(reader.isConnected()).thenReturn(false);
+        service.dispatchPendingCommands();
+        verify(reader, never()).performCommand(anyString());
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertThat(mail.isCommandsExecuted()).isFalse();
+    }
+
+    @Test
+    void laterDeletionSurvivesRollback() {
+        MailData mail = mailWith("[\"reward\"]");
+        MailData stored = mailWith(mail.getCommands());
+        when(operator.updateCounted(mail)).thenAnswer(inv -> {
+            stored.setDeletedByReceiver(mail.isDeletedByReceiver());
+            stored.setCommandsExecuted(mail.isCommandsExecuted());
+            return 1;
+        });
+        doAnswer(inv -> {
+            stored.setCommandsExecuted(false);
+            return null;
+        }).when(operator).update("commands_executed", false, mail.getId());
+        when(operator.getById(mail.getId())).thenReturn(stored);
+
+        service.executeMailCommandsDeferred(reader, mail);
+        stored.setDeletedByReceiver(true);
+        when(reader.isConnected()).thenReturn(false);
+        scheduledTask().run();
+
+        assertThat(stored.isDeletedByReceiver()).as("later deletion survives rollback").isTrue();
+        assertThat(stored.isCommandsExecuted()).isFalse();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+        verify(logger).warn(contains("mail.log.commands_mail_deleted"));
+    }
+
+    @Test
+    void replacementSessionDoesNotReceiveCommands() {
+        MailData mail = mailWith("[\"console:reward %player%\",\"reward\"]");
+        when(operator.getById(mail.getId())).thenReturn(mailWith(mail.getCommands()));
+        service.executeMailCommandsDeferred(reader, mail);
+        // Paper still finds the UUID online, but the clicking connection is gone.
+        when(reader.isOnline()).thenReturn(true);
+        when(reader.isConnected()).thenReturn(false);
+        scheduledTask().run();
+
+        verify(reader, never()).performCommand(anyString());
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertThat(mail.isCommandsExecuted()).isFalse();
+    }
+
+    @Test
+    void failedReadBackLeavesRollbackUnconfirmed() {
+        MailData mail = mailWith("[\"reward\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        MailData stored = mailWith(mail.getCommands());
+        stored.setCommandsExecuted(mail.isCommandsExecuted());
+        doAnswer(inv -> {
+            stored.setCommandsExecuted(inv.getArgument(1));
+            return null;
+        }).when(operator).update("commands_executed", false, mail.getId());
+        when(operator.getById(mail.getId())).thenThrow(new DataAccessException("read failed"));
+        when(reader.isConnected()).thenReturn(false);
+
+        scheduledTask().run();
+
+        assertThat(stored.isCommandsExecuted()).isFalse();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+        verify(logger, never()).error(contains("mail.log.commands_rollback_failed"));
+        verify(logger).error(contains("mail.log.commands_rollback_unconfirmed"));
+    }
+
+    @Test
+    void failedRollbackDoesNotPromiseRetry() {
+        MailData mail = mailWith("[\"reward\"]");
+        MailData stored = mailWith(mail.getCommands());
+        when(operator.updateCounted(mail)).thenAnswer(inv -> {
+            stored.setCommandsExecuted(mail.isCommandsExecuted());
+            return 1;
+        });
+        when(operator.getById(mail.getId())).thenReturn(stored);
+        service.executeMailCommandsDeferred(reader, mail);
+        when(reader.isConnected()).thenReturn(false);
+        when(reader.isOnline()).thenReturn(false);
+        // The original rollback used the full-row write after recording the marker.
+        doThrow(new DataAccessException("write failed")).when(operator).updateCounted(mail);
+        doThrow(new DataAccessException("write failed")).when(operator)
+                .update("commands_executed", false, mail.getId());
+        scheduledTask().run();
+
+        assertThat(stored.isCommandsExecuted()).as("failed rollback keeps the stored marker").isTrue();
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
+        verify(logger).error(contains("mail.log.commands_rollback_failed"));
+        verify(operator).update("commands_executed", false, mail.getId());
     }
 
     @Test
@@ -214,13 +331,18 @@ class MailServiceDeferredCommandsTest {
             storedFlags.add(((MailData) inv.getArgument(0)).isCommandsExecuted());
             return 1;
         });
+        doAnswer(inv -> {
+            storedFlags.add(inv.getArgument(1));
+            return null;
+        }).when(operator).update("commands_executed", false, "mail-1");
+        when(operator.getById("mail-1")).thenReturn(mailWith("[]"));
         MailData mail = mailWith("[\"console:reward %player%\",\"give %player% diamond 1\"]");
 
         service.executeMailCommandsDeferred(reader, mail);
         assertThat(storedFlags).as("the marker is written before the task").containsExactly(true);
 
         // The reader logs off before the next tick; the global lane still runs the task.
-        when(reader.isOnline()).thenReturn(false);
+        when(reader.isConnected()).thenReturn(false);
         scheduledTask().run();
 
         bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
@@ -230,7 +352,7 @@ class MailServiceDeferredCommandsTest {
         verify(logger).warn(contains("mail.log.commands_reader_offline"));
 
         // The reader comes back and opens the mail again: the commands run, once.
-        when(reader.isOnline()).thenReturn(true);
+        when(reader.isConnected()).thenReturn(true);
         service.executeMailCommandsDeferred(reader, mail);
         scheduledTask().run();
 
@@ -264,13 +386,13 @@ class MailServiceDeferredCommandsTest {
     void offlineRollbackWriteFailureIsLogged() {
         MailData mail = mailWith("[\"give %player% diamond 1\"]");
         service.executeMailCommandsDeferred(reader, mail);
-        when(operator.updateCounted(any(MailData.class))).thenReturn(0);
-        when(reader.isOnline()).thenReturn(false);
+        when(reader.isConnected()).thenReturn(false);
 
         scheduledTask().run();
 
+        verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
         verify(reader, never()).performCommand(anyString());
-        verify(logger).error(contains("mail.log.commands_failed"));
+        verify(logger).error(contains("mail.log.commands_rollback_failed"));
     }
 
     @Test
@@ -279,6 +401,7 @@ class MailServiceDeferredCommandsTest {
         java.util.function.Consumer<Runnable> refusing = task -> {
             throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
         };
+        when(operator.getById("mail-1")).thenReturn(mailWith("[]"));
         testScheduler.entityOverride = refusing;
         testScheduler.globalOverride = refusing;
         MailData mail = mailWith("[\"give %player% diamond 1\"]");
@@ -288,7 +411,8 @@ class MailServiceDeferredCommandsTest {
         assertThat(mail.isCommandsExecuted()).as("a later read must be able to run the commands").isFalse();
         verify(logger).error(contains("mail.log.commands_failed"));
         verify(reader, never()).performCommand(anyString());
-        verify(operator, times(2)).updateCounted(mail);
+        verify(operator).updateCounted(mail);
+        verify(operator).update("commands_executed", false, mail.getId());
     }
 
     @Test
@@ -317,5 +441,173 @@ class MailServiceDeferredCommandsTest {
 
         verify(reader).performCommand("give Reader diamond 1");
         assertThat(deferred).isEmpty();
+    }
+
+    private MailExpiryService expiry() throws Exception {
+        MailConfig config = new MailConfig();
+        config.setExpiryRetentionDays(1);
+        MailExpiryService expiry = new MailExpiryService(plugin, config, java.time.Clock.systemUTC());
+        TestHelper.injectField(expiry, "mailService", service);
+        return expiry;
+    }
+
+    private MailData oldReward() {
+        MailData mail = mailWith("[\"reward\"]");
+        mail.setSentTime(1);
+        mail.setRead(true);
+        return mail;
+    }
+
+    @Test
+    void expiryDuringRollback() throws Exception {
+        MailData mail = oldReward();
+        MailData snapshot = oldReward();
+        snapshot.setCommandsExecuted(true);
+        when(operator.getAll()).thenReturn(List.of(snapshot));
+        when(operator.getById(mail.getId())).thenReturn(snapshot);
+        service.executeMailCommandsDeferred(reader, mail);
+        assertThat(mail.isCommandsExecuted()).isTrue();
+        when(reader.isConnected()).thenReturn(false);
+        expiry().purgeExpiredMail();
+        verify(operator, never()).getById(mail.getId());
+        when(operator.getById(mail.getId())).thenReturn(oldReward());
+        scheduledTask().run();
+
+        verify(operator, never()).delById(mail.getId());
+        assertThat(mail.isCommandsExecuted()).isFalse();
+
+        when(reader.isConnected()).thenReturn(true);
+        service.executeMailCommandsDeferred(reader, mail);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+        when(operator.getById(mail.getId())).thenReturn(mail);
+        expiry().purgeExpiredMail();
+        verify(operator).delById(mail.getId());
+    }
+
+    @Test
+    void expiryAfterSnapshot() throws Exception {
+        MailData mail = oldReward();
+        service.executeMailCommandsDeferred(reader, mail);
+        when(reader.isConnected()).thenReturn(false);
+        when(operator.getById(mail.getId())).thenReturn(oldReward());
+        when(operator.getAll()).thenAnswer(inv -> {
+            MailData snapshot = oldReward();
+            snapshot.setCommandsExecuted(mail.isCommandsExecuted());
+            scheduledTask().run();
+            return List.of(snapshot);
+        });
+        expiry().purgeExpiredMail();
+        assertThat(mail.isCommandsExecuted()).isFalse();
+        verify(operator, never()).delById(mail.getId());
+    }
+
+    @Test
+    void retryDuringExpiryRefreshTellsReaderToTryAgain() throws Exception {
+        MailData snapshot = oldReward();
+        snapshot.setCommandsExecuted(true);
+        MailData rolledBack = oldReward();
+        when(operator.getAll()).thenReturn(List.of(snapshot));
+        when(operator.getById(snapshot.getId())).thenAnswer(inv -> {
+            // A fresh mailbox click arrives while expiry checks its stale snapshot.
+            service.executeMailCommandsDeferred(reader, rolledBack);
+            return rolledBack;
+        });
+
+        expiry().purgeExpiredMail();
+
+        verify(reader).sendMessage(contains("[mail.commands.not_recorded]"));
+        assertThat(deferred).isEmpty();
+        verify(operator, never()).delById(snapshot.getId());
+        service.executeMailCommandsDeferred(reader, rolledBack);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void senderRetryPreservesRolledBackReward() {
+        UUID sender = UUID.randomUUID();
+        MailData stored = oldReward();
+        stored.setSenderUuid(sender.toString());
+        stored.setReceiverUuid(UUID.randomUUID().toString());
+        when(operator.getById(stored.getId())).thenReturn(stored);
+        when(operator.updateCounted(any(MailData.class))).thenAnswer(inv -> {
+            MailData row = inv.getArgument(0);
+            stored.setCommandsExecuted(row.isCommandsExecuted());
+            stored.setDeletedBySender(row.isDeletedBySender());
+            return 1;
+        });
+        doAnswer(inv -> {
+            stored.setCommandsExecuted(false);
+            return null;
+        }).when(operator).update("commands_executed", false, stored.getId());
+
+        service.executeMailCommandsDeferred(reader, oldReward());
+        MailData copy = oldReward();
+        copy.setSenderUuid(stored.getSenderUuid());
+        copy.setReceiverUuid(stored.getReceiverUuid());
+        copy.setCommandsExecuted(stored.isCommandsExecuted());
+        Query<MailData> query = mock(Query.class, RETURNS_SELF);
+        when(operator.query()).thenReturn(query);
+        when(query.list()).thenReturn(List.of(copy));
+        MailData sent = service.getSentMails(sender).getFirst();
+        assertThat(sent.isCommandsExecuted()).isTrue();
+        assertThat(service.recordDeletion(sent, sender)).isFalse();
+
+        when(reader.isConnected()).thenReturn(false);
+        scheduledTask().run();
+        assertThat(stored.isCommandsExecuted()).isFalse();
+        assertThat(service.recordDeletion(sent, sender)).isTrue();
+        assertThat(sent.isDeletedBySender()).isTrue();
+        assertThat(sent.isCommandsExecuted()).isFalse();
+        assertThat(stored.isDeletedBySender()).isTrue();
+        assertThat(stored.isCommandsExecuted()).isFalse();
+
+        when(reader.isConnected()).thenReturn(true);
+        service.executeMailCommandsDeferred(reader, stored);
+        scheduledTask().run();
+        verify(reader).performCommand("reward");
+    }
+
+    @Test
+    void failedRefreshDoesNotWriteTheStaleCopy() {
+        UUID sender = UUID.randomUUID();
+        MailData mail = oldReward();
+        mail.setSenderUuid(sender.toString());
+        mail.setReceiverUuid(UUID.randomUUID().toString());
+        when(operator.getById(mail.getId())).thenReturn(null)
+                .thenThrow(new DataAccessException("read failed")).thenReturn(mail);
+
+        assertThat(service.recordDeletion(mail, sender)).isFalse();
+        assertThat(service.recordDeletion(mail, sender)).isFalse();
+        assertThat(mail.isDeletedBySender()).isFalse();
+        verify(operator, never()).updateCounted(any(MailData.class));
+        assertThat(service.recordDeletion(mail, sender)).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deletionsDuringDelivery() {
+        UUID receiver = UUID.randomUUID();
+        MailData copy = oldReward();
+        copy.setSenderUuid("system");
+        copy.setReceiverUuid(receiver.toString());
+        copy.setCommandsExecuted(true);
+        Query<MailData> query = mock(Query.class, RETURNS_SELF);
+        when(operator.query()).thenReturn(query);
+        when(query.list()).thenReturn(List.of(copy));
+
+        service.executeMailCommandsDeferred(reader, oldReward());
+        assertThat(service.recordDeletion(copy, receiver)).isFalse();
+        assertThat(service.deleteAllFromInbox(receiver).getNotRecorded()).isOne();
+        assertThat(service.deleteReadFromInbox(receiver).getNotRecorded()).isOne();
+        copy.setDeletedBySender(true);
+        service.deleteMail(copy, receiver);
+        assertThat(copy.isDeletedByReceiver()).isFalse();
+        verify(operator, never()).delById(copy.getId());
+        scheduledTask().run();
+        when(operator.getById(copy.getId())).thenReturn(copy);
+        assertThat(service.recordDeletion(copy, receiver)).isTrue();
     }
 }
