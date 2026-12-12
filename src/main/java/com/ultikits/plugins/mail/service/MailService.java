@@ -655,16 +655,9 @@ public class MailService {
      * already stored — the reward commands would then be recorded as run and never replayed
      * (75 review P2-1). On the global context the tick arrives whatever the reader did.
      * <p>
-     * <b>A reader who logged off before that tick gets nothing run and the marker cleared again</b>
-     * (UltiKits/UltiMail#76). Before, the task ran the commands anyway: a {@code console:} command
-     * naming the reader usually found no player, a player command did nothing, and the stored marker
-     * kept the mail from ever running them again. Now the task checks {@link Player#isOnline()} first;
-     * for a reader who is gone it runs no command, clears the marker in memory and in storage, and logs
-     * a warning, so the commands run the next time the mail is read. Running them in the click itself
-     * instead is not possible: that is the {@code InventoryClickEvent} #43 moved them out of. Nothing
-     * runs twice: the task either runs every command or none, and a reader who is offline cannot read
-     * the mail again before the marker is cleared. If the clearing write fails the stored marker stays
-     * set and the logged error is the only trace (the commands are then lost, as they were before).
+     * Dispatch requires the original connection, even if the same account has rejoined.
+     * On disconnect, clear only the executed marker so later edits survive (UltiMail#78).
+     * A failed rollback is logged without promising a retry.
      * <p>
      * 与 {@link #executeMailCommands} 相同，但命令本身推迟到下一个服务器 tick 执行，供在背包点击处理中调用。
      *
@@ -677,33 +670,40 @@ public class MailService {
             return;
         }
         try {
-            scheduler.global().run(() -> dispatchIfStillOnline(player, mail, commands));
+            scheduler.global().run(() -> dispatchIfStillConnected(player, mail, commands));
         } catch (RuntimeException e) {
-            mail.setCommandsExecuted(false);
-            // Best effort: if this reset write fails too, the stored flag stays set and the line logged below
-            // is the only trace.
-            writeFailure(mail);
+            clearCommandMarker(mail);
             logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
         }
     }
 
-    /**
-     * The deferred task: runs the commands when the reader is still online, otherwise clears the
-     * executed marker again so the next read runs them (UltiKits/UltiMail#76).
-     */
-    private void dispatchIfStillOnline(Player player, MailData mail, List<String> commands) {
-        if (player.isOnline()) {
+    private void dispatchIfStillConnected(Player player, MailData mail, List<String> commands) {
+        if (player.isConnected()) {
             dispatchCommands(player, mail, commands);
-            return;
+        } else if (clearCommandMarker(mail)) {
+            logWarn("mail.log.commands_reader_offline",
+                Arg.string("player", String.valueOf(player.getName())),
+                Arg.string("mail", String.valueOf(mail.getId())));
         }
-        mail.setCommandsExecuted(false);
-        logWarn("mail.log.commands_reader_offline",
-            Arg.string("player", String.valueOf(player.getName())),
-            Arg.string("mail", String.valueOf(mail.getId())));
-        String failure = writeFailure(mail);
-        if (failure != null) {
-            logError("mail.log.commands_failed", Arg.string("error", failure));
+    }
+
+    private boolean clearCommandMarker(MailData mail) {
+        String failure;
+        try {
+            dataOperator.update("commands_executed", false, mail.getId());
+            // The single-column update returns no row count, even when the row is gone.
+            MailData stored = dataOperator.getById(mail.getId());
+            if (stored != null && !stored.isCommandsExecuted()) {
+                mail.setCommandsExecuted(false);
+                return true;
+            }
+            failure = stored == null ? "mail no longer exists" : "marker still set";
+        } catch (DataAccessException e) {
+            failure = String.valueOf(e.getMessage());
         }
+        logError("mail.log.commands_rollback_failed",
+            Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", failure));
+        return false;
     }
 
     /**

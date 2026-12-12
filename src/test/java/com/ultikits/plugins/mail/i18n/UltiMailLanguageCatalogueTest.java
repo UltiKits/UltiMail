@@ -143,7 +143,7 @@ class UltiMailLanguageCatalogueTest {
                     "MailService#logError/#logWarn render the storage and dispatch failure literals "
                             + "at their call sites",
                     "mail.log.claim_failed", "mail.log.command_failed", "mail.log.command_rejected",
-                    "mail.log.commands_failed", "mail.log.commands_reader_offline", "mail.log.deserialize_failed", "mail.log.mark_read_failed",
+                    "mail.log.commands_failed", "mail.log.commands_reader_offline", "mail.log.commands_rollback_failed", "mail.log.deserialize_failed", "mail.log.mark_read_failed",
                     "mail.log.serialize_failed", "mail.log.update_failed")
     ));
 

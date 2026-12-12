@@ -129,7 +129,14 @@ class MailLanguageAndTimingTest {
     @DisplayName("a reader who logged off before the deferred tick gets no command run and the executed marker cleared, in memory and in storage (UltiMail#76 on the real scheduler)")
     void deferredCommandsAreRolledBackWhenTheReaderQuits(ServerMock server) {
         TestTime time = new TestTime(server);
-        PlayerMock reader = server.addPlayer("RewardedReader");
+        PlayerMock reader = new PlayerMock(server, "RewardedReader") {
+            // MockBukkit does not implement isConnected(). This fixture has one session.
+            @Override
+            public boolean isConnected() {
+                return isOnline();
+            }
+        };
+        server.addPlayer(reader);
         var fixture = (org.bukkit.plugin.java.JavaPlugin) server.getPluginManager().getPlugin("UltiTools");
         reader.addAttachment(fixture, "ultimail.use", true);
         drain(reader);
