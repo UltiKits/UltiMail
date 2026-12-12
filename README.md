@@ -265,14 +265,8 @@ mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ### 群发邮件
 
 ```java
-// 向所有玩家群发（异步执行）
-mailService.sendToAll(
-    senderPlayer,
-    "系统公告",
-    "服务器将于今晚维护",
-    null,   // 附件
-    null    // 命令
-);
+// Broadcast asynchronously to all other players without attachments.
+mailService.sendToAll(senderPlayer, "服务器将于今晚维护", null);
 ```
 
 ### 查询邮件
