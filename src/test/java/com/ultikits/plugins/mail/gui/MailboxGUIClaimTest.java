@@ -201,6 +201,7 @@ class MailboxGUIClaimTest {
         page.handleMailClick(mail);
         page.handleMailClick(mail);
 
+        service.dispatchPendingCommands();
         assertThat(ran).containsExactly("give commandreader diamond 1");
         assertThat(mail.isCommandsExecuted()).isTrue();
     }
@@ -213,6 +214,7 @@ class MailboxGUIClaimTest {
         final List<String> ran = new ArrayList<>();
         final List<Boolean> ranInsideClick = new ArrayList<>();
         final boolean[] insideClick = {false};
+        final MailService service;
         final MailboxGUI page;
 
         @SuppressWarnings("unchecked")
@@ -247,7 +249,7 @@ class MailboxGUIClaimTest {
             TestScheduler deferring = new TestScheduler();
             deferring.entityOverride = task -> deferred = task;
             deferring.globalOverride = task -> deferred = task;
-            MailService service = realService(plugin, deferring);
+            service = realService(plugin, deferring);
             page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         }
 
@@ -262,6 +264,7 @@ class MailboxGUIClaimTest {
 
         void runDeferred() {
             deferred.run();
+            service.dispatchPendingCommands();
             deferred = null;
         }
     }

@@ -88,7 +88,7 @@ rather than an error:
 **Positive control:** the `find | xargs | wc -l` command above, with `@CmdMapping` in place of
 `@AnnotationName`, counts 15 mappings (12 in `MailCommand`, one in `RecallCommand`, and two in
 `SendMailCommand`). The same command counts `@CmdExecutor` = 3,
-`@EventListener` = 2 (classes), `@EventHandler` = 2 (handler methods), `@Scheduled` = 1,
+`@EventListener` = 3 (classes), `@EventHandler` = 3 (handler methods), `@Scheduled` = 1,
 `@ConditionalOnConfig` = 0, `@ConfigEntity` = 1 (class), `@ConfigEntry` = 21, `@Table` = 1
 (`MailData`) — confirmed against the current production source files, not by trusting the count
 alone. `MailCommand` has twelve mappings in `MailCommand.java` including `recall <message...>`
@@ -162,10 +162,17 @@ framework resolves in the viewer's language), `@CmdTarget(PLAYER)`. Two `@CmdMap
 
 ## Notifications and Integration
 
-The reconciliation command above (`find | xargs | wc -l`) counts two `@EventListener` classes
-and two `@EventHandler` methods. `MailNotifyListener` checks for unread mail when a player joins.
+The reconciliation command above (`find | xargs | wc -l`) counts three `@EventListener` classes
+and three `@EventHandler` methods. `MailNotifyListener` checks for unread mail when a player joins.
 `AttachmentSelectorQuitListener` settles the player's open attachment selector during the quit event
-so unconfirmed items can be returned before the player is saved. `UltiMailGameMailService` is this module's
+so unconfirmed items can be returned before the player is saved.
+`MailCommandListener` waits for Paper's `ServerTickEndEvent` on the tick after a mailbox click.
+Paper processes connections before this event. If Paper reports the reader disconnected at tick end, neither
+console nor player commands run and a successful marker reset allows a retry after reconnecting (#108).
+If the channel closes after Paper checks the connection, the tick-end reader check may still
+report a connected player. In that case the commands can run and the marker stays set.
+
+`UltiMailGameMailService` is this module's
 `GameMailService` implementation, a framework-defined pluggable cross-module API — reachable by
 any other module or the framework holding a `GameMailService` reference, not only through this
 module's own commands.

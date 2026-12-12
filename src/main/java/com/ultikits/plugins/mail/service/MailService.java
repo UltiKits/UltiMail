@@ -66,6 +66,9 @@ public class MailService {
 
     private DataOperator<MailData> dataOperator;
 
+    // Only the global task and Paper's synchronous tick-end event access this queue.
+    private final Queue<Runnable> pendingCommands = new ArrayDeque<>();
+
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
 
@@ -633,8 +636,24 @@ public class MailService {
         }
     }
 
+    @FunctionalInterface
+    private interface GlobalTasks {
+        void run(Runnable task);
+    }
+
+    /** Keep the timing of the global task independent of the reader check and rollback. */
+    private record TickEndScheduler(GlobalTasks global) {}
+
+    /** Paper processes closed connections after global tasks and before tick end (#108). */
+    public void dispatchPendingCommands() {
+        Runnable task;
+        while ((task = pendingCommands.poll()) != null) {
+            task.run();
+        }
+    }
+
     /**
-     * {@link #executeMailCommands}, with the commands themselves run on the next server tick
+     * {@link #executeMailCommands}, with the commands run at the end of the next server tick
      * (UltiKits/UltiMail#43). For a caller that is itself inside an inventory click handler, as the
      * mailbox GUI is: since UltiTools-Reborn#541 a module command body runs at the moment it is
      * dispatched, so an attached command that opens or closes an inventory ({@code /kits}, another
@@ -669,6 +688,8 @@ public class MailService {
         if (commands == null) {
             return;
         }
+        var scheduler = new TickEndScheduler(task ->
+            this.scheduler.global().run(() -> pendingCommands.add(task)));
         try {
             scheduler.global().run(() -> dispatchIfStillConnected(player, mail, commands));
         } catch (RuntimeException e) {

@@ -209,6 +209,8 @@ class MailLanguageAndTimingTest {
         // set forever); the task sees the reader offline, runs nothing and clears the marker.
         reader.disconnect();
         time.advanceTicks(3);
+        server.getPluginManager().callEvent(
+                new com.destroystokyo.paper.event.server.ServerTickEndEvent(3, 0, 0));
 
         assertThat(reader.nextComponentMessage())
                 .as("no attached command was dispatched for the departed reader").isNull();

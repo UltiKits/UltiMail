@@ -108,7 +108,33 @@ class MailServiceDeferredCommandsTest {
     /** The task the service deferred through the injected 7.x scheduler, or a failure if it deferred none. */
     private Runnable scheduledTask() {
         org.assertj.core.api.Assertions.assertThat(deferred).as("deferred tasks").hasSize(1);
-        return deferred.remove(0);
+        Runnable globalTask = deferred.removeFirst();
+        return () -> {
+            globalTask.run();
+            service.dispatchPendingCommands();
+        };
+    }
+
+    @Test
+    void disconnectProcessedAfterGlobalTaskPreventsBothCommands() {
+        MailData mail = mailWith("[\"console:reward %player%\",\"reward\"]");
+        when(reader.isOnline()).thenReturn(true);
+        when(reader.isConnected()).thenReturn(true);
+        when(operator.getById(mail.getId())).thenReturn(mailWith("[]"));
+        service.executeMailCommandsDeferred(reader, mail);
+
+        deferred.removeFirst().run();
+        verify(reader, never()).performCommand(anyString());
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertThat(mail.isCommandsExecuted()).isTrue();
+
+        // Paper processes the closed connection between the global task and tick end.
+        when(reader.isOnline()).thenReturn(false);
+        when(reader.isConnected()).thenReturn(false);
+        service.dispatchPendingCommands();
+        verify(reader, never()).performCommand(anyString());
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertThat(mail.isCommandsExecuted()).isFalse();
     }
 
     @Test
