@@ -126,7 +126,9 @@ resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` s
 | ultimail.mail.sentbox-gui | Open the paginated sentbox GUI (`SentboxGUI`) | command | `/mail sentgui` | ultimail.use | player | player | brief | MailCommand#openSentboxGUI |
 
 For ordinary mail, `MailService.recordDeletion` returns false and `deleteMail` leaves the inbox
-unchanged if the recipient has unclaimed items. The sender can still delete their sent copy.
+unchanged if the recipient has unclaimed items. If the sender and recipient are different players,
+the sender can still delete their sent copy.
+For self-sent mail, both copies stay visible until the player claims the items.
 
 ## Recall
 

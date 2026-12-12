@@ -1014,6 +1014,21 @@ class MailServiceTest {
         }
 
         @Test
+        void selfSentMailKeepsBothCopiesUntilItemsAreClaimed() {
+            MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer",
+                senderUuid.toString(), "SenderPlayer");
+            mail.setItems("someItems");
+            mail.setClaimed(false);
+
+            assertThat(mailService.recordDeletion(mail, senderUuid)).isFalse();
+            mailService.deleteMail(mail, senderUuid);
+
+            assertThat(mail.isDeletedBySender()).isFalse();
+            assertThat(mail.isDeletedByReceiver()).isFalse();
+            verifyNoInteractions(mockDataOperator);
+        }
+
+        @Test
         @DisplayName("发件者删除应标记 deletedBySender")
         void shouldMarkDeletedBySender() throws Exception {
             MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer", "r1", "receiver1");
