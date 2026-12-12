@@ -416,7 +416,9 @@ public class RecallCommand extends BaseCommandExecutor {
                     // Email field may not exist
                 }
 
-                players.add(new PlayerInfo(uuid, name, email));
+                if (uuid != null) {
+                    players.add(new PlayerInfo(uuid, name, email));
+                }
             }
         } catch (Exception e) {
             // UltiLogin not available, fall back to mail data
@@ -432,9 +434,12 @@ public class RecallCommand extends BaseCommandExecutor {
 
             for (MailData mail : allMails) {
                 String uuid = mail.getReceiverUuid();
-                if (!seen.contains(uuid) && !"SYSTEM".equals(uuid)) {
-                    seen.add(uuid);
-                    players.add(new PlayerInfo(uuid, mail.getReceiverName(), null));
+                if (uuid == null || "SYSTEM".equals(uuid)) {
+                    continue;
+                }
+                PlayerInfo receiver = new PlayerInfo(uuid, mail.getReceiverName(), null);
+                if (seen.add(receiver.uuid)) {
+                    players.add(receiver);
                 }
             }
         }
@@ -461,7 +466,8 @@ public class RecallCommand extends BaseCommandExecutor {
         final String email;
 
         PlayerInfo(String uuid, String name, String email) {
-            this.uuid = uuid;
+            // Bukkit snapshots use the lowercase spelling returned by UUID.toString().
+            this.uuid = uuid.toLowerCase(Locale.ROOT);
             this.name = name;
             this.email = email;
         }

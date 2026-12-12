@@ -127,7 +127,8 @@ UltiMail leaves `/recall` to UltiEssentials. `MailCommand#recall` maps `recall <
 under `/mail` (also `/inbox`). `RecallCommand` independently registers only `/callback` with
 `<message...>`. Both accept players and console, require `ultimail.recall` and share the
 same send handler. A lone `help` displays usage. Sending also requires OP or
-`ultimail.recall.admin`. Online status is captured when the command runs.
+`ultimail.recall.admin`. Online status is captured when the command runs. UUID letter case does not affect
+online checks or recipient deduplication.
 
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|

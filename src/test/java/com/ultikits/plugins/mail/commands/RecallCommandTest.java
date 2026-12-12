@@ -751,6 +751,20 @@ class RecallCommandTest {
     class SendRecallNotificationsTests {
 
         @Test
+        void mixedCaseReceiverIdsIdentifyOneOnlinePlayer() {
+            UUID id = UUID.fromString("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+            MailData existing = new MailData();
+            existing.setReceiverUuid(id.toString().toUpperCase(Locale.ROOT));
+            var mail = mockPlugin.getDataOperator(MailData.class);
+            when(mail.getAll()).thenReturn(List.of(existing));
+            var snapshot = new RecallCommand.PlayerSnapshot(Map.of(id.toString(), "Online"), Set.of(id.toString()));
+
+            assertThat(recallCommand.sendRecallNotifications("Admin", null, snapshot))
+                    .containsExactly(1, 0, 0, 0);
+            verify(mail, never()).insert(any(MailData.class));
+        }
+
+        @Test
         @DisplayName("应该跳过在线玩家")
         void shouldSkipOnlinePlayers() throws Exception {
             UUID onlineUuid = UUID.randomUUID();
