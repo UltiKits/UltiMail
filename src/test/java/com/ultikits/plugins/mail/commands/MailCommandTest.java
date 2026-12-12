@@ -645,6 +645,24 @@ class MailCommandTest {
     }
 
     @Test
+    void reconnectWithSameUuidRequiresNewListing() {
+        Player rejoined = mock(Player.class);
+        when(rejoined.getUniqueId()).thenReturn(playerUuid);
+        MailData mail = createTestMail("First", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail));
+
+        mailCommand.inbox(player);
+        mailCommand.delete(rejoined, 1);
+
+        verify(mockMailService, never()).recordDeletion(any(), any());
+        verify(rejoined).sendMessage("[mail.help.inbox]");
+
+        mailCommand.inbox(rejoined);
+        mailCommand.delete(rejoined, 1);
+        verify(mockMailService).recordDeletion(mail, playerUuid);
+    }
+
+    @Test
     void noListingCannotSelectAnUnseenMail() {
         lenient().when(mockMailService.getInbox(playerUuid))
                 .thenReturn(List.of(createTestMail("Unseen", false, false)));
