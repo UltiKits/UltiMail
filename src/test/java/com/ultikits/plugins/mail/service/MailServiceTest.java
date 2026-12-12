@@ -1023,6 +1023,22 @@ class MailServiceTest {
     }
 
     @Test
+    void systemMailCannotLoseUnclaimedItemsThroughDeletionApi() {
+        MailData reward = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        reward.setId("reward");
+        reward.setItems("items");
+
+        assertThat(mailService.recordDeletion(reward, receiverUuid)).isFalse();
+        mailService.deleteMail(reward, receiverUuid);
+        assertThat(reward.isDeletedByReceiver()).isFalse();
+        verifyNoInteractions(mockDataOperator);
+
+        reward.setClaimed(true);
+        assertThat(mailService.recordDeletion(reward, receiverUuid)).isTrue();
+        verify(mockQueryBuilder).delete();
+    }
+
+    @Test
     void systemMailHasNoSenderMailboxToKeep() {
         MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
         mail.setId("system");

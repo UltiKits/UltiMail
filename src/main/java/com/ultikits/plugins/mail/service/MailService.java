@@ -824,7 +824,8 @@ public class MailService {
     }
 
     /**
-     * Deletes a mail for {@code playerUuid} (soft delete; removed for good once both sides deleted it).
+     * Deletes a mail for {@code playerUuid}. System mail has no sender mailbox, so recipient
+     * deletion removes the row permanently and is refused while items remain unclaimed.
      * <p>
      * A write the storage cannot make is caught, logged with {@code mail.log.update_failed} and
      * reported as not recorded, and the mail keeps the flags it had, so it is still there and can be
@@ -841,6 +842,9 @@ public class MailService {
      * @return whether the deletion was recorded / 删除是否已记录
      */
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
+        if (mail.getSenderUuid() == null && mail.hasItems() && !mail.isClaimed()) {
+            return false;
+        }
         boolean wasDeletedBySender = mail.isDeletedBySender();
         boolean wasDeletedByReceiver = mail.isDeletedByReceiver();
         if (playerUuid.toString().equals(mail.getSenderUuid())) {
