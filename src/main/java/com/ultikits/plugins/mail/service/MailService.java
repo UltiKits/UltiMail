@@ -110,6 +110,10 @@ public class MailService {
     /**
      * Send a mail to a player with optional commands.
      * This is the full API method for third-party plugins.
+     * On MySQL the Gson command array must fit 65,535 UTF-8 bytes, including escaping.
+     * Oversize input returns false before insertion. A storage exception may leave delivery
+     * uncertain. Callers own any items they removed and must verify delivery before refunding
+     * or retrying after an exception.
      *
      * @param sender Sender player
      * @param receiverName Receiver name
@@ -157,6 +161,11 @@ public class MailService {
                 receiverUuid, receiverName, subject, content, items, commands);
         } catch (AttachmentPreparationFailure failure) {
             sendRaw(sender, attachmentFailureKey(failure));
+            return false;
+        }
+
+        if (mail.getCommands() != null && exceedsTextCapacity(mail.getCommands())) {
+            sendRaw(sender, "mail.send.commands_too_large");
             return false;
         }
 

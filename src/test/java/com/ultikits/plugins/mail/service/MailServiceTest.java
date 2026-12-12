@@ -168,6 +168,28 @@ class MailServiceTest {
         }
     }
 
+    @Test
+    void mysqlChecksFinalCommandJsonInUtf8Bytes() throws Exception {
+        DataOperator<MailData> mysql = mock(MysqlDataOperator.class);
+        injectField(mailService, "dataOperator", mysql);
+        String limit = "x".repeat(65_531); // Four more bytes for the array and quotes.
+        List<String> oversized = List.of("é" + limit.substring(1));
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null, oversized))
+            .isFalse();
+        verify(sender).sendRawMessage(contains("[mail.send.commands_too_large]"));
+        verifyNoInteractions(mysql);
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null, List.of(limit)))
+            .isTrue();
+        verify(mysql).insert(any(MailData.class));
+    }
+
+    @Test
+    void largeCommandJsonIsAllowedOutsideMysql() {
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null,
+            List.of("x".repeat(65_532)))).isTrue();
+        verify(mockDataOperator).insert(any(MailData.class));
+    }
+
     // ==================== sendMail Tests ====================
 
     @Nested
