@@ -153,14 +153,25 @@ class MailServiceDeferredCommandsTest {
     @Test
     void failedRollbackDoesNotPromiseRetry() {
         MailData mail = mailWith("[\"reward\"]");
+        MailData stored = mailWith(mail.getCommands());
+        when(operator.updateCounted(mail)).thenAnswer(inv -> {
+            stored.setCommandsExecuted(mail.isCommandsExecuted());
+            return 1;
+        });
+        when(operator.getById(mail.getId())).thenReturn(stored);
         service.executeMailCommandsDeferred(reader, mail);
         when(reader.isConnected()).thenReturn(false);
+        when(reader.isOnline()).thenReturn(false);
+        // The original rollback used the full-row write after recording the marker.
+        doThrow(new DataAccessException("write failed")).when(operator).updateCounted(mail);
         doThrow(new DataAccessException("write failed")).when(operator)
                 .update("commands_executed", false, mail.getId());
         scheduledTask().run();
 
+        assertThat(stored.isCommandsExecuted()).as("failed rollback keeps the stored marker").isTrue();
         verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
         verify(logger).error(contains("mail.log.commands_rollback_failed"));
+        verify(operator).update("commands_executed", false, mail.getId());
     }
 
     @Test
