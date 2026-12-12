@@ -871,7 +871,9 @@ public class MailService {
      */
     private String deleteFailure(MailData mail) {
         try {
-            dataOperator.delById(mail.getId());
+            if (dataOperator.query().where("id").eq(mail.getId()).delete() == 0) {
+                return "no stored mail with id " + mail.getId() + " to delete";
+            }
             return null;
         } catch (DataAccessException e) {
             return String.valueOf(e.getMessage());

@@ -90,6 +90,7 @@ class MailServiceTest {
         lenient().when(mockDataOperator.query()).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.where(anyString())).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.eq(any())).thenReturn(mockQueryBuilder);
+        lenient().when(mockQueryBuilder.delete()).thenReturn(1);
         // A write that matched its stored row (UltiTools-Reborn#558: updateCounted returns the row count).
         lenient().when(mockDataOperator.updateCounted(any(MailData.class))).thenReturn(1);
 
@@ -1006,12 +1007,30 @@ class MailServiceTest {
     }
 
     @Test
+    void systemMailRemovedByExpiryDoesNotCountAsDeleted() {
+        MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        mail.setId("expired");
+        mail.setRead(true);
+        when(mockQueryBuilder.list()).thenReturn(List.of(mail));
+        when(mockQueryBuilder.delete()).thenReturn(0);
+
+        MailService.DeleteResult result = mailService.deleteReadFromInbox(receiverUuid);
+
+        assertThat(result.getDeleted()).isZero();
+        assertThat(result.getNotRecorded()).isOne();
+        assertThat(mail.isDeletedByReceiver()).isFalse();
+        assertThat(mail.isDeletedBySender()).isFalse();
+    }
+
+    @Test
     void systemMailHasNoSenderMailboxToKeep() {
         MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
         mail.setId("system");
 
         assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
-        verify(mockDataOperator).delById("system");
+        verify(mockQueryBuilder).eq("system");
+        verify(mockQueryBuilder).where("id");
+        verify(mockQueryBuilder).delete();
     }
 
     @Test
@@ -1028,9 +1047,10 @@ class MailServiceTest {
         assertThat(mailService.deleteReadByReceiver(receiverUuid)).isZero();
         reward.setClaimed(true);
         assertThat(mailService.deleteReadByReceiver(receiverUuid)).isOne();
-        verify(mockDataOperator).delById("reward");
+        verify(mockQueryBuilder).eq("reward");
         assertThat(mailService.deleteAllByReceiver(receiverUuid)).isEqualTo(2);
-        verify(mockDataOperator).delById("note");
+        verify(mockQueryBuilder).eq("note");
+        verify(mockQueryBuilder, times(2)).delete();
         assertThat(ordinary.isDeletedByReceiver()).isTrue();
     }
 
@@ -1072,7 +1092,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, receiverUuid);
 
-            verify(mockDataOperator).delById("123");
+            verify(mockQueryBuilder).eq("123");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1236,7 +1257,7 @@ class MailServiceTest {
                 receiverUuid.toString(), "ReceiverPlayer");
             mail.setDeletedBySender(true);
             mail.setId("123");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).delById("123");
+            when(mockQueryBuilder.delete()).thenThrow(new DataAccessException("connection lost"));
 
             boolean recorded = mailService.recordDeletion(mail, receiverUuid);
 
@@ -1640,7 +1661,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, receiverUuid);
 
-            verify(mockDataOperator).delById("456");
+            verify(mockQueryBuilder).eq("456");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1653,7 +1675,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, senderUuid);
 
-            verify(mockDataOperator).delById("789");
+            verify(mockQueryBuilder).eq("789");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1666,7 +1689,8 @@ class MailServiceTest {
             mailService.deleteMail(mail, senderUuid);
 
             // Both flags should be true, so real delete
-            verify(mockDataOperator).delById("101");
+            verify(mockQueryBuilder).eq("101");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
