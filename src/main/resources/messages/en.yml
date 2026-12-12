@@ -127,8 +127,8 @@ mail.help.sendmail.text: "<yellow>/sendmail \\<player> \\<subject> <white>- Send
 mail.help.sendmail.attach: "<yellow>/sendmail \\<player> \\<subject> attach <white>- Send mail with attachment"
 mail.help.cancel_hint: "<gray>Type 'cancel' to cancel"
 mail.help.recall.header: "<gold>=== Recall Help ==="
-mail.help.recall.default: "<yellow>/recall <white>- Send the default recall message"
-mail.help.recall.custom: "<yellow>/recall [message] <white>- Send a custom recall message"
+mail.help.recall.default: "<yellow>/mail recall <white>- Send the default recall message"
+mail.help.recall.custom: "<yellow>/mail recall [message] <white>- Send a custom recall message"
 
 # === Commands ===
 mail.command.description: "Mail system"

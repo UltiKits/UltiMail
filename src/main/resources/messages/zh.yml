@@ -127,8 +127,8 @@ mail.help.sendmail.text: "<yellow>/sendmail \\<玩家> \\<标题> <white>- 发�
 mail.help.sendmail.attach: "<yellow>/sendmail \\<玩家> \\<标题> attach <white>- 发送带附件邮件"
 mail.help.cancel_hint: "<gray>输入 'cancel' 可取消发送"
 mail.help.recall.header: "<gold>=== 召回系统帮助 ==="
-mail.help.recall.default: "<yellow>/recall <white>- 发送默认召回消息"
-mail.help.recall.custom: "<yellow>/recall [message] <white>- 发送自定义召回消息"
+mail.help.recall.default: "<yellow>/mail recall <white>- 发送默认召回消息"
+mail.help.recall.custom: "<yellow>/mail recall [message] <white>- 发送自定义召回消息"
 
 # === 命令 ===
 mail.command.description: "邮件系统"

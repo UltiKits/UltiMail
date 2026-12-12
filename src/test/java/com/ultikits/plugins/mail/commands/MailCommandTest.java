@@ -9,6 +9,8 @@ import com.ultikits.plugins.mail.gui.SentboxGUI;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.TestHelper;
 
+import com.ultikits.ultitools.annotations.command.CmdMapping;
+import com.ultikits.ultitools.annotations.command.CmdTarget;
 import org.bukkit.Material;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -834,17 +836,20 @@ class MailCommandTest {
         }
 
         @Test
-        @DisplayName("类应该有 @CmdTarget(PLAYER) 注解")
-        void shouldHavePlayerTarget() {
-            com.ultikits.ultitools.annotations.command.CmdTarget annotation =
-                MailCommand.class.getAnnotation(
-                    com.ultikits.ultitools.annotations.command.CmdTarget.class
-                );
-
-            assertThat(annotation).isNotNull();
-            assertThat(annotation.value()).isEqualTo(
-                com.ultikits.ultitools.annotations.command.CmdTarget.CmdTargetType.PLAYER
-            );
+        void onlyRecallAlsoAcceptsConsoleSenders() {
+            assertThat(MailCommand.class.getAnnotation(CmdTarget.class)).isNull();
+            for (var method : MailCommand.class.getDeclaredMethods()) {
+                CmdMapping mapping = method.getAnnotation(CmdMapping.class);
+                if (mapping == null) {
+                    continue;
+                }
+                CmdTarget target = method.getAnnotation(CmdTarget.class);
+                if (mapping.format().equals("recall <message...>")) {
+                    assertThat(target).isNull();
+                } else {
+                    assertThat(target.value()).as(mapping.format()).isEqualTo(CmdTarget.CmdTargetType.PLAYER);
+                }
+            }
         }
     }
 

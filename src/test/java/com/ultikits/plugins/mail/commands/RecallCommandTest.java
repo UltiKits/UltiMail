@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import com.ultikits.ultitools.annotations.command.CmdExecutor;
 import com.ultikits.ultitools.annotations.command.CmdMapping;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -144,7 +145,7 @@ class RecallCommandTest {
     // ==================== Language (UltiKits/UltiMail#22) ====================
 
     @Nested
-    @DisplayName("/recall follows the language setting (UltiKits/UltiMail#22)")
+    @DisplayName("/callback follows the language setting (UltiKits/UltiMail#22)")
     class LanguageTests {
 
         private com.ultikits.plugins.mail.utils.TestMessages en() throws Exception {
@@ -512,11 +513,11 @@ class RecallCommandTest {
     // ==================== getAllRegisteredPlayers (private) Tests ====================
 
     @Nested
-    @DisplayName("/recall <message...> takes a multi-word custom message (UltiTools 6.3.0 Phase 19, D19-135)")
+    @DisplayName("/callback <message...> takes a multi-word custom message (UltiTools 6.3.0 Phase 19, D19-135)")
     class CustomMessageTests {
 
         @Test
-        @DisplayName("the custom-message mapping is the framework's varargs form, so every word after /recall is collected")
+        @DisplayName("the custom-message mapping is the framework's varargs form, so every word after /callback is collected")
         void theMappingIsVarargs() throws Exception {
             Method method = RecallCommand.class.getDeclaredMethod("sendRecallWithMessage", CommandSender.class, String[].class);
             com.ultikits.ultitools.annotations.command.CmdMapping mapping =
@@ -526,7 +527,7 @@ class RecallCommandTest {
 
         @Test
         @DisplayName("a multi-word custom message reaches the offline player's mailbox intact, words joined by single spaces")
-        void aMultiWordMessageReachesTheMailbox() {
+        void aMultiWordMessageReachesTheMailbox() throws Exception {
             OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
             when(offlinePlayer.getUniqueId()).thenReturn(UUID.randomUUID());
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
@@ -536,7 +537,9 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            recallCommand.sendRecallWithMessage(adminPlayer, new String[]{"A", "custom", "homecoming", "message"});
+            MailCommand mailCommand = new MailCommand(mockMailService);
+            TestHelper.injectField(mailCommand, "recallCommand", recallCommand);
+            mailCommand.recall(adminPlayer, new String[]{"A", "custom", "homecoming", "message"});
 
             verify(mailOp).insert(argThat(mail -> "A custom homecoming message".equals(((MailData) mail).getContent())));
         }
@@ -654,11 +657,7 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            List<?> players = recallCommand.getAllRegisteredPlayers(RecallCommand.PlayerSnapshot.capture());
 
             assertThat(players).hasSize(1);
         }
@@ -689,11 +688,7 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[0]);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            List<?> players = recallCommand.getAllRegisteredPlayers(RecallCommand.PlayerSnapshot.capture());
 
             // Should have 2 unique players (uuid-1 and uuid-2)
             assertThat(players).hasSize(2);
@@ -715,11 +710,7 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[0]);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            List<?> players = recallCommand.getAllRegisteredPlayers(RecallCommand.PlayerSnapshot.capture());
 
             assertThat(players).isEmpty();
         }
@@ -746,11 +737,7 @@ class RecallCommandTest {
             lenient().when(offlinePlayer.getName()).thenReturn("SamePlayer");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            List<?> players = recallCommand.getAllRegisteredPlayers(RecallCommand.PlayerSnapshot.capture());
 
             // Should not duplicate
             assertThat(players).hasSize(1);
@@ -769,7 +756,7 @@ class RecallCommandTest {
             UUID onlineUuid = UUID.randomUUID();
             Player onlinePlayer = mock(Player.class);
             lenient().when(onlinePlayer.getUniqueId()).thenReturn(onlineUuid);
-            mockedBukkit.when(() -> Bukkit.getPlayer(onlineUuid)).thenReturn(onlinePlayer);
+            mockedBukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(onlinePlayer));
 
             // Setup offline players list that includes the online player
             OfflinePlayer offlineOnline = mock(OfflinePlayer.class);
@@ -782,11 +769,7 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Total = 1 (one offline player found), gameMails = 0 (skipped because online)
             assertThat(results[0]).isEqualTo(1); // total
@@ -803,11 +786,7 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results).hasSize(4);
             assertThat(results[0]).isEqualTo(0); // total
@@ -831,18 +810,13 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(1); // total
             assertThat(results[1]).isEqualTo(1); // gameMails
@@ -861,19 +835,13 @@ class RecallCommandTest {
             when(off2.getUniqueId()).thenReturn(uuid2);
             when(off2.getName()).thenReturn("Player2");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{off1, off2});
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid1)).thenReturn(null);
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid2)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(2); // total
             assertThat(results[1]).isEqualTo(2); // gameMails
@@ -895,7 +863,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -903,11 +870,7 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             doThrow(new RuntimeException("DB error")).when(mailOp).insert(any(MailData.class));
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(1); // total
             assertThat(results[1]).isEqualTo(0); // gameMails (failed)
@@ -922,18 +885,13 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            method.invoke(recallCommand, "Admin", "快来玩吧！");
+            recallCommand.sendRecallNotifications("Admin", "快来玩吧！", RecallCommand.PlayerSnapshot.capture());
 
             verify(mailOp).insert(argThat(mail -> {
                 MailData m = (MailData) mail;
@@ -951,7 +909,6 @@ class RecallCommandTest {
             lenient().when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             lenient().when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -968,11 +925,7 @@ class RecallCommandTest {
             // Since the offline player is also found via Bukkit.getOfflinePlayers,
             // and the mail data player is also found, but email comes from login plugin
             // (not available in test), email is null - so no email sent
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Email count is 0 because email is null (no UltiLogin)
             assertThat(results[2]).isEqualTo(0);
@@ -987,7 +940,6 @@ class RecallCommandTest {
             lenient().when(offlinePlayer.getName()).thenReturn("Player1");
             // Same player appears in both offline list and mail data
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid1)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -999,11 +951,7 @@ class RecallCommandTest {
             lenient().when(mailOp.getAll()).thenReturn(mails);
             lenient().when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Should be 1 total, not 2
             assertThat(results[0]).isEqualTo(1);
@@ -1024,7 +972,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1059,7 +1006,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1192,7 +1138,7 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("帮助应该包含 /recall 命令")
+        @DisplayName("Help shows the new mail recall command")
         void shouldContainRecallCommand() {
             CommandSender sender = mock(CommandSender.class);
 
@@ -1205,7 +1151,7 @@ class RecallCommandTest {
             }
 
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/recall")
+                msg.contains("/mail recall")
             ));
         }
     }
@@ -1232,7 +1178,26 @@ class RecallCommandTest {
                     com.ultikits.ultitools.annotations.command.CmdExecutor.class
                 );
 
-            assertThat(annotation.alias()).contains("recall", "callback");
+            assertThat(annotation.alias()).containsExactly("callback");
+            assertThat(MailCommand.class.getAnnotation(CmdExecutor.class).alias())
+                    .contains("mail").doesNotContain("callback", "recall");
+        }
+
+        @Test
+        void mailRecallHelpDoesNotSendNotifications() throws Exception {
+            MailCommand mailCommand = new MailCommand(mockMailService);
+            TestHelper.injectField(mailCommand, "recallCommand", recallCommand);
+            mailCommand.recall(adminPlayer, new String[]{"help"});
+            verify(adminPlayer).sendMessage(contains("/mail recall [message]"));
+            mockedBukkit.verify(Bukkit::getOfflinePlayers, never());
+        }
+
+        @Test
+        void mailRecallAcceptsAnOptionalMessageWithRecallPermission() {
+            assertThat(java.util.Arrays.stream(MailCommand.class.getDeclaredMethods())
+                    .map(method -> method.getAnnotation(CmdMapping.class))
+                    .filter(mapping -> mapping != null && mapping.format().equals("recall <message...>")))
+                    .singleElement().extracting(CmdMapping::permission).isEqualTo("ultimail.recall");
         }
 
         @Test
@@ -1388,7 +1353,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1416,7 +1380,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1439,7 +1402,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("FailGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1458,9 +1420,7 @@ class RecallCommandTest {
         @Test
         @DisplayName("离线玩家getName为null时应该被跳过")
         void shouldSkipOfflinePlayerWithNullName() throws Exception {
-            UUID uuid1 = UUID.randomUUID();
             OfflinePlayer off1 = mock(OfflinePlayer.class);
-            when(off1.getUniqueId()).thenReturn(uuid1);
             when(off1.getName()).thenReturn(null); // null name
 
             UUID uuid2 = UUID.randomUUID();
@@ -1475,13 +1435,9 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
+            List<?> players = recallCommand.getAllRegisteredPlayers(RecallCommand.PlayerSnapshot.capture());
 
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
-
-            // Only ValidPlayer should be included (null name is excluded at line 332)
+            // Only ValidPlayer should be included
             assertThat(players).hasSize(1);
         }
 
@@ -1501,18 +1457,13 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // gameMails should be 1, emails should be 0 (no email info available)
             assertThat(results[1]).isEqualTo(1);
@@ -1563,7 +1514,7 @@ class RecallCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/recall [message]")
+                msg.contains("/mail recall [message]")
             ));
         }
     }
@@ -1632,18 +1583,13 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Game mail should succeed, email count stays 0
             assertThat(results[1]).isEqualTo(1); // gameMails

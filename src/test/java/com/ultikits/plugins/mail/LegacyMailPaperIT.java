@@ -77,7 +77,9 @@ final class LegacyMailPaperIT {
             // Console replies the 7.x command surface must keep for a console sender.
             paper.console("mail");
             await("console mail rejection", () -> paper.log().contains("Unknown or incomplete command"), paper, 30);
-            paper.console("recall");
+            paper.console("callback help");
+            await("console callback help", () -> paper.log().contains("/mail recall [message]"), paper, 30);
+            paper.console("mail recall");
             await("console recall reply", () -> paper.log().contains("Sending recall notifications..."), paper, 60);
 
             List<String> errors = log.lines()

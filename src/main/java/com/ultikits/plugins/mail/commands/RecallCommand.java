@@ -28,13 +28,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Command to recall players back to the server.
  * Sends in-game mail and/or real email to all registered players.
  *
- * <p>Usage: /recall [message]
+ * <p>Usage: /mail recall [message...] or /callback [message...]
  *
  * @author wisdomme
  * @version 2.0.0
  */
 @CmdExecutor(
-    alias = {"recall", "callback"},
+    alias = {"callback"},
     permission = "ultimail.recall",
     description = "mail.command.recall.description"
 )
@@ -62,11 +62,11 @@ public class RecallCommand extends BaseCommandExecutor {
      * Send recall notifications with custom message.
      * <p>
      * The message is the rest of the command line: {@code <message...>} is the framework's varargs form, so
-     * {@code /recall Come back, we miss you} sends the whole sentence, its words joined by single spaces. A plain
+     * {@code /callback Come back, we miss you} sends the whole sentence, its words joined by single spaces. A plain
      * {@code <message>} took one word only and refused a sentence (UltiTools 6.3.0 Phase 19, D19-135).
      *
      * <p>
-     * This one mapping also serves the bare {@code /recall}: 7.1.0 refuses a second mapping on the
+     * This one mapping also serves the bare {@code /callback}: 7.1.0 refuses a second mapping on the
      * empty path beside a greedy tail, because an omitted greedy tail is executable at that very
      * path (ULTI-4011). The behaviour players see is unchanged — bare sends the configured recall
      * text, words send them as the custom message.
@@ -87,9 +87,10 @@ public class RecallCommand extends BaseCommandExecutor {
 
         messages.send(sender, messages.key("mail.recall.sending"));
 
-        // Run async to avoid blocking main thread
+        String senderName = sender.getName();
+        PlayerSnapshot snapshot = PlayerSnapshot.capture();
         scheduler.async().run(() -> {
-            int[] results = sendRecallNotifications(sender.getName(), message);
+            int[] results = sendRecallNotifications(senderName, message, snapshot);
             int totalPlayers = results[0];
             int gameMails = results[1];
             int emails = results[2];
@@ -114,6 +115,24 @@ public class RecallCommand extends BaseCommandExecutor {
         });
     }
 
+    // Copy Bukkit data on the server thread before the asynchronous storage and email work.
+    record PlayerSnapshot(Map<String, String> names, Set<String> online) {
+        static PlayerSnapshot capture() {
+            Map<String, String> names = new LinkedHashMap<>();
+            for (OfflinePlayer player : Bukkit.getOfflinePlayers()) {
+                String name = player.getName();
+                if (name != null) {
+                    names.put(player.getUniqueId().toString(), name);
+                }
+            }
+            Set<String> online = new HashSet<>();
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                online.add(player.getUniqueId().toString());
+            }
+            return new PlayerSnapshot(names, online);
+        }
+    }
+
     /**
      * Send recall notifications to all players.
      *
@@ -121,7 +140,7 @@ public class RecallCommand extends BaseCommandExecutor {
      * @param customMessage Optional custom message
      * @return Array of [total, gameMails, emails, failed]
      */
-    private int[] sendRecallNotifications(String senderName, String customMessage) {
+    int[] sendRecallNotifications(String senderName, String customMessage, PlayerSnapshot snapshot) {
         AtomicInteger total = new AtomicInteger(0);
         AtomicInteger gameMails = new AtomicInteger(0);
         AtomicInteger emails = new AtomicInteger(0);
@@ -131,7 +150,7 @@ public class RecallCommand extends BaseCommandExecutor {
         Set<String> processedPlayers = new HashSet<>();
 
         // Try to get players from login plugin if available
-        List<PlayerInfo> allPlayers = getAllRegisteredPlayers();
+        List<PlayerInfo> allPlayers = getAllRegisteredPlayers(snapshot);
 
         for (PlayerInfo playerInfo : allPlayers) {
             if (processedPlayers.contains(playerInfo.uuid)) {
@@ -141,7 +160,7 @@ public class RecallCommand extends BaseCommandExecutor {
             total.incrementAndGet();
 
             // Skip currently online players
-            if (Bukkit.getPlayer(UUID.fromString(playerInfo.uuid)) != null) {
+            if (snapshot.online().contains(playerInfo.uuid)) {
                 continue;
             }
 
@@ -368,7 +387,7 @@ public class RecallCommand extends BaseCommandExecutor {
      * Get all registered players.
      * Tries to get from login plugin, falls back to mail data.
      */
-    private List<PlayerInfo> getAllRegisteredPlayers() {
+    List<PlayerInfo> getAllRegisteredPlayers(PlayerSnapshot snapshot) {
         List<PlayerInfo> players = new ArrayList<>();
 
         // Try to get from UltiLogin plugin via reflection (avoid hard dependency)
@@ -420,14 +439,15 @@ public class RecallCommand extends BaseCommandExecutor {
             }
         }
 
-        // Also include all offline players that have played before
-        for (OfflinePlayer offlinePlayer : Bukkit.getOfflinePlayers()) {
-            String uuid = offlinePlayer.getUniqueId().toString();
-            boolean exists = players.stream().anyMatch(p -> p.uuid.equals(uuid));
-            if (!exists && offlinePlayer.getName() != null) {
-                players.add(new PlayerInfo(uuid, offlinePlayer.getName(), null));
-            }
+        Set<String> known = new HashSet<>();
+        for (PlayerInfo player : players) {
+            known.add(player.uuid);
         }
+        snapshot.names().forEach((uuid, name) -> {
+            if (!known.contains(uuid)) {
+                players.add(new PlayerInfo(uuid, name, null));
+            }
+        });
 
         return players;
     }
