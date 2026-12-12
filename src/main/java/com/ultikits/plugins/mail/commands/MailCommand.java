@@ -155,6 +155,8 @@ public class MailCommand extends BaseCommandExecutor {
         // Execute commands if any
         if (mail.hasCommands() && !mail.isCommandsExecuted()) {
             mailService.executeMailCommands(player, mail);
+            // An attached command can synchronously refresh the numbered inbox.
+            index = listedIds.get(player).indexOf(mail.getId()) + 1;
         }
 
         messages.send(player, messages.key("mail.detail.header"));
@@ -167,6 +169,11 @@ public class MailCommand extends BaseCommandExecutor {
         messages.send(player, messages.key("mail.detail.content_label"));
         messages.send(player, messages.key("mail.detail.content"),
             Arg.string("content", mail.getContent()));
+
+        if (index == 0) {
+            messages.send(player, messages.key("mail.help.inbox"));
+            return;
+        }
 
         if (mail.hasItems()) {
             if (mail.isClaimed()) {

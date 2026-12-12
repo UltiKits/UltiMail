@@ -566,6 +566,47 @@ class MailCommandTest {
     }
 
     @Test
+    void detailHintsFollowInboxRefreshDuringCommandDispatch() {
+        MailData first = createTestMail("First", false, false);
+        first.setCommands("[\"mail inbox\"]");
+        first.setItems("attachment");
+        MailData second = createTestMail("Second", false, false);
+        MailData third = createTestMail("Third", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(second, first))
+                .thenReturn(List.of(third, second, first));
+        doAnswer(call -> {
+            mailCommand.inbox(player);
+            return null;
+        }).when(mockMailService).executeMailCommands(player, first);
+
+        listInbox();
+        mailCommand.readByIndex(player, 2);
+
+        verify(player).sendMessage("[mail.detail.items_hint] index=3");
+        verify(player).sendMessage("[mail.detail.delete_hint] index=3");
+    }
+
+    @Test
+    void detailOmitsNumberedHintsWhenRefreshDropsTheMessage() {
+        MailData mail = createTestMail("First", false, false);
+        mail.setCommands("[\"mail inbox\"]");
+        mail.setItems("attachment");
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail))
+                .thenReturn(List.of(mail)).thenReturn(List.of());
+        doAnswer(call -> {
+            mailCommand.inbox(player);
+            return null;
+        }).when(mockMailService).executeMailCommands(player, mail);
+
+        listInbox();
+        mailCommand.readByIndex(player, 1);
+
+        verify(player).sendMessage("[mail.help.inbox]");
+        verify(player, never()).sendMessage(contains("[mail.detail.items_hint]"));
+        verify(player, never()).sendMessage(contains("[mail.detail.delete_hint]"));
+    }
+
+    @Test
     void arrivalKeepsListedNumbersBoundToFreshRows() {
         MailData first = createTestMail("First", false, false);
         MailData second = createTestMail("Second", false, false);
