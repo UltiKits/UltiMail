@@ -319,6 +319,8 @@ mailService.executeMailCommands(player, mail);
 
 ### MailData 实体
 
+下面列出 `MailData` 的主要字段。
+
 ```java
 public class MailData extends BaseDataEntity<String> {
     private String senderUuid;  // Sender UUID, null, or "SYSTEM"
@@ -333,10 +335,6 @@ public class MailData extends BaseDataEntity<String> {
     private boolean claimed;    // 附件是否已领取
     private boolean commandsExecuted; // 命令是否已执行
     private long sentTime;      // Send time in milliseconds since the Unix epoch
-
-    // 辅助方法
-    boolean hasItems();         // 是否有附件
-    boolean hasCommands();      // 是否有命令
 }
 ```
 
