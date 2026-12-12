@@ -236,6 +236,8 @@ MailService mailService = UltiTools.getInstance()
 
 ### 发送邮件
 
+请分别运行以下示例。同一发送者成功发送邮件后，需等待 `send-cooldown` 设定的时间再发送下一封。
+
 ```java
 // 发送纯文本邮件
 boolean success = mailService.sendMail(
