@@ -7,6 +7,7 @@ import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.UltiTools;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.interfaces.Query;
 
 import org.bukkit.Bukkit;
@@ -89,6 +90,7 @@ class MailServiceTest {
         lenient().when(mockDataOperator.query()).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.where(anyString())).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.eq(any())).thenReturn(mockQueryBuilder);
+        lenient().when(mockQueryBuilder.delete()).thenReturn(1);
         // A write that matched its stored row (UltiTools-Reborn#558: updateCounted returns the row count).
         lenient().when(mockDataOperator.updateCounted(any(MailData.class))).thenReturn(1);
 
@@ -115,6 +117,7 @@ class MailServiceTest {
         mockedBukkit = mockStatic(Bukkit.class);
         mockedBukkit.when(() -> Bukkit.getPlayerExact("ReceiverPlayer")).thenReturn(receiver);
         mockedBukkit.when(() -> Bukkit.getPlayerExact("SenderPlayer")).thenReturn(sender);
+        mockedBukkit.when(() -> Bukkit.getPlayer(senderUuid)).thenReturn(sender);
 
         // Create service and inject dependencies
         mailService = new MailService();
@@ -146,6 +149,47 @@ class MailServiceTest {
         Field field = MailService.class.getDeclaredField("sendCooldowns");
         field.setAccessible(true);
         return (Map<UUID, Long>) field.get(mailService);
+    }
+
+    @Test
+    void mysqlRejectsOversizedEncodedAttachmentsBeforeInsert() throws Exception {
+        DataOperator<MailData> mysql = mock(MysqlDataOperator.class);
+        injectField(mailService, "dataOperator", mysql);
+        ItemStack item = mock(ItemStack.class);
+        when(item.getType()).thenReturn(Material.DIAMOND);
+        try (var ignored = mockConstruction(BukkitObjectOutputStream.class, (stream, context) ->
+                ((java.io.ByteArrayOutputStream) context.arguments().get(0)).writeBytes(new byte[48_511]))) {
+            assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Gift", "Body", new ItemStack[]{item}))
+                .isFalse();
+            verify(sender).sendRawMessage(contains("[mail.send.attachments_too_large]"));
+            verifyNoInteractions(mysql);
+            assertThat(getCooldownMap()).isEmpty();
+            injectField(mailService, "dataOperator", mockDataOperator);
+            assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Gift", "Body", new ItemStack[]{item}))
+                .isTrue();
+        }
+    }
+
+    @Test
+    void mysqlChecksFinalCommandJsonInUtf8Bytes() throws Exception {
+        DataOperator<MailData> mysql = mock(MysqlDataOperator.class);
+        injectField(mailService, "dataOperator", mysql);
+        String limit = "x".repeat(65_531); // Four more bytes for the array and quotes.
+        List<String> oversized = List.of("é" + limit.substring(1));
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null, oversized))
+            .isFalse();
+        verify(sender).sendRawMessage(contains("[mail.send.commands_too_large]"));
+        verifyNoInteractions(mysql);
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null, List.of(limit)))
+            .isTrue();
+        verify(mysql).insert(any(MailData.class));
+    }
+
+    @Test
+    void largeCommandJsonIsAllowedOutsideMysql() {
+        assertThat(mailService.sendMail(sender, "ReceiverPlayer", "Test", "Body", null,
+            List.of("x".repeat(65_532)))).isTrue();
+        verify(mockDataOperator).insert(any(MailData.class));
     }
 
     // ==================== sendMail Tests ====================
@@ -962,6 +1006,70 @@ class MailServiceTest {
         }
     }
 
+    @Test
+    void systemMailRemovedByExpiryDoesNotCountAsDeleted() {
+        MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        mail.setId("expired");
+        mail.setRead(true);
+        when(mockQueryBuilder.list()).thenReturn(List.of(mail));
+        when(mockQueryBuilder.delete()).thenReturn(0);
+
+        MailService.DeleteResult result = mailService.deleteReadFromInbox(receiverUuid);
+
+        assertThat(result.getDeleted()).isZero();
+        assertThat(result.getNotRecorded()).isOne();
+        assertThat(mail.isDeletedByReceiver()).isFalse();
+        assertThat(mail.isDeletedBySender()).isFalse();
+    }
+
+    @Test
+    void systemMailCannotLoseUnclaimedItemsThroughDeletionApi() {
+        MailData reward = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        reward.setId("reward");
+        reward.setItems("items");
+
+        assertThat(mailService.recordDeletion(reward, receiverUuid)).isFalse();
+        mailService.deleteMail(reward, receiverUuid);
+        assertThat(reward.isDeletedByReceiver()).isFalse();
+        verifyNoInteractions(mockDataOperator);
+
+        reward.setClaimed(true);
+        assertThat(mailService.recordDeletion(reward, receiverUuid)).isTrue();
+        verify(mockQueryBuilder).delete();
+    }
+
+    @Test
+    void systemMailHasNoSenderMailboxToKeep() {
+        MailData mail = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        mail.setId("system");
+
+        assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
+        verify(mockQueryBuilder).eq("system");
+        verify(mockQueryBuilder).where("id");
+        verify(mockQueryBuilder).delete();
+    }
+
+    @Test
+    void systemMailRespectsBulkReadAndClaimFilters() throws Exception {
+        MailData reward = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        reward.setId("reward");
+        reward.setRead(true);
+        reward.setItems("items");
+        MailData note = createTestMail(null, "System", receiverUuid.toString(), "Receiver");
+        note.setId("note");
+        MailData ordinary = createTestMail("sender", "Sender", receiverUuid.toString(), "Receiver");
+        when(mockQueryBuilder.list()).thenReturn(List.of(reward, note, ordinary));
+
+        assertThat(mailService.deleteReadByReceiver(receiverUuid)).isZero();
+        reward.setClaimed(true);
+        assertThat(mailService.deleteReadByReceiver(receiverUuid)).isOne();
+        verify(mockQueryBuilder).eq("reward");
+        assertThat(mailService.deleteAllByReceiver(receiverUuid)).isEqualTo(2);
+        verify(mockQueryBuilder).eq("note");
+        verify(mockQueryBuilder, times(2)).delete();
+        assertThat(ordinary.isDeletedByReceiver()).isTrue();
+    }
+
     // ==================== deleteMail Tests ====================
 
     @Nested
@@ -1000,7 +1108,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, receiverUuid);
 
-            verify(mockDataOperator).delById("123");
+            verify(mockQueryBuilder).eq("123");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1164,7 +1273,7 @@ class MailServiceTest {
                 receiverUuid.toString(), "ReceiverPlayer");
             mail.setDeletedBySender(true);
             mail.setId("123");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).delById("123");
+            when(mockQueryBuilder.delete()).thenThrow(new DataAccessException("connection lost"));
 
             boolean recorded = mailService.recordDeletion(mail, receiverUuid);
 
@@ -1568,7 +1677,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, receiverUuid);
 
-            verify(mockDataOperator).delById("456");
+            verify(mockQueryBuilder).eq("456");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1581,7 +1691,8 @@ class MailServiceTest {
 
             mailService.deleteMail(mail, senderUuid);
 
-            verify(mockDataOperator).delById("789");
+            verify(mockQueryBuilder).eq("789");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -1594,7 +1705,8 @@ class MailServiceTest {
             mailService.deleteMail(mail, senderUuid);
 
             // Both flags should be true, so real delete
-            verify(mockDataOperator).delById("101");
+            verify(mockQueryBuilder).eq("101");
+            verify(mockQueryBuilder).delete();
         }
 
         @Test
@@ -2142,6 +2254,40 @@ class MailServiceTest {
                     runnable.run();
                     return null;
                 });
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+        void disconnectedBroadcastSenderLeavesRecoverableRefund(boolean reconnected) throws Exception {
+            var scheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
+            List<Runnable> pending = new ArrayList<>();
+            scheduler.globalOverride = pending::add;
+            scheduler.entityOverride = ignored -> { }; // Retired on disconnect.
+            injectField(mailService, "scheduler", scheduler);
+            UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
+            injectField(mailService, "plugin", plugin);
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{receiver});
+            ItemStack attachment = mock(ItemStack.class);
+            when(attachment.getType()).thenReturn(Material.DIAMOND);
+            doThrow(new DataAccessException("rejected")).when(mockDataOperator).insert(any(MailData.class));
+
+            try (var ignored = mockConstruction(BukkitObjectOutputStream.class, (stream, context) ->
+                    ((java.io.ByteArrayOutputStream) context.arguments().get(0)).writeBytes(new byte[]{1, 2, 3}))) {
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+            }
+            ArgumentCaptor<MailData> attempted = ArgumentCaptor.forClass(MailData.class);
+            verify(mockDataOperator).insert(attempted.capture());
+            Player replacement = mock(Player.class);
+            lenient().when(replacement.getUniqueId()).thenReturn(senderUuid);
+            mockedBukkit.when(() -> Bukkit.getPlayer(senderUuid)).thenReturn(reconnected ? replacement : null);
+            lenient().when(sender.isOnline()).thenReturn(reconnected);
+            pending.forEach(Runnable::run);
+
+            verifyNoInteractions(senderInventory);
+            verify(replacement, never()).getInventory();
+            verify(plugin.getLogger()).error(ArgumentMatchers.<String>argThat(line ->
+                line.contains(senderUuid.toString()) && line.contains(attempted.getValue().getId())
+                    && line.contains("AQID")));
         }
 
         @Test

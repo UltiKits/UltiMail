@@ -127,7 +127,7 @@ class UltiMailLanguageCatalogueTest {
                             + "storage refusals plus the attachment-preparation keys routed through "
                             + "attachmentFailureKey",
                     "mail.sendall.storage_unknown", "mail.sendall.storage_partial",
-                    "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed"),
+                    "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "BuiltInTexts.catalogueKey(MAIL_RECEIVED_PATH)",
                     "a receiver notified of new mail gets the catalogue entry for the received notice",
@@ -137,7 +137,8 @@ class UltiMailLanguageCatalogueTest {
                     "MailService#sendRaw (the modal-conversation channel) renders the refusal and "
                             + "confirmation literals at its call sites",
                     "mail.send.cooldown", "mail.send.subject_too_long", "mail.send.content_too_long",
-                    "mail.send.player_not_found", "mail.send.items_too_many", "mail.send.attachment_failed"),
+                    "mail.send.player_not_found", "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large",
+                    "mail.send.commands_too_large"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "key",
                     "MailService#logError/#logWarn render the storage and dispatch failure literals "
