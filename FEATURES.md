@@ -110,6 +110,8 @@ key instead of the removed `mail-expire-days` (`UltiKits/UltiMail#23`).
 "ultimail.use", description = "mail.command.description")` (a message-catalogue key the framework
 resolves in the viewer's language), `@CmdTarget(PLAYER)`. Eleven `@CmdMapping` sites, all listed below.
 
+Inbox entries and the claim and delete hints show mail numbers as plain digits (for example, `1000`) so players can copy them into commands.
+
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
 | ultimail.mail.broadcast | Send a text-only mail to every other offline/online player at once (admin), progress-reported every 50 recipients, running asynchronously; if there are no other players, report that mail was not sent | command | `/mail sendall <content>` (several words allowed) | ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAll |

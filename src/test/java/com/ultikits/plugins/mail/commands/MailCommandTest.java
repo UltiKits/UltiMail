@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +83,29 @@ class MailCommandTest {
     }
 
     // ==================== inbox Tests ====================
+
+    @Test
+    void inboxNumbersArePlainDigitsInEnglish() throws Exception {
+        TestHelper.injectField(mailCommand, "messages",
+                com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+        MailData last = createTestMail("Last", false, false);
+        last.setItems("attachment");
+        List<MailData> mails = new ArrayList<>(Collections.nCopies(999, createTestMail("Other", false, false)));
+        mails.add(last);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
+
+        mailCommand.inbox(player);
+        mailCommand.readByIndex(player, 1000);
+
+        ArgumentCaptor<String> lines = ArgumentCaptor.forClass(String.class);
+        verify(player, atLeastOnce()).sendMessage(lines.capture());
+        assertThat(lines.getAllValues())
+                .filteredOn(line -> line.endsWith("- Last") || line.contains("/mail claim ") || line.contains("/mail delete "))
+                .satisfiesExactly(
+                        line -> assertThat(line).startsWith("1000. "),
+                        line -> assertThat(line).contains("/mail claim 1000 "),
+                        line -> assertThat(line).contains("/mail delete 1000 "));
+    }
 
     @Nested
     @DisplayName("inbox 命令测试")
