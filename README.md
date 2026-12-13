@@ -45,8 +45,9 @@ Both broadcast commands require `ultimail.use` and `ultimail.admin.sendall`. Rec
 
 **Administrator migration (#87)**
 
-Recall sends one in-game mail per offline player. A custom message replaces the body and keeps
-the configured subject. Old `email.*` settings in `config/mail.yml` are ignored and can be removed.
+Recall sends one in-game mail to each offline player with a Bukkit name or a UUID listed as a
+recipient in stored mail. Players without either are skipped. A custom message replaces the body
+and keeps the configured subject. Old `email.*` settings in `config/mail.yml` are ignored and can be removed.
 The summary shows known players, in-game deliveries and any failures.
 
 Replace standalone `/recall` in scripts, command blocks and console jobs with `/mail recall`.
