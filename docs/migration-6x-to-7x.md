@@ -1,7 +1,21 @@
-# Migrating UltiMail text from 6.x to 7.x (UltiMail 3.0.0)
+# Migrating UltiMail text from 6.x to 7.x
 
 Back up the server and its `plugins/UltiMail/` files before upgrading. Mail storage, mailbox data and
 attachment serialisation are unchanged; this is a TEXT-migration note only.
+
+## Recall changes after 3.0.0
+
+UltiMail 3.0.0 registered `/recall` and `/callback`. Its 21 settings included ten `email.*`
+entries, including two recall text templates. Enabling email displayed an email count even
+though the address lookup failed. For the original settings and key map, see the
+[3.0.0 migration guide](https://github.com/UltiKits/UltiMail/blob/v3.0.0/docs/migration-6x-to-7x.md).
+
+In this build, replace `/recall` with `/mail recall`. Both `/mail recall` and `/callback` send
+only in-game mail to offline players. The summary omits the email count. This build ignores
+`email.*` on startup and reload. After upgrading, you can remove that section from
+`config/mail.yml`, including any saved SMTP credentials.
+
+## Migrating to the current build
 
 - The old `plugins/UltiMail/lang/en.yml` / `zh.yml` overrides are **no longer read**. The framework
   now loads this module's message catalogues from
@@ -12,9 +26,6 @@ attachment serialisation are unchanged; this is a TEXT-migration note only.
   entry uses (`<count>`, `<sender>`, `<receiver>`, ...). A key's arguments are visible in the
   shipped catalogue text itself.
 - After editing an override, apply it with `/ul reload UltiMail`.
-- `/mail recall` and `/callback` send only in-game mail to offline players. Old `email.*` keys
-  in `config/mail.yml` are ignored on startup and reload. You can remove that section, including
-  any saved SMTP credentials. The command no longer reports an email count.
 - Text settings in `config/mail.yml` (`messages.mail-received`, `recall.server-name`,
   `recall.subject`, `recall.content`): if you never
   edited them they now follow the message catalogue above in each viewer's language automatically.
