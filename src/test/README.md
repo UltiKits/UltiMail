@@ -69,13 +69,13 @@ src/test/java/com/ultikits/plugins/mail/
 - Getter/Setter 方法
 - equals/hashCode 合约
 
-### MailConfigTest (29 个测试)
+### MailConfigTest (34 tests)
 
 - 默认配置值
 - Getter/Setter 方法
 - 边界值测试
 - 消息占位符测试
-- 邮件 SMTP 配置测试
+- Legacy accessor compatibility and ignored recall email settings
 
 ## MockBukkit 迁移历史（2026-09）
 

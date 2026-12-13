@@ -68,8 +68,6 @@ public final class BuiltInTexts {
         keys.put("recall.server-name", "mail.recall.server_name");
         keys.put("recall.subject", "mail.recall.subject");
         keys.put("recall.content", "mail.recall.content");
-        keys.put("email.recall-subject", "mail.recall.email_subject");
-        keys.put("email.recall-content", "mail.recall.email_content");
         CATALOGUE_KEYS = Collections.unmodifiableMap(keys);
     }
 
@@ -94,8 +92,6 @@ public final class BuiltInTexts {
             case "recall.server-name" -> Set.of(SHIPPED_SERVER_NAME, SHIPPED_SERVER_NAME_EN);
             case "recall.subject" -> Set.of(SHIPPED_RECALL_SUBJECT, SHIPPED_RECALL_SUBJECT_EN);
             case "recall.content" -> Set.of(SHIPPED_RECALL_CONTENT, SHIPPED_RECALL_CONTENT_EN);
-            case "email.recall-subject" -> Set.of(SHIPPED_RECALL_EMAIL_SUBJECT, SHIPPED_RECALL_EMAIL_SUBJECT_EN);
-            case "email.recall-content" -> Set.of(SHIPPED_RECALL_EMAIL_CONTENT, SHIPPED_RECALL_EMAIL_CONTENT_EN);
             default -> Set.of();
         };
     }

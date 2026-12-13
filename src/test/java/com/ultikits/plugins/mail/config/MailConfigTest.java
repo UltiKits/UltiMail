@@ -66,9 +66,9 @@ class MailConfigTest {
         }
 
         @Test
-        @DisplayName("declares 21 keys, including the new opt-in expiry key, not the removed one")
-        void declaresTwentyOneKeys() {
-            assertThat(declaredPaths()).hasSize(21).contains("expiry.retention-days");
+        @DisplayName("declares 11 keys, including the new opt-in expiry key, not the removed one")
+        void declaresElevenKeys() {
+            assertThat(declaredPaths()).hasSize(11).contains("expiry.retention-days");
         }
     }
 
@@ -272,8 +272,8 @@ class MailConfigTest {
     }
     
     @Nested
-    @DisplayName("邮件服务器配置测试")
-    class EmailConfigTests {
+    @DisplayName("Legacy accessors remain available to callers")
+    class LegacyAccessorTests {
         
         @Test
         @DisplayName("默认服务器地址应该是示例地址")
