@@ -16,6 +16,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.text.NumberFormat;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -199,7 +200,7 @@ public final class TestMessages implements Messages {
             return inserting(unparsed.name(), unparsed.value());
         }
         if (arg instanceof Arg.Numeric numeric) {
-            return inserting(numeric.name(), String.valueOf(numeric.value()));
+            return inserting(numeric.name(), NumberFormat.getInstance(Locale.forLanguageTag(code)).format(numeric.value()));
         }
         if (arg instanceof Arg.Moment moment) {
             return inserting(moment.name(), moment.value().toString());

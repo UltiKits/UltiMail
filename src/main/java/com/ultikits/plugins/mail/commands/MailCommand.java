@@ -105,7 +105,7 @@ public class MailCommand extends BaseCommandExecutor {
         int index = 1;
         for (MailData mail : mails) {
             messages.send(player, messages.key("mail.inbox.entry"),
-                Arg.number("index", index++),
+                Arg.string("index", Integer.toString(index++)),
                 Arg.text("status", Text.of(messages.key(mail.isRead()
                     ? "mail.inbox.status.read" : "mail.inbox.status.unread"))),
                 Arg.string("subject", mail.getSubject()),
@@ -206,11 +206,11 @@ public class MailCommand extends BaseCommandExecutor {
                 messages.send(player, messages.key("mail.detail.items_claimed"));
             } else {
                 messages.send(player, messages.key("mail.detail.items_hint"),
-                    Arg.number("index", index));
+                    Arg.string("index", Integer.toString(index)));
             }
         }
 
-        messages.send(player, messages.key("mail.detail.delete_hint"), Arg.number("index", index));
+        messages.send(player, messages.key("mail.detail.delete_hint"), Arg.string("index", Integer.toString(index)));
     }
 
     @CmdTarget(CmdTarget.CmdTargetType.PLAYER)

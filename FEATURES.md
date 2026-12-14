@@ -118,6 +118,8 @@ for deferred command delivery or rollback, single deletion returns `mail.delete.
 and both batches count the mail as not recorded. A deletion retry through the API uses the
 current command mail from storage so it preserves a completed rollback.
 
+Inbox entries and the claim and delete hints show mail numbers as plain digits (for example, `1000`) so players can copy them into commands.
+
 | ID | Feature | Kind | How to reach | Permission | Target | Tier | Manual | Source |
 |---|---|---|---|---|---|---|---|---|
 | ultimail.mail.broadcast | Send a text-only mail to every other offline/online player at once (admin), progress-reported every 50 recipients, running asynchronously; if there are no other players, report that mail was not sent | command | `/mail sendall <content>` (several words allowed) | ultimail.use + ultimail.admin.sendall | player | admin | brief | MailCommand#sendAllFreeText → #sendAll |
