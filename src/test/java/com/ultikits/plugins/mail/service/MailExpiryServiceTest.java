@@ -44,6 +44,7 @@ class MailExpiryServiceTest {
         config = new MailConfig();
         config.setExpiryRetentionDays(30);
         service = new MailExpiryService(plugin, config, fixedClock(NOW));
+        TestHelper.injectField(service, "mailService", new MailService());
         TestHelper.injectField(service, "messages",
                 com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
     }
@@ -62,6 +63,9 @@ class MailExpiryServiceTest {
 
     private void stored(MailData... mails) {
         when(operator.getAll()).thenReturn(Arrays.asList(mails));
+        for (MailData mail : mails) {
+            when(operator.getById(mail.getId())).thenReturn(mail);
+        }
     }
 
     @Test
@@ -270,6 +274,7 @@ class MailExpiryServiceTest {
             container.registerType(java.time.Clock.class, fixedClock(NOW));
             container.registerType(com.ultikits.ultitools.text.Messages.class,
                     com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+            container.registerType(MailService.class, new MailService());
             container.registerBean(MailExpiryService.class);
             assertThat(container.getBean(MailExpiryService.class)).isNotNull();
         } finally {

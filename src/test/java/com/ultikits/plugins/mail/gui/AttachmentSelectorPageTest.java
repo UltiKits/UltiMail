@@ -184,15 +184,16 @@ class AttachmentSelectorPageTest {
         }
 
         @Test
-        @DisplayName("an empty selection confirms with no callback and no hand-over")
-        void emptySelectionConfirmsQuietly() {
+        @DisplayName("confirm passes an empty array for text-only mail")
+        void emptySelectionContinuesWithoutAttachments() {
             AtomicReference<ItemStack[]> handed = new AtomicReference<>();
-            AttachmentSelectorPage page = page(27, handed::set, () -> { });
+            AttachmentSelectorPage page = page(27, handed::set, () -> { throw new AssertionError("Unexpected cancellation"); });
 
             page.confirm(session);
+            page.guiClosed();
 
             verify(session).close();
-            assertThat(handed.get()).isNull();
+            assertThat(handed.get()).isEmpty();
             assertThat(countType(player.getInventory(), Material.STONE)).isZero();
         }
     }

@@ -8,7 +8,10 @@ import com.ultikits.plugins.mail.gui.MailboxGUI;
 import com.ultikits.plugins.mail.gui.SentboxGUI;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.TestHelper;
+import com.ultikits.plugins.mail.utils.TestScheduler;
 
+import com.ultikits.ultitools.annotations.command.CmdMapping;
+import com.ultikits.ultitools.annotations.command.CmdTarget;
 import org.bukkit.Material;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -275,6 +278,11 @@ class MailCommandTest {
         }
     }
 
+    private void listInbox() {
+        mailCommand.inbox(player);
+        clearInvocations(player);
+    }
+
     // ==================== readByIndex Tests ====================
 
     @Nested
@@ -288,6 +296,7 @@ class MailCommandTest {
             mails.add(createTestMail("sender", false, false));
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 5);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -300,6 +309,7 @@ class MailCommandTest {
             mails.add(createTestMail("sender", false, false));
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 0);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -312,6 +322,7 @@ class MailCommandTest {
             mails.add(createTestMail("sender", false, false));
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, -1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -325,6 +336,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(mockMailService).markAsRead(mail);
@@ -340,6 +352,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             // Should show sender, subject, time, content, delete hint = at least 6 messages
@@ -358,6 +371,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(mockMailService).executeMailCommands(player, mail);
@@ -372,6 +386,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(mockMailService, never()).executeMailCommands(any(), any());
@@ -387,6 +402,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(mockMailService, never()).executeMailCommands(any(), any());
@@ -402,6 +418,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
@@ -419,6 +436,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(player, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
@@ -438,6 +456,7 @@ class MailCommandTest {
         void shouldShowErrorForInvalidIndex() {
             when(mockMailService.getInbox(playerUuid)).thenReturn(new ArrayList<>());
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -453,6 +472,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.already_claimed]")));
@@ -467,6 +487,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.no_items]")));
@@ -491,6 +512,7 @@ class MailCommandTest {
                 lenient().when(item.getType()).thenReturn(Material.DIAMOND);
             }
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.inventory_full]")));
@@ -514,6 +536,7 @@ class MailCommandTest {
             ItemStack diamond = mock(ItemStack.class);
             when(mockMailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{diamond}));
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.success]")));
@@ -533,6 +556,7 @@ class MailCommandTest {
             when(playerInventory.getStorageContents()).thenReturn(new ItemStack[]{null});
             when(mockMailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.nothingToClaim());
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
@@ -558,6 +582,7 @@ class MailCommandTest {
             when(playerInventory.getStorageContents()).thenReturn(new ItemStack[]{null, null});
             when(mockMailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
@@ -565,6 +590,149 @@ class MailCommandTest {
             assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.not_recorded]"));
             assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
         }
+    }
+
+    @Test
+    void hintsFollowNestedInboxQueuedUntilReadReturns() throws Exception {
+        List<Runnable> nestedCommands = new ArrayList<>();
+        List<Runnable> nextTick = new ArrayList<>();
+        TestScheduler scheduler = new TestScheduler();
+        scheduler.entityOverride = nextTick::add;
+        TestHelper.injectField(mailCommand, "scheduler", scheduler);
+
+        MailData first = createTestMail("First", false, false);
+        first.setCommands("[\"mail inbox\"]");
+        first.setItems("attachment");
+        MailData second = createTestMail("Second", false, false);
+        MailData third = createTestMail("Third", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(second, first))
+                .thenReturn(List.of(third, second, first));
+        doAnswer(call -> {
+            // Paper queues nested commands until the outer handler has returned.
+            nestedCommands.add(() -> mailCommand.inbox(player));
+            return null;
+        }).when(mockMailService).executeMailCommands(player, first);
+
+        listInbox();
+        mailCommand.readByIndex(player, 2);
+        nestedCommands.forEach(Runnable::run);
+        nextTick.forEach(Runnable::run);
+
+        verify(player, never()).sendMessage("[mail.detail.items_hint] index=2");
+        verify(player, never()).sendMessage("[mail.detail.delete_hint] index=2");
+        var chat = inOrder(player);
+        chat.verify(player).sendMessage("[mail.inbox.hint]");
+        chat.verify(player).sendMessage("[mail.detail.items_hint] index=3");
+        chat.verify(player).sendMessage("[mail.detail.delete_hint] index=3");
+        verify(mockMailService).executeMailCommands(player, first);
+    }
+
+    @Test
+    void detailHintsFollowInboxRefreshDuringCommandDispatch() {
+        MailData first = createTestMail("First", false, false);
+        first.setCommands("[\"mail inbox\"]");
+        first.setItems("attachment");
+        MailData second = createTestMail("Second", false, false);
+        MailData third = createTestMail("Third", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(second, first))
+                .thenReturn(List.of(third, second, first));
+        doAnswer(call -> {
+            mailCommand.inbox(player);
+            return null;
+        }).when(mockMailService).executeMailCommands(player, first);
+
+        listInbox();
+        mailCommand.readByIndex(player, 2);
+
+        verify(player).sendMessage("[mail.detail.items_hint] index=3");
+        verify(player).sendMessage("[mail.detail.delete_hint] index=3");
+    }
+
+    @Test
+    void detailOmitsNumberedHintsWhenRefreshDropsTheMessage() {
+        MailData mail = createTestMail("First", false, false);
+        mail.setCommands("[\"mail inbox\"]");
+        mail.setItems("attachment");
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail))
+                .thenReturn(List.of(mail)).thenReturn(List.of());
+        doAnswer(call -> {
+            mailCommand.inbox(player);
+            return null;
+        }).when(mockMailService).executeMailCommands(player, mail);
+
+        listInbox();
+        mailCommand.readByIndex(player, 1);
+
+        verify(player).sendMessage("[mail.help.inbox]");
+        verify(player, never()).sendMessage(contains("[mail.detail.items_hint]"));
+        verify(player, never()).sendMessage(contains("[mail.detail.delete_hint]"));
+    }
+
+    @Test
+    void arrivalKeepsListedNumbersBoundToFreshRows() {
+        MailData first = createTestMail("First", false, false);
+        MailData second = createTestMail("Second", false, false);
+        MailData third = createTestMail("Third", false, false);
+        MailData current = createTestMail("First", true, true);
+        current.setId(first.getId());
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(second, first))
+                .thenReturn(List.of(third, second, current));
+
+        mailCommand.inbox(player);
+        mailCommand.readByIndex(player, 2);
+        mailCommand.claim(player, 2);
+        mailCommand.delete(player, 2);
+
+        verify(mockMailService).markAsRead(same(current));
+        verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.already_claimed]")));
+        verify(mockMailService).recordDeletion(same(current), eq(playerUuid));
+        verify(mockMailService, never()).recordDeletion(same(second), any());
+    }
+
+    @Test
+    void missingSelectionRequiresRefreshBeforeDeletion() {
+        MailData first = createTestMail("First", false, false);
+        MailData replacement = createTestMail("Replacement", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(first))
+                .thenReturn(List.of(replacement));
+
+        mailCommand.inbox(player);
+        mailCommand.delete(player, 1);
+        verify(mockMailService, never()).recordDeletion(any(), any());
+        verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.help.inbox]")));
+
+        mailCommand.inbox(player);
+        mailCommand.delete(player, 1);
+        verify(mockMailService).recordDeletion(replacement, playerUuid);
+    }
+
+    @Test
+    void reconnectWithSameUuidRequiresNewListing() {
+        Player rejoined = mock(Player.class);
+        when(rejoined.getUniqueId()).thenReturn(playerUuid);
+        MailData mail = createTestMail("First", false, false);
+        when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail));
+
+        mailCommand.inbox(player);
+        mailCommand.delete(rejoined, 1);
+
+        verify(mockMailService, never()).recordDeletion(any(), any());
+        verify(rejoined).sendMessage("[mail.help.inbox]");
+
+        mailCommand.inbox(rejoined);
+        mailCommand.delete(rejoined, 1);
+        verify(mockMailService).recordDeletion(mail, playerUuid);
+    }
+
+    @Test
+    void noListingCannotSelectAnUnseenMail() {
+        lenient().when(mockMailService.getInbox(playerUuid))
+                .thenReturn(List.of(createTestMail("Unseen", false, false)));
+
+        mailCommand.delete(player, 1);
+
+        verify(mockMailService, never()).recordDeletion(any(), any());
+        verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.help.inbox]")));
     }
 
     // ==================== delete Tests ====================
@@ -578,6 +746,7 @@ class MailCommandTest {
         void shouldShowErrorForInvalidIndex() {
             when(mockMailService.getInbox(playerUuid)).thenReturn(new ArrayList<>());
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -593,6 +762,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.claim_first]")));
@@ -608,6 +778,7 @@ class MailCommandTest {
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
             when(mockMailService.recordDeletion(mail, playerUuid)).thenReturn(true);
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(mockMailService).recordDeletion(mail, playerUuid);
@@ -625,6 +796,7 @@ class MailCommandTest {
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
             when(mockMailService.recordDeletion(mail, playerUuid)).thenReturn(true);
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(mockMailService).recordDeletion(mail, playerUuid);
@@ -675,6 +847,7 @@ class MailCommandTest {
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
             when(mockMailService.recordDeletion(mail, playerUuid)).thenReturn(false);
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.delete.not_recorded]")));
@@ -804,9 +977,8 @@ class MailCommandTest {
 
             mailCommand.help(player);
 
-            // handleHelp is called, but the sendall line should not be sent
-            // The sendall line contains ChatColor.RED, and is only sent if hasPermission is true
-            // We need to verify the exact calls
+            verify(player).sendMessage("[mail.help.inbox]");
+            verify(player, never()).sendMessage("[mail.help.sendall]");
         }
 
         @Test
@@ -854,21 +1026,35 @@ class MailCommandTest {
                     com.ultikits.ultitools.annotations.command.CmdExecutor.class
                 );
 
-            assertThat(annotation.permission()).isEqualTo("ultimail.use");
+            assertThat(annotation.permission()).isEmpty();
+            for (var method : MailCommand.class.getDeclaredMethods()) {
+                CmdMapping mapping = method.getAnnotation(CmdMapping.class);
+                if (mapping != null) {
+                    String expected = switch (mapping.format()) {
+                        case "recall <message...>" -> "ultimail.recall";
+                        case "sendall <content...>" -> "ultimail.admin.sendall";
+                        default -> "ultimail.use";
+                    };
+                    assertThat(mapping.permission()).as(method.getName()).isEqualTo(expected);
+                }
+            }
         }
 
         @Test
-        @DisplayName("类应该有 @CmdTarget(PLAYER) 注解")
-        void shouldHavePlayerTarget() {
-            com.ultikits.ultitools.annotations.command.CmdTarget annotation =
-                MailCommand.class.getAnnotation(
-                    com.ultikits.ultitools.annotations.command.CmdTarget.class
-                );
-
-            assertThat(annotation).isNotNull();
-            assertThat(annotation.value()).isEqualTo(
-                com.ultikits.ultitools.annotations.command.CmdTarget.CmdTargetType.PLAYER
-            );
+        void onlyRecallAlsoAcceptsConsoleSenders() {
+            assertThat(MailCommand.class.getAnnotation(CmdTarget.class)).isNull();
+            for (var method : MailCommand.class.getDeclaredMethods()) {
+                CmdMapping mapping = method.getAnnotation(CmdMapping.class);
+                if (mapping == null) {
+                    continue;
+                }
+                CmdTarget target = method.getAnnotation(CmdTarget.class);
+                if (mapping.format().equals("recall <message...>")) {
+                    assertThat(target).isNull();
+                } else {
+                    assertThat(target.value()).as(mapping.format()).isEqualTo(CmdTarget.CmdTargetType.PLAYER);
+                }
+            }
         }
     }
 
@@ -893,6 +1079,7 @@ class MailCommandTest {
             ItemStack diamond = mock(ItemStack.class);
             when(mockMailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{diamond}));
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(mockMailService).claimAttachment(mail, player);
@@ -914,6 +1101,7 @@ class MailCommandTest {
             ItemStack diamond = mock(ItemStack.class);
             when(mockMailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{diamond}));
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(mockMailService).claimAttachment(mail, player);
@@ -933,6 +1121,7 @@ class MailCommandTest {
             when(stone.getType()).thenReturn(Material.STONE);
             when(playerInventory.getStorageContents()).thenReturn(new ItemStack[]{stone, stone});
 
+            listInbox();
             mailCommand.claim(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.inventory_full]")));
@@ -955,6 +1144,7 @@ class MailCommandTest {
             mails.add(mail);
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             // Should not contain items hints
@@ -968,6 +1158,7 @@ class MailCommandTest {
         void shouldFailForEmptyInbox() {
             when(mockMailService.getInbox(playerUuid)).thenReturn(new ArrayList<>());
 
+            listInbox();
             mailCommand.readByIndex(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -982,6 +1173,7 @@ class MailCommandTest {
             mails.add(createTestMail("sender3", false, false));
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.readByIndex(player, 3);
 
             verify(mockMailService).markAsRead(mails.get(2));
@@ -1052,6 +1244,7 @@ class MailCommandTest {
         void shouldFailForEmptyInboxDelete() {
             when(mockMailService.getInbox(playerUuid)).thenReturn(new ArrayList<>());
 
+            listInbox();
             mailCommand.delete(player, 1);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -1064,6 +1257,7 @@ class MailCommandTest {
             mails.add(createTestMail("sender", false, false));
             when(mockMailService.getInbox(playerUuid)).thenReturn(mails);
 
+            listInbox();
             mailCommand.delete(player, 2);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.error.invalid_index]")));
@@ -1241,6 +1435,7 @@ class MailCommandTest {
     // Helper methods
     private MailData createTestMail(String senderName, boolean read, boolean claimed) {
         MailData mail = new MailData();
+        mail.setId(UUID.randomUUID().toString());
         mail.setSenderUuid("sender-uuid");
         mail.setSenderName(senderName);
         mail.setReceiverUuid(playerUuid.toString());
