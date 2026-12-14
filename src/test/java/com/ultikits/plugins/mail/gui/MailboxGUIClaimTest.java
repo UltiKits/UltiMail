@@ -92,6 +92,19 @@ class MailboxGUIClaimTest {
                 .serialize(messages.render(messages.key(key), (java.util.Locale) null, args));
     }
 
+    @Test
+    void everyClickShowsFullBody() {
+        MailData mail = new MailData();
+        String body = "This message exceeds thirty characters. END";
+        mail.setContent(body);
+        click(mail);
+        assertThat(messages()).anyMatch(line -> line.contains(body));
+
+        mail.setRead(true);
+        click(mail);
+        assertThat(messages()).anyMatch(line -> line.contains(body));
+    }
+
     private MailData unclaimedMailWithItems() {
         MailData mail = new MailData();
         mail.setId("mail-9");
