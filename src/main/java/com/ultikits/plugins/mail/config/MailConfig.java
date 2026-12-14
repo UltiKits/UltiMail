@@ -77,41 +77,27 @@ public class MailConfig extends AbstractConfigEntity {
     @NotEmpty
     private String recallContent = BuiltInTexts.SHIPPED_RECALL_CONTENT;
 
-    // ========== 真实邮件发送配置 / real-email feature ==========
-
-    @ConfigEntry(path = "email.enabled", comment = "{mail.config.email_enabled}")
+    // Preserve the public Lombok accessors for existing callers. These values are
+    // no longer bound to the configuration file or used for delivery.
+    @Deprecated
     private boolean emailEnabled = false;
-
-    @ConfigEntry(path = "email.smtp-host", comment = "{mail.config.email_smtp_host}")
-    @NotEmpty
+    @Deprecated
     private String smtpHost = "smtp.example.com";
-
-    @ConfigEntry(path = "email.smtp-port", comment = "{mail.config.email_smtp_port}")
-    @Range(min = 1, max = 65535)
+    @Deprecated
     private int smtpPort = 587;
-
-    @ConfigEntry(path = "email.smtp-username", comment = "{mail.config.email_smtp_username}")
+    @Deprecated
     private String smtpUsername = "";
-
-    @ConfigEntry(path = "email.smtp-password", comment = "{mail.config.email_smtp_password}")
+    @Deprecated
     private String smtpPassword = "";
-
-    @ConfigEntry(path = "email.smtp-from-email", comment = "{mail.config.email_smtp_from_email}")
-    @NotEmpty
+    @Deprecated
     private String smtpFromEmail = "noreply@example.com";
-
-    @ConfigEntry(path = "email.smtp-ssl", comment = "{mail.config.email_smtp_ssl}")
+    @Deprecated
     private boolean smtpSsl = false;
-
-    @ConfigEntry(path = "email.smtp-starttls", comment = "{mail.config.email_smtp_starttls}")
+    @Deprecated
     private boolean smtpStartTls = true;
-
-    @ConfigEntry(path = "email.recall-subject", comment = "{mail.config.email_recall_subject}")
-    @NotEmpty
+    @Deprecated
     private String recallEmailSubject = BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT;
-
-    @ConfigEntry(path = "email.recall-content", comment = "{mail.config.email_recall_content}")
-    @NotEmpty
+    @Deprecated
     private String recallEmailContent = BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT;
 
     public MailConfig() {

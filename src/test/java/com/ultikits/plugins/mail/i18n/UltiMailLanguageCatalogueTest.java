@@ -88,11 +88,11 @@ class UltiMailLanguageCatalogueTest {
                     "mail.sent.status.read", "mail.sent.status.unread"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
                     "key",
-                    "RecallCommand#text renders the message-catalogue key of the six config/mail.yml "
+                    "RecallCommand#text renders the message-catalogue key of the four config/mail.yml "
                             + "text settings (BuiltInTexts#CATALOGUE_KEYS) when the setting is still built-in "
                             + "text, in the viewer-less recall locale (one render call since the UAT b2 fix)",
                     "mail.notify.received", "mail.recall.server_name", "mail.recall.subject",
-                    "mail.recall.content", "mail.recall.email_subject", "mail.recall.email_content"),
+                    "mail.recall.content"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
                     "BuiltInTexts.catalogueKey(\"recall.server-name\")",
                     "the recall server name, when still built-in text, renders the catalogue entry",
@@ -127,7 +127,7 @@ class UltiMailLanguageCatalogueTest {
                             + "storage refusals plus the attachment-preparation keys routed through "
                             + "attachmentFailureKey",
                     "mail.sendall.storage_unknown", "mail.sendall.storage_partial",
-                    "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed"),
+                    "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "BuiltInTexts.catalogueKey(MAIL_RECEIVED_PATH)",
                     "a receiver notified of new mail gets the catalogue entry for the received notice",
@@ -137,13 +137,15 @@ class UltiMailLanguageCatalogueTest {
                     "MailService#sendRaw (the modal-conversation channel) renders the refusal and "
                             + "confirmation literals at its call sites",
                     "mail.send.cooldown", "mail.send.subject_too_long", "mail.send.content_too_long",
-                    "mail.send.player_not_found", "mail.send.items_too_many", "mail.send.attachment_failed"),
+                    "mail.send.player_not_found", "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large",
+                    "mail.send.commands_too_large"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "key",
                     "MailService#logError/#logWarn render the storage and dispatch failure literals "
                             + "at their call sites",
                     "mail.log.claim_failed", "mail.log.command_failed", "mail.log.command_rejected",
-                    "mail.log.commands_failed", "mail.log.commands_reader_offline", "mail.log.deserialize_failed", "mail.log.mark_read_failed",
+                    "mail.log.commands_failed", "mail.log.commands_mail_deleted", "mail.log.commands_reader_offline", "mail.log.commands_rollback_failed",
+                    "mail.log.commands_rollback_unconfirmed", "mail.log.deserialize_failed", "mail.log.mark_read_failed",
                     "mail.log.serialize_failed", "mail.log.update_failed")
     ));
 
@@ -160,6 +162,16 @@ class UltiMailLanguageCatalogueTest {
     }
 
     // ================================================================== the module itself
+
+    @Test
+    void recallOffersOnlyInGameDelivery() {
+        for (String language : REQUIRED_CODES) {
+            assertThat(CatalogueText.entries(language).keySet()).as(language)
+                    .contains("mail.recall.game_mails", "mail.recall.subject", "mail.recall.content")
+                    .doesNotContain("mail.recall.emails", "mail.log.recall_no_ultilogin",
+                            "mail.log.recall_email_failed", "mail.config.email_enabled");
+        }
+    }
 
     @Test
     @DisplayName("control: the scan reached this module's source and catalogues")

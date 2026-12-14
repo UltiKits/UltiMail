@@ -14,6 +14,7 @@ import com.ultikits.ultitools.annotations.PostConstruct;
 import com.ultikits.ultitools.annotations.Service;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
+import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
@@ -32,6 +33,7 @@ import org.yaml.snakeyaml.external.biz.base64Coder.Base64Coder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,14 +68,30 @@ public class MailService {
 
     private DataOperator<MailData> dataOperator;
 
+    // Only the global task and Paper's synchronous tick-end event access this queue.
+    private final Queue<Runnable> pendingCommands = new ArrayDeque<>();
+
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
 
+    // Storage may return different objects for the same row. Never block the server thread
+    // waiting for expiry, or hold a Java monitor across a scheduler tick.
+    private final Set<String> busyMail = Collections.synchronizedSet(new HashSet<>());
+
+    private static final int MYSQL_TEXT_BYTES = 65_535;
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>(){}.getType();
 
     /** The config path of the received-mail notice, for the built-in/operator split. */
     static final String MAIL_RECEIVED_PATH = "messages.mail-received";
+
+    boolean reserveMail(String id) {
+        return busyMail.add(id);
+    }
+
+    void releaseMail(String id) {
+        busyMail.remove(id);
+    }
 
     /**
      * Initialize the mail service.
@@ -107,6 +125,10 @@ public class MailService {
     /**
      * Send a mail to a player with optional commands.
      * This is the full API method for third-party plugins.
+     * On MySQL the Gson command array must fit 65,535 UTF-8 bytes, including escaping.
+     * Oversize input returns false before insertion. A storage exception may leave delivery
+     * uncertain. Callers own any items they removed and must verify delivery before refunding
+     * or retrying after an exception.
      *
      * @param sender Sender player
      * @param receiverName Receiver name
@@ -154,6 +176,11 @@ public class MailService {
                 receiverUuid, receiverName, subject, content, items, commands);
         } catch (AttachmentPreparationFailure failure) {
             sendRaw(sender, attachmentFailureKey(failure));
+            return false;
+        }
+
+        if (mail.getCommands() != null && exceedsTextCapacity(mail.getCommands())) {
+            sendRaw(sender, "mail.send.commands_too_large");
             return false;
         }
 
@@ -216,7 +243,7 @@ public class MailService {
             try {
                 payload = prepareAttachmentPayload(items);
             } catch (AttachmentPreparationFailure failure) {
-                scheduleBroadcastFailure(sender, refundable, attachmentFailureKey(failure));
+                scheduleBroadcastFailure(sender, refundable, null, attachmentFailureKey(failure));
                 return;
             }
             int total = players.length;
@@ -244,13 +271,13 @@ public class MailService {
                         + " from " + senderUuid + " to " + mail.getReceiverUuid()
                         + " (confirmed deliveries: " + sent + "/" + recipients + ")");
                     if (readyToCommit.get() || failure.getSuppressed().length > 0) {
-                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_unknown",
+                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_unknown",
                             Arg.number("sent", sent), Arg.string("mail", mail.getId()));
                     } else if (sent > 0) {
-                        scheduleBroadcastFailure(sender, null, "mail.sendall.storage_partial",
+                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_partial",
                             Arg.number("sent", sent), Arg.number("total", recipients));
                     } else {
-                        scheduleBroadcastFailure(sender, refundable, "mail.sendall.storage_failed");
+                        scheduleBroadcastFailure(sender, refundable, mail, "mail.sendall.storage_failed");
                     }
                     return;
                 }
@@ -279,9 +306,21 @@ public class MailService {
         return true;
     }
 
-    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, String noticeKey, Arg... args) {
-        scheduler.entity(sender).run(() -> {
-            if (returned != null) {
+    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, MailData failedMail,
+                                          String noticeKey, Arg... args) {
+        // An entity task can retire on quit without ever reaching the refund.
+        boolean refund = returned != null && returned.length > 0;
+        var context = refund ? scheduler.global() : scheduler.entity(sender);
+        context.run(() -> {
+            if (refund && Bukkit.getPlayer(sender.getUniqueId()) != sender) {
+                String details = failedMail == null || failedMail.getItems() == null
+                    ? "unprepared items=" + Arrays.toString(returned)
+                    : "mail=" + failedMail.getId() + " itemsBase64=" + failedMail.getItems().replaceAll("\\s", "");
+                plugin.getLogger().error("Undelivered broadcast refund for " + sender.getUniqueId()
+                    + " (zero deliveries). Restore manually: " + details);
+                return;
+            }
+            if (refund) {
                 ItemReturns.giveOrDrop(sender, returned);
             }
             messages.send(sender, messages.key(noticeKey), args);
@@ -289,12 +328,15 @@ public class MailService {
     }
 
     private static String attachmentFailureKey(AttachmentPreparationFailure failure) {
+        if (failure.issue == AttachmentIssue.SIZE) {
+            return "mail.send.attachments_too_large";
+        }
         return failure.issue == AttachmentIssue.LIMIT
             ? "mail.send.items_too_many"
             : "mail.send.attachment_failed";
     }
 
-    private enum AttachmentIssue { LIMIT, SERIALIZATION }
+    private enum AttachmentIssue { LIMIT, SIZE, SERIALIZATION }
 
     private static final class AttachmentPreparationFailure extends RuntimeException {
         private final AttachmentIssue issue;
@@ -350,7 +392,19 @@ public class MailService {
         if (validItems.size() > config.getMaxItems()) {
             throw new AttachmentPreparationFailure(AttachmentIssue.LIMIT, null);
         }
-        return validItems.isEmpty() ? null : serializeItems(validItems.toArray(new ItemStack[0]));
+        if (validItems.isEmpty()) {
+            return null;
+        }
+        String payload = serializeItems(validItems.toArray(new ItemStack[0]));
+        if (exceedsTextCapacity(payload)) {
+            throw new AttachmentPreparationFailure(AttachmentIssue.SIZE, null);
+        }
+        return payload;
+    }
+
+    private boolean exceedsTextCapacity(String value) {
+        return dataOperator instanceof MysqlDataOperator<?>
+            && value.getBytes(StandardCharsets.UTF_8).length > MYSQL_TEXT_BYTES;
     }
 
     /**
@@ -633,8 +687,24 @@ public class MailService {
         }
     }
 
+    @FunctionalInterface
+    private interface GlobalTasks {
+        void run(Runnable task);
+    }
+
+    /** Keep the timing of the global task independent of the reader check and rollback. */
+    private record TickEndScheduler(GlobalTasks global) {}
+
+    /** Paper processes closed connections after global tasks and before tick end (#108). */
+    public void dispatchPendingCommands() {
+        Runnable task;
+        while ((task = pendingCommands.poll()) != null) {
+            task.run();
+        }
+    }
+
     /**
-     * {@link #executeMailCommands}, with the commands themselves run on the next server tick
+     * {@link #executeMailCommands}, with the commands run at the end of the next server tick
      * (UltiKits/UltiMail#43). For a caller that is itself inside an inventory click handler, as the
      * mailbox GUI is: since UltiTools-Reborn#541 a module command body runs at the moment it is
      * dispatched, so an attached command that opens or closes an inventory ({@code /kits}, another
@@ -655,16 +725,9 @@ public class MailService {
      * already stored — the reward commands would then be recorded as run and never replayed
      * (75 review P2-1). On the global context the tick arrives whatever the reader did.
      * <p>
-     * <b>A reader who logged off before that tick gets nothing run and the marker cleared again</b>
-     * (UltiKits/UltiMail#76). Before, the task ran the commands anyway: a {@code console:} command
-     * naming the reader usually found no player, a player command did nothing, and the stored marker
-     * kept the mail from ever running them again. Now the task checks {@link Player#isOnline()} first;
-     * for a reader who is gone it runs no command, clears the marker in memory and in storage, and logs
-     * a warning, so the commands run the next time the mail is read. Running them in the click itself
-     * instead is not possible: that is the {@code InventoryClickEvent} #43 moved them out of. Nothing
-     * runs twice: the task either runs every command or none, and a reader who is offline cannot read
-     * the mail again before the marker is cleared. If the clearing write fails the stored marker stays
-     * set and the logged error is the only trace (the commands are then lost, as they were before).
+     * Dispatch requires the original connection, even if the same account has rejoined.
+     * On disconnect, clear only the executed marker so later edits survive (UltiMail#78).
+     * A failed rollback is logged without promising a retry.
      * <p>
      * 与 {@link #executeMailCommands} 相同，但命令本身推迟到下一个服务器 tick 执行，供在背包点击处理中调用。
      *
@@ -672,38 +735,94 @@ public class MailService {
      * @param mail   the mail whose attached commands are run
      */
     public void executeMailCommandsDeferred(Player player, MailData mail) {
-        List<String> commands = recordCommandsExecuted(player, mail);
+        List<String> commands = reserveAndRecordCommands(player, mail);
         if (commands == null) {
             return;
         }
+        var scheduler = new TickEndScheduler(task ->
+            this.scheduler.global().run(() -> pendingCommands.add(task)));
         try {
-            scheduler.global().run(() -> dispatchIfStillOnline(player, mail, commands));
+            scheduler.global().run(() -> dispatchIfStillConnected(player, mail, commands));
         } catch (RuntimeException e) {
-            mail.setCommandsExecuted(false);
-            // Best effort: if this reset write fails too, the stored flag stays set and the line logged below
-            // is the only trace.
-            writeFailure(mail);
+            try {
+                clearCommandMarker(mail);
+            } finally {
+                releaseMail(mail.getId());
+            }
             logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
         }
     }
 
-    /**
-     * The deferred task: runs the commands when the reader is still online, otherwise clears the
-     * executed marker again so the next read runs them (UltiKits/UltiMail#76).
-     */
-    private void dispatchIfStillOnline(Player player, MailData mail, List<String> commands) {
-        if (player.isOnline()) {
+    private List<String> reserveAndRecordCommands(Player player, MailData mail) {
+        if (!reserveMail(mail.getId())) {
+            if (mail.hasCommands() && !mail.isCommandsExecuted()) {
+                messages.send(player, messages.key("mail.commands.not_recorded"));
+            }
+            return null;
+        }
+        List<String> commands = null;
+        try {
+            commands = recordCommandsExecuted(player, mail);
+            return commands;
+        } finally {
+            if (commands == null) {
+                releaseMail(mail.getId());
+            }
+        }
+    }
+
+    private void dispatchIfStillConnected(Player player, MailData mail, List<String> commands) {
+        try {
+            completeDelivery(player, mail, commands);
+        } finally {
+            releaseMail(mail.getId());
+        }
+    }
+
+    private void completeDelivery(Player player, MailData mail, List<String> commands) {
+        if (player.isConnected()) {
             dispatchCommands(player, mail, commands);
             return;
         }
-        mail.setCommandsExecuted(false);
-        logWarn("mail.log.commands_reader_offline",
-            Arg.string("player", String.valueOf(player.getName())),
-            Arg.string("mail", String.valueOf(mail.getId())));
-        String failure = writeFailure(mail);
-        if (failure != null) {
-            logError("mail.log.commands_failed", Arg.string("error", failure));
+        MailData stored = clearCommandMarker(mail);
+        if (stored == null) {
+            return;
         }
+        if (stored.isDeletedByReceiver()) {
+            logWarn("mail.log.commands_mail_deleted", Arg.string("mail", String.valueOf(mail.getId())));
+        } else {
+            logWarn("mail.log.commands_reader_offline",
+                Arg.string("player", String.valueOf(player.getName())),
+                Arg.string("mail", String.valueOf(mail.getId())));
+        }
+    }
+
+    /** Returns the stored row after a confirmed reset, or null if the reset could not be confirmed. */
+    private MailData clearCommandMarker(MailData mail) {
+        String failure;
+        try {
+            dataOperator.update("commands_executed", false, mail.getId());
+            // The single-column update returns no row count, even when the row is gone.
+            MailData stored;
+            try {
+                stored = dataOperator.getById(mail.getId());
+            } catch (DataAccessException e) {
+                logError("mail.log.commands_rollback_unconfirmed",
+                    Arg.string("mail", String.valueOf(mail.getId())),
+                    Arg.string("error", String.valueOf(e.getMessage())));
+                return null;
+            }
+            if (stored != null && !stored.isCommandsExecuted()) {
+                mail.setCommandsExecuted(false);
+                return stored;
+            }
+            failure = stored == null ? "mail no longer exists" : "marker still set";
+        } catch (DataAccessException e) {
+            failure = String.valueOf(e.getMessage());
+        }
+        logError("mail.log.commands_rollback_failed",
+            Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", failure));
+        return null;
     }
 
     /**
@@ -785,7 +904,8 @@ public class MailService {
     }
 
     /**
-     * Deletes a mail for {@code playerUuid} (soft delete; removed for good once both sides deleted it).
+     * Deletes a mail for {@code playerUuid}. System mail has no sender mailbox, so recipient
+     * deletion removes the row permanently and is refused while items remain unclaimed.
      * <p>
      * A write the storage cannot make is caught, logged with {@code mail.log.update_failed} and
      * reported as not recorded, and the mail keeps the flags it had, so it is still there and can be
@@ -802,18 +922,58 @@ public class MailService {
      * @return whether the deletion was recorded / 删除是否已记录
      */
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
+        if (mail.getSenderUuid() == null && mail.hasItems() && !mail.isClaimed()) {
+            return false;
+        }
+        if (!reserveMail(mail.getId())) {
+            return false;
+        }
+        try {
+            if (!mail.hasCommands()) {
+                return deleteReservedMail(mail, playerUuid);
+            }
+            // A caller may retry with a copy taken before a deferred command rolled back.
+            // Apply deletion to the current row so the counted write preserves that rollback.
+            MailData current;
+            try {
+                current = dataOperator.getById(mail.getId());
+            } catch (DataAccessException e) {
+                logError("mail.log.update_failed", Arg.string("error", String.valueOf(e.getMessage())));
+                return false;
+            }
+            if (current == null) {
+                logError("mail.log.update_failed", Arg.string("error", "no stored mail with id " + mail.getId()));
+                return false;
+            }
+            if (!deleteReservedMail(current, playerUuid)) {
+                return false;
+            }
+            mail.setDeletedBySender(current.isDeletedBySender());
+            mail.setDeletedByReceiver(current.isDeletedByReceiver());
+            mail.setCommandsExecuted(current.isCommandsExecuted());
+            return true;
+        } finally {
+            releaseMail(mail.getId());
+        }
+    }
+
+    private boolean deleteReservedMail(MailData mail, UUID playerUuid) {
         boolean wasDeletedBySender = mail.isDeletedBySender();
+        boolean isReceiver = mail.getReceiverUuid().equals(playerUuid.toString());
+        if (isReceiver && mail.hasItems() && !mail.isClaimed()) {
+            return false;
+        }
         boolean wasDeletedByReceiver = mail.isDeletedByReceiver();
-        if (mail.getSenderUuid().equals(playerUuid.toString())) {
+        if (playerUuid.toString().equals(mail.getSenderUuid())) {
             mail.setDeletedBySender(true);
         }
-        if (mail.getReceiverUuid().equals(playerUuid.toString())) {
+        if (isReceiver) {
             mail.setDeletedByReceiver(true);
         }
 
         String failure;
-        if (mail.isDeletedBySender() && mail.isDeletedByReceiver()) {
-            // Both sides deleted it: remove it for good.
+        if ((mail.getSenderUuid() == null || mail.isDeletedBySender()) && mail.isDeletedByReceiver()) {
+            // No mailbox still needs it: remove it for good.
             failure = deleteFailure(mail);
         } else {
             failure = writeFailure(mail);
@@ -832,7 +992,9 @@ public class MailService {
      */
     private String deleteFailure(MailData mail) {
         try {
-            dataOperator.delById(mail.getId());
+            if (dataOperator.query().where("id").eq(mail.getId()).delete() == 0) {
+                return "no stored mail with id " + mail.getId() + " to delete";
+            }
             return null;
         } catch (DataAccessException e) {
             return String.valueOf(e.getMessage());

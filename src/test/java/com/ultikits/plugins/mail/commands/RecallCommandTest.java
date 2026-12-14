@@ -21,9 +21,9 @@ import org.mockito.*;
 import org.mockito.ArgumentMatchers;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import com.ultikits.ultitools.annotations.command.CmdExecutor;
 import com.ultikits.ultitools.annotations.command.CmdMapping;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -144,7 +144,7 @@ class RecallCommandTest {
     // ==================== Language (UltiKits/UltiMail#22) ====================
 
     @Nested
-    @DisplayName("/recall follows the language setting (UltiKits/UltiMail#22)")
+    @DisplayName("/callback follows the language setting (UltiKits/UltiMail#22)")
     class LanguageTests {
 
         private com.ultikits.plugins.mail.utils.TestMessages en() throws Exception {
@@ -158,7 +158,6 @@ class RecallCommandTest {
         @DisplayName("under language: en the refusal, progress, summary and help are the English catalogue text")
         void recallTextIsEnglish() throws Exception {
             com.ultikits.plugins.mail.utils.TestMessages en = en();
-            config.setEmailEnabled(true);
 
             recallCommand.sendRecallWithMessage(player, null);
             recallCommand.sendRecallWithMessage(adminPlayer, null);
@@ -173,8 +172,6 @@ class RecallCommandTest {
             verify(adminPlayer).sendMessage(en.plain("mail.recall.players_found",
                     com.ultikits.ultitools.text.Arg.number("count", 0)));
             verify(adminPlayer).sendMessage(en.plain("mail.recall.game_mails",
-                    com.ultikits.ultitools.text.Arg.number("count", 0)));
-            verify(adminPlayer).sendMessage(en.plain("mail.recall.emails",
                     com.ultikits.ultitools.text.Arg.number("count", 0)));
             verify(helpSender).sendMessage(en.plain("mail.help.recall.header"));
         }
@@ -304,7 +301,7 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("无离线玩家时应该显示 0 注册玩家")
+        @DisplayName("An empty snapshot reports zero known players")
         void shouldShowZeroPlayersWhenNoOfflinePlayers() {
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[0]);
 
@@ -312,31 +309,6 @@ class RecallCommandTest {
 
             verify(adminPlayer, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
                 msg.contains("0")
-            ));
-        }
-
-        @Test
-        @DisplayName("email未启用时不应显示电子邮件统计")
-        void shouldNotShowEmailStatsWhenDisabled() {
-            config.setEmailEnabled(false);
-
-            recallCommand.sendRecallWithMessage(adminPlayer, null);
-
-            // Should NOT show email count line
-            verify(adminPlayer, never()).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("电子邮件")
-            ));
-        }
-
-        @Test
-        @DisplayName("email启用时应显示电子邮件统计")
-        void shouldShowEmailStatsWhenEnabled() {
-            config.setEmailEnabled(true);
-
-            recallCommand.sendRecallWithMessage(adminPlayer, null);
-
-            verify(adminPlayer, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("电子邮件")
             ));
         }
     }
@@ -431,25 +403,6 @@ class RecallCommandTest {
             }));
         }
 
-        /**
-         * UltiKits/UltiMail#37: the failure's message is inserted before {@code {EMAIL}}, so an
-         * error text containing that token named an address the email was never sent to.
-         */
-        @Test
-        @DisplayName("An error text containing {EMAIL} is logged as written (UltiKits/UltiMail#37)")
-        void anErrorTextContainingTheEmailTokenStaysLiteral() throws Exception {
-            com.ultikits.plugins.mail.utils.TestMessages zh =
-                    com.ultikits.plugins.mail.utils.TestMessages.forCode("zh");
-            TestHelper.injectField(recallCommand, "messages", zh);
-            String expected = zh.plain("mail.log.recall_email_failed",
-                    com.ultikits.ultitools.text.Arg.string("email", "a@example.org"),
-                    com.ultikits.ultitools.text.Arg.string("error", "boom {EMAIL}"));
-
-            assertThat(recallCommand.emailFailureLine("a@example.org", "boom {EMAIL}"))
-                    .isEqualTo(expected)
-                    .contains("boom {EMAIL}");
-        }
-
         @Test
         @DisplayName("邮件内容应替换SENDER占位符")
         void shouldReplaceSenderPlaceholderInContent() throws Exception {
@@ -509,14 +462,12 @@ class RecallCommandTest {
         }
     }
 
-    // ==================== getAllRegisteredPlayers (private) Tests ====================
-
     @Nested
-    @DisplayName("/recall <message...> takes a multi-word custom message (UltiTools 6.3.0 Phase 19, D19-135)")
+    @DisplayName("/callback <message...> takes a multi-word custom message (UltiTools 6.3.0 Phase 19, D19-135)")
     class CustomMessageTests {
 
         @Test
-        @DisplayName("the custom-message mapping is the framework's varargs form, so every word after /recall is collected")
+        @DisplayName("the custom-message mapping is the framework's varargs form, so every word after /callback is collected")
         void theMappingIsVarargs() throws Exception {
             Method method = RecallCommand.class.getDeclaredMethod("sendRecallWithMessage", CommandSender.class, String[].class);
             com.ultikits.ultitools.annotations.command.CmdMapping mapping =
@@ -526,7 +477,7 @@ class RecallCommandTest {
 
         @Test
         @DisplayName("a multi-word custom message reaches the offline player's mailbox intact, words joined by single spaces")
-        void aMultiWordMessageReachesTheMailbox() {
+        void aMultiWordMessageReachesTheMailbox() throws Exception {
             OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
             when(offlinePlayer.getUniqueId()).thenReturn(UUID.randomUUID());
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
@@ -536,7 +487,9 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            recallCommand.sendRecallWithMessage(adminPlayer, new String[]{"A", "custom", "homecoming", "message"});
+            MailCommand mailCommand = new MailCommand(mockMailService);
+            TestHelper.injectField(mailCommand, "recallCommand", recallCommand);
+            mailCommand.recall(adminPlayer, new String[]{"A", "custom", "homecoming", "message"});
 
             verify(mailOp).insert(argThat(mail -> "A custom homecoming message".equals(((MailData) mail).getContent())));
         }
@@ -614,34 +567,15 @@ class RecallCommandTest {
                     .render(any(com.ultikits.ultitools.text.MessageKey.class),
                             org.mockito.ArgumentMatchers.eq(java.util.Locale.SIMPLIFIED_CHINESE));
         }
-
-        /** Same class, email leg: the email subject comes from email.recall-subject, never from the message. */
-        @Test
-        @DisplayName("the recall email subject is built from email.recall-subject independently of any custom message")
-        void emailSubjectIsIndependentOfTheCustomMessage() throws Exception {
-            TestHelper.injectField(recallCommand, "messages",
-                    com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
-            java.lang.reflect.Method text = RecallCommand.class.getDeclaredMethod("text",
-                    String.class, String.class, String.class, String.class,
-                    com.ultikits.ultitools.text.Arg[].class);
-            text.setAccessible(true); // NOPMD
-
-            Object subject = text.invoke(recallCommand, "email.recall-subject", "Minecraft Server",
-                    "Player", "Admin",
-                    new com.ultikits.ultitools.text.Arg[]{
-                            com.ultikits.ultitools.text.Arg.string("server", "Minecraft Server")});
-
-            assertThat(subject).isEqualTo("[Minecraft Server] We miss you!");
-        }
     }
 
     @Nested
-    @DisplayName("getAllRegisteredPlayers 私有方法测试")
-    class GetAllRegisteredPlayersTests {
+    @DisplayName("Known recall recipients")
+    class KnownPlayersTests {
 
         @Test
-        @DisplayName("无UltiLogin时应回退到离线玩家")
-        void shouldFallbackToOfflinePlayers() throws Exception {
+        @DisplayName("Includes offline players without mail history")
+        void includesOfflinePlayers() throws Exception {
             UUID uuid1 = UUID.randomUUID();
             OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
             when(offlinePlayer.getUniqueId()).thenReturn(uuid1);
@@ -654,17 +588,13 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            Map<String, String> players = recallCommand.knownPlayers(RecallCommand.PlayerSnapshot.capture());
 
             assertThat(players).hasSize(1);
         }
 
         @Test
-        @DisplayName("回退到邮件数据时应收集唯一接收者")
+        @DisplayName("Includes distinct previous mail recipients")
         void shouldCollectUniqueReceiversFromMailData() throws Exception {
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -689,11 +619,7 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[0]);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            Map<String, String> players = recallCommand.knownPlayers(RecallCommand.PlayerSnapshot.capture());
 
             // Should have 2 unique players (uuid-1 and uuid-2)
             assertThat(players).hasSize(2);
@@ -715,11 +641,7 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[0]);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            Map<String, String> players = recallCommand.knownPlayers(RecallCommand.PlayerSnapshot.capture());
 
             assertThat(players).isEmpty();
         }
@@ -746,11 +668,7 @@ class RecallCommandTest {
             lenient().when(offlinePlayer.getName()).thenReturn("SamePlayer");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
-
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
+            Map<String, String> players = recallCommand.knownPlayers(RecallCommand.PlayerSnapshot.capture());
 
             // Should not duplicate
             assertThat(players).hasSize(1);
@@ -764,12 +682,26 @@ class RecallCommandTest {
     class SendRecallNotificationsTests {
 
         @Test
+        void mixedCaseReceiverIdsIdentifyOneOnlinePlayer() {
+            UUID id = UUID.fromString("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+            MailData existing = new MailData();
+            existing.setReceiverUuid(id.toString().toUpperCase(Locale.ROOT));
+            var mail = mockPlugin.getDataOperator(MailData.class);
+            when(mail.getAll()).thenReturn(List.of(existing));
+            var snapshot = new RecallCommand.PlayerSnapshot(Map.of(id.toString(), "Online"), Set.of(id.toString()));
+
+            assertThat(recallCommand.sendRecallNotifications("Admin", null, snapshot))
+                    .containsExactly(1, 0, 0);
+            verify(mail, never()).insert(any(MailData.class));
+        }
+
+        @Test
         @DisplayName("应该跳过在线玩家")
         void shouldSkipOnlinePlayers() throws Exception {
             UUID onlineUuid = UUID.randomUUID();
             Player onlinePlayer = mock(Player.class);
             lenient().when(onlinePlayer.getUniqueId()).thenReturn(onlineUuid);
-            mockedBukkit.when(() -> Bukkit.getPlayer(onlineUuid)).thenReturn(onlinePlayer);
+            mockedBukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(onlinePlayer));
 
             // Setup offline players list that includes the online player
             OfflinePlayer offlineOnline = mock(OfflinePlayer.class);
@@ -782,11 +714,7 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Total = 1 (one offline player found), gameMails = 0 (skipped because online)
             assertThat(results[0]).isEqualTo(1); // total
@@ -803,17 +731,12 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
-
-            assertThat(results).hasSize(4);
+            assertThat(results).hasSize(3);
             assertThat(results[0]).isEqualTo(0); // total
             assertThat(results[1]).isEqualTo(0); // gameMails
-            assertThat(results[2]).isEqualTo(0); // emails
-            assertThat(results[3]).isEqualTo(0); // failed
+            assertThat(results[2]).isEqualTo(0); // failed
         }
     }
 
@@ -831,18 +754,13 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(1); // total
             assertThat(results[1]).isEqualTo(1); // gameMails
@@ -861,19 +779,13 @@ class RecallCommandTest {
             when(off2.getUniqueId()).thenReturn(uuid2);
             when(off2.getName()).thenReturn("Player2");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{off1, off2});
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid1)).thenReturn(null);
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid2)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(2); // total
             assertThat(results[1]).isEqualTo(2); // gameMails
@@ -895,7 +807,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -903,15 +814,11 @@ class RecallCommandTest {
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
             doThrow(new RuntimeException("DB error")).when(mailOp).insert(any(MailData.class));
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             assertThat(results[0]).isEqualTo(1); // total
             assertThat(results[1]).isEqualTo(0); // gameMails (failed)
-            assertThat(results[3]).isEqualTo(1); // failed
+            assertThat(results[2]).isEqualTo(1); // failed
         }
 
         @Test
@@ -922,60 +829,18 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            method.invoke(recallCommand, "Admin", "快来玩吧！");
+            recallCommand.sendRecallNotifications("Admin", "快来玩吧！", RecallCommand.PlayerSnapshot.capture());
 
             verify(mailOp).insert(argThat(mail -> {
                 MailData m = (MailData) mail;
                 return m.getContent().contains("快来玩吧！");
             }));
-        }
-
-        @Test
-        @DisplayName("email启用且有email时应尝试发送email")
-        void shouldAttemptEmailWhenEnabled() throws Exception {
-            config.setEmailEnabled(true);
-
-            UUID offlineUuid = UUID.randomUUID();
-            OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
-            lenient().when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
-            lenient().when(offlinePlayer.getName()).thenReturn("OfflineGuy");
-            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
-
-            @SuppressWarnings("unchecked")
-            DataOperator<MailData> mailOp = mock(DataOperator.class);
-
-            // Use mail data with email info
-            List<MailData> mails = new ArrayList<>();
-            MailData mail = new MailData();
-            mail.setReceiverUuid(offlineUuid.toString());
-            mail.setReceiverName("OfflineGuy");
-            mails.add(mail);
-            lenient().when(mailOp.getAll()).thenReturn(mails);
-            lenient().when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
-
-            // Since the offline player is also found via Bukkit.getOfflinePlayers,
-            // and the mail data player is also found, but email comes from login plugin
-            // (not available in test), email is null - so no email sent
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
-
-            // Email count is 0 because email is null (no UltiLogin)
-            assertThat(results[2]).isEqualTo(0);
         }
 
         @Test
@@ -987,7 +852,6 @@ class RecallCommandTest {
             lenient().when(offlinePlayer.getName()).thenReturn("Player1");
             // Same player appears in both offline list and mail data
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(uuid1)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -999,11 +863,7 @@ class RecallCommandTest {
             lenient().when(mailOp.getAll()).thenReturn(mails);
             lenient().when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
+            int[] results = recallCommand.sendRecallNotifications("Admin", null, RecallCommand.PlayerSnapshot.capture());
 
             // Should be 1 total, not 2
             assertThat(results[0]).isEqualTo(1);
@@ -1024,7 +884,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1059,7 +918,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1072,99 +930,6 @@ class RecallCommandTest {
                 MailData m = (MailData) mail;
                 return m.getContent().contains("服务器更新了");
             }));
-        }
-    }
-
-    // ==================== sendRealEmail Tests ====================
-
-    @Nested
-    @DisplayName("sendRealEmail 私有方法测试")
-    class SendRealEmailTests {
-
-        @Test
-        @DisplayName("email未启用时应直接返回")
-        void shouldReturnImmediatelyWhenEmailDisabled() throws Exception {
-            config.setEmailEnabled(false);
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRealEmail", String.class, String.class, String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            // Should not throw
-            method.invoke(recallCommand, "test@example.com", "Player", "Admin", null);
-        }
-
-        /**
-         * The 6.x-era name of this case ("javax.mail not present") does not hold on the test
-         * classpath -- com.sun.mail:javax.mail is a test dependency, so the reflective path runs.
-         * What still must hold is the caller-visible behaviour: a transport failure PROPAGATES out
-         * of sendRealEmail (sendRecallNotifications catches it per address and counts the failure).
-         * 127.0.0.1:1 refuses the connection, so the failure is fast and deterministic.
-         */
-        @Test
-        @DisplayName("a transport failure propagates out of sendRealEmail")
-        void shouldThrowWhenSmtpUnreachable() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("127.0.0.1");
-            config.setSmtpPort(1);
-            config.setSmtpUsername("user");
-            config.setSmtpPassword("pass");
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRealEmail", String.class, String.class, String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            java.lang.reflect.InvocationTargetException thrown =
-                    org.junit.jupiter.api.Assertions.assertThrows(
-                            java.lang.reflect.InvocationTargetException.class,
-                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", null));
-            assertThat(thrown.getCause()).isNotNull();
-        }
-
-        @Test
-        @DisplayName("email替换占位符后应包含正确的值")
-        void shouldReplacePlaceholdersInEmail() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
-            config.setSmtpSsl(true);
-
-            // We can test placeholder replacement by checking config values
-            String emailContent = config.getRecallEmailContent()
-                .replace("{SERVER}", config.getServerName())
-                .replace("{PLAYER}", "TestPlayer")
-                .replace("{SENDER}", "Admin");
-
-            assertThat(emailContent).doesNotContain("{SERVER}");
-            assertThat(emailContent).doesNotContain("{PLAYER}");
-            assertThat(emailContent).doesNotContain("{SENDER}");
-        }
-
-        @Test
-        @DisplayName("SMTP SSL配置应设置SSL属性")
-        void shouldSetSslPropertiesWhenEnabled() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(465);
-            config.setSmtpSsl(true);
-            config.setSmtpStartTls(false);
-
-            // Test that config values are correctly set
-            assertThat(config.isSmtpSsl()).isTrue();
-            assertThat(config.isSmtpStartTls()).isFalse();
-        }
-
-        @Test
-        @DisplayName("SMTP StartTLS配置应设置StartTLS属性")
-        void shouldSetStartTlsPropertiesWhenEnabled() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
-            config.setSmtpSsl(false);
-            config.setSmtpStartTls(true);
-
-            assertThat(config.isSmtpSsl()).isFalse();
-            assertThat(config.isSmtpStartTls()).isTrue();
         }
     }
 
@@ -1192,7 +957,7 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("帮助应该包含 /recall 命令")
+        @DisplayName("Callback help shows its own command")
         void shouldContainRecallCommand() {
             CommandSender sender = mock(CommandSender.class);
 
@@ -1205,7 +970,7 @@ class RecallCommandTest {
             }
 
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/recall")
+                msg.contains("/callback")
             ));
         }
     }
@@ -1232,7 +997,26 @@ class RecallCommandTest {
                     com.ultikits.ultitools.annotations.command.CmdExecutor.class
                 );
 
-            assertThat(annotation.alias()).contains("recall", "callback");
+            assertThat(annotation.alias()).containsExactly("callback");
+            assertThat(MailCommand.class.getAnnotation(CmdExecutor.class).alias())
+                    .contains("mail").doesNotContain("callback", "recall");
+        }
+
+        @Test
+        void mailRecallHelpDoesNotSendNotifications() throws Exception {
+            MailCommand mailCommand = new MailCommand(mockMailService);
+            TestHelper.injectField(mailCommand, "recallCommand", recallCommand);
+            mailCommand.recall(adminPlayer, new String[]{"help"});
+            verify(adminPlayer).sendMessage(contains("/mail recall [message]"));
+            mockedBukkit.verify(Bukkit::getOfflinePlayers, never());
+        }
+
+        @Test
+        void mailRecallAcceptsAnOptionalMessageWithRecallPermission() {
+            assertThat(java.util.Arrays.stream(MailCommand.class.getDeclaredMethods())
+                    .map(method -> method.getAnnotation(CmdMapping.class))
+                    .filter(mapping -> mapping != null && mapping.format().equals("recall <message...>")))
+                    .singleElement().extracting(CmdMapping::permission).isEqualTo("ultimail.recall");
         }
 
         @Test
@@ -1293,61 +1077,6 @@ class RecallCommandTest {
             assertThat(replaced).doesNotContain("{SERVER}");
             assertThat(replaced).doesNotContain("{SENDER}");
         }
-
-        @Test
-        @DisplayName("电子邮件内容应该替换 PLAYER 占位符")
-        void shouldReplacePlayerPlaceholderInEmail() {
-            String content = config.getRecallEmailContent();
-            String replaced = content.replace("{PLAYER}", "TestPlayer")
-                                    .replace("{SERVER}", "TestServer")
-                                    .replace("{SENDER}", "Admin");
-
-            assertThat(replaced).contains("TestPlayer");
-            assertThat(replaced).doesNotContain("{PLAYER}");
-        }
-    }
-
-    // ==================== PlayerInfo Tests ====================
-
-    @Nested
-    @DisplayName("PlayerInfo 内部类测试")
-    class PlayerInfoTests {
-
-        @Test
-        @DisplayName("PlayerInfo 应该正确存储玩家信息")
-        void shouldStorePlayerInfo() throws Exception {
-            Class<?> playerInfoClass = Class.forName(
-                "com.ultikits.plugins.mail.commands.RecallCommand$PlayerInfo");
-            Object playerInfo = playerInfoClass.getDeclaredConstructor(
-                    String.class, String.class, String.class)
-                .newInstance("uuid-123", "TestPlayer", "test@example.com");
-
-            Field uuidField = playerInfoClass.getDeclaredField("uuid");
-            uuidField.setAccessible(true); // NOPMD
-            Field nameField = playerInfoClass.getDeclaredField("name");
-            nameField.setAccessible(true); // NOPMD
-            Field emailField = playerInfoClass.getDeclaredField("email");
-            emailField.setAccessible(true); // NOPMD
-
-            assertThat(uuidField.get(playerInfo)).isEqualTo("uuid-123");
-            assertThat(nameField.get(playerInfo)).isEqualTo("TestPlayer");
-            assertThat(emailField.get(playerInfo)).isEqualTo("test@example.com");
-        }
-
-        @Test
-        @DisplayName("PlayerInfo 应该允许 null email")
-        void shouldAllowNullEmail() throws Exception {
-            Class<?> playerInfoClass = Class.forName(
-                "com.ultikits.plugins.mail.commands.RecallCommand$PlayerInfo");
-            Object playerInfo = playerInfoClass.getDeclaredConstructor(
-                    String.class, String.class, String.class)
-                .newInstance("uuid-123", "TestPlayer", null);
-
-            Field emailField = playerInfoClass.getDeclaredField("email");
-            emailField.setAccessible(true); // NOPMD
-
-            assertThat(emailField.get(playerInfo)).isNull();
-        }
     }
 
     // ==================== Command Format Tests ====================
@@ -1388,7 +1117,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1399,7 +1127,7 @@ class RecallCommandTest {
 
             // Verify stats messages shown
             verify(adminPlayer, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("1") && msg.contains("注册玩家")
+                msg.contains("1") && msg.contains("玩家")
             ));
             verify(adminPlayer, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
                 msg.contains("游戏内邮件")
@@ -1407,8 +1135,8 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("完整流程: email启用 + 离线玩家 + 显示email统计")
-        void shouldShowEmailStatsWithOfflinePlayers() {
+        @DisplayName("Legacy email settings cannot add a delivery channel")
+        void legacySettingsDoNotAddDeliveryChannels() {
             config.setEmailEnabled(true);
 
             UUID offlineUuid = UUID.randomUUID();
@@ -1416,19 +1144,16 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("OfflineGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            recallCommand.sendRecallWithMessage(adminPlayer, new String[]{"自定义消息"});
+            recallCommand.sendRecallWithMessage(adminPlayer, new String[]{"Welcome back"});
 
-            // Should show email stats line
-            verify(adminPlayer, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("电子邮件")
-            ));
+            verify(mailOp).insert(any(MailData.class));
+            verify(adminPlayer, times(4)).sendMessage(anyString());
         }
 
         @Test
@@ -1439,7 +1164,6 @@ class RecallCommandTest {
             when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
             when(offlinePlayer.getName()).thenReturn("FailGuy");
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
 
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailOp = mock(DataOperator.class);
@@ -1458,9 +1182,7 @@ class RecallCommandTest {
         @Test
         @DisplayName("离线玩家getName为null时应该被跳过")
         void shouldSkipOfflinePlayerWithNullName() throws Exception {
-            UUID uuid1 = UUID.randomUUID();
             OfflinePlayer off1 = mock(OfflinePlayer.class);
-            when(off1.getUniqueId()).thenReturn(uuid1);
             when(off1.getName()).thenReturn(null); // null name
 
             UUID uuid2 = UUID.randomUUID();
@@ -1475,48 +1197,10 @@ class RecallCommandTest {
             when(mailOp.getAll()).thenReturn(new ArrayList<>());
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
 
-            Method method = RecallCommand.class.getDeclaredMethod("getAllRegisteredPlayers");
-            method.setAccessible(true); // NOPMD
+            Map<String, String> players = recallCommand.knownPlayers(RecallCommand.PlayerSnapshot.capture());
 
-            @SuppressWarnings("unchecked")
-            List<?> players = (List<?>) method.invoke(recallCommand);
-
-            // Only ValidPlayer should be included (null name is excluded at line 332)
+            // Only ValidPlayer should be included
             assertThat(players).hasSize(1);
-        }
-
-        @Test
-        @DisplayName("sendRecallNotifications应正确处理email启用+有email的玩家")
-        void shouldHandleEmailEnabledWithPlayerHavingEmail() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("smtp.example.com");
-            config.setSmtpPort(587);
-
-            // Create PlayerInfo with email via getAllRegisteredPlayers
-            // The only way to get email in PlayerInfo is through UltiLogin reflection,
-            // which will fail in test. So email is always null from offline players.
-            // Test that email count stays 0 when players have no email
-            UUID offlineUuid = UUID.randomUUID();
-            OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
-            when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
-            when(offlinePlayer.getName()).thenReturn("OfflineGuy");
-            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
-
-            @SuppressWarnings("unchecked")
-            DataOperator<MailData> mailOp = mock(DataOperator.class);
-            when(mailOp.getAll()).thenReturn(new ArrayList<>());
-            when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
-
-            // gameMails should be 1, emails should be 0 (no email info available)
-            assertThat(results[1]).isEqualTo(1);
-            assertThat(results[2]).isEqualTo(0);
         }
 
         @Test
@@ -1563,92 +1247,8 @@ class RecallCommandTest {
             }
 
             verify(cmdSender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
-                msg.contains("/recall [message]")
+                msg.contains("/callback [message]")
             ));
-        }
-    }
-
-    // ==================== sendRealEmail edge case Tests ====================
-
-    @Nested
-    @DisplayName("sendRealEmail 自定义消息测试")
-    class SendRealEmailCustomMessageTests {
-
-        /** Custom text reaches the MIME build (no early refusal); the unreachable SMTP fails at send. */
-        @Test
-        @DisplayName("自定义消息路径在真正发送处失败（而非在文本构建时）")
-        void shouldUseCustomMessageInEmail() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("127.0.0.1");
-            config.setSmtpPort(1);
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRealEmail", String.class, String.class, String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            java.lang.reflect.InvocationTargetException thrown =
-                    org.junit.jupiter.api.Assertions.assertThrows(
-                            java.lang.reflect.InvocationTargetException.class,
-                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", "这是自定义邮件"));
-            assertThat(thrown.getCause()).isNotNull();
-        }
-
-        /** Built-in text renders through the catalogue (fallback language); the send then fails at SMTP. */
-        @Test
-        @DisplayName("null自定义消息使用目录文本后在真正发送处失败")
-        void shouldUseDefaultContentWhenCustomMessageIsNull() throws Exception {
-            config.setEmailEnabled(true);
-            config.setSmtpHost("127.0.0.1");
-            config.setSmtpPort(1);
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRealEmail", String.class, String.class, String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            java.lang.reflect.InvocationTargetException thrown =
-                    org.junit.jupiter.api.Assertions.assertThrows(
-                            java.lang.reflect.InvocationTargetException.class,
-                            () -> method.invoke(recallCommand, "test@example.com", "Player", "Admin", null));
-            assertThat(thrown.getCause()).isNotNull();
-        }
-    }
-
-    // ==================== sendRecallNotifications with email error Tests ====================
-
-    @Nested
-    @DisplayName("sendRecallNotifications email错误处理测试")
-    class EmailErrorHandlingTests {
-
-        @Test
-        @DisplayName("email发送失败时应记录警告但不影响游戏邮件")
-        void shouldLogWarningOnEmailFailure() throws Exception {
-            config.setEmailEnabled(true);
-
-            // We need players with email addresses - only possible through UltiLogin
-            // Since UltiLogin reflection fails, emails are null, so email branch not taken
-            // This test verifies the fallback behavior
-            UUID offlineUuid = UUID.randomUUID();
-            OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
-            when(offlinePlayer.getUniqueId()).thenReturn(offlineUuid);
-            when(offlinePlayer.getName()).thenReturn("OfflineGuy");
-            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{offlinePlayer});
-            mockedBukkit.when(() -> Bukkit.getPlayer(offlineUuid)).thenReturn(null);
-
-            @SuppressWarnings("unchecked")
-            DataOperator<MailData> mailOp = mock(DataOperator.class);
-            when(mailOp.getAll()).thenReturn(new ArrayList<>());
-            when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailOp);
-
-            Method method = RecallCommand.class.getDeclaredMethod(
-                "sendRecallNotifications", String.class, String.class);
-            method.setAccessible(true); // NOPMD
-
-            int[] results = (int[]) method.invoke(recallCommand, "Admin", null);
-
-            // Game mail should succeed, email count stays 0
-            assertThat(results[1]).isEqualTo(1); // gameMails
-            assertThat(results[2]).isEqualTo(0); // emails
-            assertThat(results[3]).isEqualTo(0); // failed
         }
     }
 

@@ -172,6 +172,12 @@ class MailboxGUIClaimTest {
     void refusedCommandsRunExactlyOnceAcrossClicks() throws Exception {
         List<String> ran = new ArrayList<>();
         PlayerMock reader = new PlayerMock(server, "commandreader") {
+            // MockBukkit does not implement isConnected(). This fixture has one session.
+            @Override
+            public boolean isConnected() {
+                return isOnline();
+            }
+
             @Override
             public boolean performCommand(String command) {
                 ran.add(command);
@@ -208,6 +214,7 @@ class MailboxGUIClaimTest {
         page.handleMailClick(mail);
         page.handleMailClick(mail);
 
+        service.dispatchPendingCommands();
         assertThat(ran).containsExactly("give commandreader diamond 1");
         assertThat(mail.isCommandsExecuted()).isTrue();
     }
@@ -220,11 +227,18 @@ class MailboxGUIClaimTest {
         final List<String> ran = new ArrayList<>();
         final List<Boolean> ranInsideClick = new ArrayList<>();
         final boolean[] insideClick = {false};
+        final MailService service;
         final MailboxGUI page;
 
         @SuppressWarnings("unchecked")
         ClickRig() throws Exception {
             PlayerMock reader = new PlayerMock(server, "clickreader") {
+                // MockBukkit does not implement isConnected(). This fixture has one session.
+                @Override
+                public boolean isConnected() {
+                    return isOnline();
+                }
+
                 @Override
                 public boolean performCommand(String command) {
                     ran.add(command);
@@ -248,7 +262,7 @@ class MailboxGUIClaimTest {
             TestScheduler deferring = new TestScheduler();
             deferring.entityOverride = task -> deferred = task;
             deferring.globalOverride = task -> deferred = task;
-            MailService service = realService(plugin, deferring);
+            service = realService(plugin, deferring);
             page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         }
 
@@ -263,6 +277,7 @@ class MailboxGUIClaimTest {
 
         void runDeferred() {
             deferred.run();
+            service.dispatchPendingCommands();
             deferred = null;
         }
     }

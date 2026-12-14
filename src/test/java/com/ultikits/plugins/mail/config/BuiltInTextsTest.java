@@ -33,8 +33,6 @@ class BuiltInTextsTest {
     void shippedSixXDefaultsAreBuiltIn() {
         assertThat(BuiltInTexts.isBuiltIn("recall.subject", BuiltInTexts.SHIPPED_RECALL_SUBJECT)).isTrue();
         assertThat(BuiltInTexts.isBuiltIn("recall.content", BuiltInTexts.SHIPPED_RECALL_CONTENT)).isTrue();
-        assertThat(BuiltInTexts.isBuiltIn("email.recall-subject", BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT)).isTrue();
-        assertThat(BuiltInTexts.isBuiltIn("email.recall-content", BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT)).isTrue();
         assertThat(BuiltInTexts.isBuiltIn("messages.mail-received", BuiltInTexts.SHIPPED_MAIL_RECEIVED)).isTrue();
         assertThat(BuiltInTexts.isBuiltIn("recall.server-name", BuiltInTexts.SHIPPED_SERVER_NAME)).isTrue();
     }
@@ -45,8 +43,6 @@ class BuiltInTextsTest {
         MailConfig config = new MailConfig();
         assertThat(config.getRecallSubject()).isEqualTo(BuiltInTexts.SHIPPED_RECALL_SUBJECT);
         assertThat(config.getRecallContent()).isEqualTo(BuiltInTexts.SHIPPED_RECALL_CONTENT);
-        assertThat(config.getRecallEmailSubject()).isEqualTo(BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT);
-        assertThat(config.getRecallEmailContent()).isEqualTo(BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT);
         assertThat(config.getMailReceivedMessage()).isEqualTo(BuiltInTexts.SHIPPED_MAIL_RECEIVED);
         assertThat(config.getServerName()).isEqualTo(BuiltInTexts.SHIPPED_SERVER_NAME);
     }
@@ -74,9 +70,6 @@ class BuiltInTextsTest {
         assertThat(BuiltInTexts.isBuiltIn("recall.subject", "[{SERVER}] Come back to us")).isTrue();
         assertThat(BuiltInTexts.isBuiltIn("recall.content",
                 "Dear player, {SERVER} misses you!\n\nCome back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}")).isTrue();
-        assertThat(BuiltInTexts.isBuiltIn("email.recall-subject", "[{SERVER}] We miss you!")).isTrue();
-        assertThat(BuiltInTexts.isBuiltIn("email.recall-content",
-                "Dear {PLAYER},\n\nThe {SERVER} server misses you! Come back and take a look, we look forward to seeing you again!\n\nSender: {SENDER}")).isTrue();
     }
 
     @Test
@@ -87,8 +80,6 @@ class BuiltInTextsTest {
             {"recall.server-name", BuiltInTexts.SHIPPED_SERVER_NAME, BuiltInTexts.SHIPPED_SERVER_NAME_EN},
             {"recall.subject", BuiltInTexts.SHIPPED_RECALL_SUBJECT, BuiltInTexts.SHIPPED_RECALL_SUBJECT_EN},
             {"recall.content", BuiltInTexts.SHIPPED_RECALL_CONTENT, BuiltInTexts.SHIPPED_RECALL_CONTENT_EN},
-            {"email.recall-subject", BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT, BuiltInTexts.SHIPPED_RECALL_EMAIL_SUBJECT_EN},
-            {"email.recall-content", BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT, BuiltInTexts.SHIPPED_RECALL_EMAIL_CONTENT_EN},
         };
         for (String[] row : historical) {
             for (int value = 1; value < row.length; value++) {
@@ -111,7 +102,7 @@ class BuiltInTextsTest {
     @DisplayName("every tracked setting names a catalogue key both shipped catalogues actually hold")
     void everyTrackedSettingHasCatalogueTextInBothLanguages() {
         for (String path : new String[]{"recall.server-name", "recall.subject", "recall.content",
-                "email.recall-subject", "email.recall-content", "messages.mail-received"}) {
+                "messages.mail-received"}) {
             String key = BuiltInTexts.catalogueKey(path);
             for (String code : new String[]{"en", "zh"}) {
                 TestMessages messages = TestMessages.forCode(code);

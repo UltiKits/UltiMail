@@ -32,10 +32,8 @@ import java.util.Map;
  * @author wisdomme
  * @version 2.0.0
  */
-@CmdTarget(CmdTarget.CmdTargetType.PLAYER)
 @CmdExecutor(
     alias = {"mail", "inbox"},
-    permission = "ultimail.use",
     description = "mail.command.description"
 )
 public class MailCommand extends BaseCommandExecutor {
@@ -58,12 +56,25 @@ public class MailCommand extends BaseCommandExecutor {
         this.mailService = mailService;
     }
 
+    @Autowired
+    private RecallCommand recallCommand;
+
+    @CmdMapping(format = "recall <message...>", permission = "ultimail.recall")
+    public void recall(@CmdSender CommandSender sender, @CmdParam("message") String[] words) {
+        if (words != null && words.length == 1 && "help".equalsIgnoreCase(words[0])) {
+            recallCommand.showRecallHelp(sender, "/mail recall");
+            return;
+        }
+        recallCommand.sendRecallWithMessage(sender, words);
+    }
+
     // ==================== GUI Commands ====================
 
     /**
      * Open inbox GUI.
      */
-    @CmdMapping(format = "read")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "read", permission = "ultimail.use")
     public void openInboxGUI(@CmdSender Player player) {
         new MailboxGUI(ui, scheduler, messages, player, mailService).open();
     }
@@ -71,14 +82,16 @@ public class MailCommand extends BaseCommandExecutor {
     /**
      * Open sentbox GUI.
      */
-    @CmdMapping(format = "sentgui")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "sentgui", permission = "ultimail.use")
     public void openSentboxGUI(@CmdSender Player player) {
         new SentboxGUI(ui, scheduler, messages, player, mailService).open();
     }
 
     // ==================== Text Commands ====================
 
-    @CmdMapping(format = "inbox")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "inbox", permission = "ultimail.use")
     public void inbox(@CmdSender Player player) {
         List<MailData> mails = mailService.getInbox(player.getUniqueId());
 
@@ -105,7 +118,8 @@ public class MailCommand extends BaseCommandExecutor {
         messages.send(player, messages.key("mail.inbox.hint"));
     }
 
-    @CmdMapping(format = "sent")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "sent", permission = "ultimail.use")
     public void sent(@CmdSender Player player) {
         List<MailData> mails = mailService.getSentMails(player.getUniqueId());
 
@@ -143,7 +157,8 @@ public class MailCommand extends BaseCommandExecutor {
         return null;
     }
 
-    @CmdMapping(format = "read <index>")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "read <index>", permission = "ultimail.use")
     public void readByIndex(@CmdSender Player player, @CmdParam("index") int index) {
         MailData mail = listedMail(player, index);
         if (mail == null) {
@@ -198,7 +213,8 @@ public class MailCommand extends BaseCommandExecutor {
         messages.send(player, messages.key("mail.detail.delete_hint"), Arg.number("index", index));
     }
 
-    @CmdMapping(format = "claim <index>")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "claim <index>", permission = "ultimail.use")
     public void claim(@CmdSender Player player, @CmdParam("index") int index) {
         MailData mail = listedMail(player, index);
         if (mail == null) {
@@ -243,7 +259,8 @@ public class MailCommand extends BaseCommandExecutor {
         }
     }
 
-    @CmdMapping(format = "delete <index>")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "delete <index>", permission = "ultimail.use")
     public void delete(@CmdSender Player player, @CmdParam("index") int index) {
         MailData mail = listedMail(player, index);
         if (mail == null) {
@@ -268,7 +285,8 @@ public class MailCommand extends BaseCommandExecutor {
     /**
      * Delete all mails.
      */
-    @CmdMapping(format = "delall")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "delall", permission = "ultimail.use")
     public void deleteAll(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteAllFromInbox(player.getUniqueId());
         messages.send(player, messages.key("mail.delete.all_success"),
@@ -279,7 +297,8 @@ public class MailCommand extends BaseCommandExecutor {
     /**
      * Delete all read mails.
      */
-    @CmdMapping(format = "delread")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "delread", permission = "ultimail.use")
     public void deleteRead(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteReadFromInbox(player.getUniqueId());
         messages.send(player, messages.key("mail.delete.read_success"),
@@ -305,8 +324,13 @@ public class MailCommand extends BaseCommandExecutor {
      * {@code items} opens the attachment selector and the words before it are the content (see
      * {@link TrailingFlag}); an empty content sends nothing and shows the usage line.
      */
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
     @CmdMapping(format = "sendall <content...>", permission = "ultimail.admin.sendall")
     public void sendAllFreeText(@CmdSender Player player, @CmdParam("content") String[] words) {
+        if (!player.hasPermission("ultimail.use")) {
+            messages.send(player, messages.key("mail.recall.no_permission"));
+            return;
+        }
         TrailingFlag parsed = TrailingFlag.split(words, "items");
         if (parsed.getText().isEmpty()) {
             messages.send(player, messages.key("mail.help.sendall"));
@@ -349,7 +373,8 @@ public class MailCommand extends BaseCommandExecutor {
 
     // ==================== Help ====================
 
-    @CmdMapping(format = "")
+    @CmdTarget(CmdTarget.CmdTargetType.PLAYER)
+    @CmdMapping(format = "", permission = "ultimail.use")
     public void help(@CmdSender Player player) {
         handleHelp(player);
     }

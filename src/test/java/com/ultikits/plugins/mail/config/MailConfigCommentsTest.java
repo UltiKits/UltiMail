@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MailConfigCommentsTest {
 
     /** Every setting, including opt-in expiry, declares one translated comment token. */
-    private static final int TOKEN_COMMENTS = 21;
+    private static final int TOKEN_COMMENTS = 11;
 
     @TempDir
     Path tempDir;
@@ -67,8 +67,8 @@ class MailConfigCommentsTest {
     }
 
     @Test
-    @DisplayName("control: the entity declares twenty-one token comments, and none of its comments is Chinese")
-    void twentyOneTokensAndNoChineseComment() {
+    @DisplayName("control: the entity declares eleven token comments, and none of its comments is Chinese")
+    void elevenTokensAndNoChineseComment() {
         Map<String, String> comments = declaredComments();
         int tokens = 0;
         for (Map.Entry<String, String> e : comments.entrySet()) {
@@ -131,6 +131,7 @@ class MailConfigCommentsTest {
         old.options().parseComments(true);
         old.set("max-items", 12);
         old.setComments("max-items", Collections.singletonList("每封邮件最多附带物品数量"));
+        old.set("email.enabled", true);
         old.set("email.smtp-host", "smtp.mine.example");
         old.setComments("email.smtp-host", Collections.singletonList("SMTP服务器地址"));
         File file = new File(tempDir.toFile(), ConfigFileFixture.CONFIG_FILE);
@@ -141,7 +142,8 @@ class MailConfigCommentsTest {
         MailConfig first = ConfigFileFixture.load(plugin);
 
         assertThat(first.getMaxItems()).as("an operator's value is untouched").isEqualTo(12);
-        assertThat(first.getSmtpHost()).isEqualTo("smtp.mine.example");
+        assertThat(first.isEmailEnabled()).isFalse();
+        assertThat(first.getSmtpHost()).isNotEqualTo("smtp.mine.example");
 
         ConfigFileFixture.load(plugin);
 
