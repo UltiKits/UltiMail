@@ -88,11 +88,11 @@ class UltiMailLanguageCatalogueTest {
                     "mail.sent.status.read", "mail.sent.status.unread"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
                     "key",
-                    "RecallCommand#text renders the message-catalogue key of the six config/mail.yml "
+                    "RecallCommand#text renders the message-catalogue key of the four config/mail.yml "
                             + "text settings (BuiltInTexts#CATALOGUE_KEYS) when the setting is still built-in "
                             + "text, in the viewer-less recall locale (one render call since the UAT b2 fix)",
                     "mail.notify.received", "mail.recall.server_name", "mail.recall.subject",
-                    "mail.recall.content", "mail.recall.email_subject", "mail.recall.email_content"),
+                    "mail.recall.content"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/commands/RecallCommand.java",
                     "BuiltInTexts.catalogueKey(\"recall.server-name\")",
                     "the recall server name, when still built-in text, renders the catalogue entry",
@@ -162,6 +162,16 @@ class UltiMailLanguageCatalogueTest {
     }
 
     // ================================================================== the module itself
+
+    @Test
+    void recallOffersOnlyInGameDelivery() {
+        for (String language : REQUIRED_CODES) {
+            assertThat(CatalogueText.entries(language).keySet()).as(language)
+                    .contains("mail.recall.game_mails", "mail.recall.subject", "mail.recall.content")
+                    .doesNotContain("mail.recall.emails", "mail.log.recall_no_ultilogin",
+                            "mail.log.recall_email_failed", "mail.config.email_enabled");
+        }
+    }
 
     @Test
     @DisplayName("control: the scan reached this module's source and catalogues")

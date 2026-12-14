@@ -1,7 +1,21 @@
-# Migrating UltiMail text from 6.x to 7.x (UltiMail 3.0.0)
+# Migrating UltiMail text from 6.x to 7.x
 
 Back up the server and its `plugins/UltiMail/` files before upgrading. Mail storage, mailbox data and
 attachment serialisation are unchanged; this is a TEXT-migration note only.
+
+## Recall changes after 3.0.0
+
+UltiMail 3.0.0 registered `/recall` and `/callback`. Its 21 settings included ten `email.*`
+entries, including two recall text templates. Enabling email displayed an email count even
+though the address lookup failed. For the original settings and key map, see the
+[3.0.0 migration guide](https://github.com/UltiKits/UltiMail/blob/v3.0.0/docs/migration-6x-to-7x.md).
+
+In this build, replace `/recall` with `/mail recall`. Both `/mail recall` and `/callback` send
+only in-game mail to offline players. The summary omits the email count. This build ignores
+`email.*` on startup and reload. After upgrading, you can remove that section from
+`config/mail.yml`, including any saved SMTP credentials.
+
+## Migrating to the current build
 
 - The old `plugins/UltiMail/lang/en.yml` / `zh.yml` overrides are **no longer read**. The framework
   now loads this module's message catalogues from
@@ -13,7 +27,7 @@ attachment serialisation are unchanged; this is a TEXT-migration note only.
   shipped catalogue text itself.
 - After editing an override, apply it with `/ul reload UltiMail`.
 - Text settings in `config/mail.yml` (`messages.mail-received`, `recall.server-name`,
-  `recall.subject`, `recall.content`, `email.recall-subject`, `email.recall-content`): if you never
+  `recall.subject`, `recall.content`): if you never
   edited them they now follow the message catalogue above in each viewer's language automatically.
   If you DID edit them, your text still wins verbatim and keeps working with `&` colour codes and
   the `{SERVER}`/`{SENDER}`/`{PLAYER}` tokens. To follow the catalogue instead, restore the shipped
@@ -25,7 +39,7 @@ attachment serialisation are unchanged; this is a TEXT-migration note only.
   warning; the warning texts themselves are the `mail.removed_key.*` entries.
 - The old `config_comment_*` entries live on as the `mail.config.*` keys of the message catalogue:
   they are what the framework writes as `config/mail.yml` comments, in the server's language
-  (`config_comment_max_items` -> `mail.config.max_items`, and so on for all twenty-one).
+  (`config_comment_max_items` -> `mail.config.max_items`, and so on for all eleven).
 - The three old `arg_*` entries (command argument names) are gone: the 7.x command layer takes
   argument names from the command signatures themselves.
 - Two old log entries have no replacement because the code paths are gone:
@@ -113,8 +127,6 @@ attachment serialisation are unchanged; this is a TEXT-migration note only.
 | `mail.log.expiry_delete_failed` | 无法清理过期邮件 {MAIL}，将在下一轮重试：{ERROR} | Could not expire mail {MAIL}; it will be retried on the next pass: {ERROR} |
 | `mail.log.expiry_scan_failed` | 无法扫描过期邮件，将在下一轮重试：{ERROR} | Could not scan mail for expiry; the next pass will retry: {ERROR} |
 | `mail.log.mark_read_failed` | 将邮件标记为已读失败：{ERROR} | Failed to mark mail as read: {ERROR} |
-| `mail.log.recall_email_failed` | 向 {EMAIL} 发送电子邮件失败：{ERROR} | Failed to send email to {EMAIL}: {ERROR} |
-| `mail.log.recall_no_ultilogin` | 未找到 UltiLogin，改用邮件数据查找已注册玩家 | UltiLogin not found, using mail data to find registered players |
 | `mail.log.removed_key_check_failed` | 无法检查 {FILE} 中已移除的配置键；模块将跳过这项检查继续运行。 | Could not check {FILE} for removed configuration keys; the module continues without that check. |
 | `mail.log.serialize_failed` | 序列化物品失败：{ERROR} | Failed to serialize items: {ERROR} |
 | `mail.log.update_failed` | 更新邮件失败：{ERROR} | Failed to update mail: {ERROR} |
@@ -134,9 +146,6 @@ attachment serialisation are unchanged; this is a TEXT-migration note only.
 | `mail.notify.unread` | &e[UltiMail] &a你有 {COUNT} 封未读邮件! 使用 /mail 查看 | &e[UltiMail] &aYou have {COUNT} unread mail(s)! Use /mail to view |
 | `mail.recall.content` | 亲爱的玩家，{SERVER}想念你了！  快回来看看吧，我们期待与你重逢！  发送者: {SENDER} | Dear player, {SERVER} misses you!  Come back and take a look, we look forward to seeing you again!  Sender: {SENDER} |
 | `mail.recall.done` | 召回通知发送完成！ | Recall notifications sent! |
-| `mail.recall.email_content` | 亲爱的 {PLAYER}，  {SERVER} 服务器想念你了！快回来看看吧，我们期待与你重逢！  发送者: {SENDER} | Dear {PLAYER},  The {SERVER} server misses you! Come back and take a look, we look forward to seeing you again!  Sender: {SENDER} |
-| `mail.recall.email_subject` | [{SERVER}] 我们想念你！ | [{SERVER}] We miss you! |
-| `mail.recall.emails` | 电子邮件: {COUNT} 封 | Emails: {COUNT} |
 | `mail.recall.failed` | 失败: {COUNT} 封 | Failed: {COUNT} |
 | `mail.recall.game_mails` | 游戏内邮件: {COUNT} 封 | In-game mails: {COUNT} |
 | `mail.recall.no_permission` | 你没有权限执行此命令！ | You don't have permission to run this command! |

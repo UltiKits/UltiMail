@@ -39,11 +39,16 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 |------|------|------|
 | `/mail sendall <内容>` | `ultimail.use` + `ultimail.admin.sendall` | 向全服玩家群发邮件 |
 | `/mail sendall <内容> items` | `ultimail.use` + `ultimail.admin.sendall` | 群发带附件邮件（打开选择 GUI） |
-| `/mail recall [message...]` or `/callback [message...]` | `ultimail.recall` plus OP or `ultimail.recall.admin` | Invite offline players back with the configured text or a custom message. |
+| `/mail recall [message...]` or `/callback [message...]` | `ultimail.recall` plus OP or `ultimail.recall.admin` | Send offline players in-game mail with the configured text or a custom message. |
 
 Both broadcast commands require `ultimail.use` and `ultimail.admin.sendall`. Recall has separate permissions.
 
 **Administrator migration (#87)**
+
+Recall sends one in-game mail to each offline player with a Bukkit name or a UUID listed as a
+recipient in stored mail. Players without either are skipped. A custom message replaces the body
+and keeps the configured subject. Old `email.*` settings in `config/mail.yml` are ignored and can be removed.
+The summary shows known players, in-game deliveries and any failures.
 
 Replace standalone `/recall` in scripts, command blocks and console jobs with `/mail recall`.
 UltiEssentials can now own `/recall` for a different operation. UltiMail registers `/callback`
@@ -195,20 +200,6 @@ subject that should itself end with that word cannot be sent as written; reword 
 群发内容为“Server restart”的带附件邮件，`/sendmail Alex Meeting attach` 发送标题为“Meeting”的带附件邮件。若内容或标题
 本身就要以这个词结尾，无法按原样发送，请换一种写法（例如 `... items list`）。只写这个词、或什么文字都不写时，不会发送，
 并显示该命令的用法。
-
-**Real-email recall sends 0 emails with any released UltiLogin.** A real-email recall (`email.enabled`) must
-look up each player's registered mailbox. This module performs that lookup by reflection into UltiLogin
-(`com.ultikits.plugins.login.UltiLogin.getInstance()` and its `AccountData` operator) to avoid a hard
-dependency, but no released UltiLogin version (v1.0.0, v2.0.0, v2.1.0) exposes that entry point, so the
-lookup always fails and the number of players recalled by real email is 0. This is existing 6.x behaviour,
-unchanged in this version; in-game recall mail is unaffected and still reaches offline players. A public
-Login↔Mail mailbox-lookup contract would remove the reflection entirely.
-
-**真实电子邮件召回在任何已发布 UltiLogin 下召回数为 0。** 真实电子邮件召回（`email.enabled`）需要查询每位玩家登记的
-邮箱。本模块为避免硬依赖，以反射调用 UltiLogin（`com.ultikits.plugins.login.UltiLogin.getInstance()` 及其
-`AccountData` 数据入口）来查找，而已发布的 UltiLogin（v1.0.0、v2.0.0、v2.1.0）均未提供该入口，反射查找必然失败，
-因此通过电子邮件召回送达的玩家数为 0。此为 6.x 既有行为，本版未改变；游戏内召回邮件不受影响，仍会送达离线玩家。
-若 Login↔Mail 之间提供公开的查邮箱契约，即可完全去掉这层反射。
 
 ## 🖼️ GUI 预览
 
