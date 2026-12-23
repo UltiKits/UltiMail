@@ -49,6 +49,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /** An attachment must exist exactly once after a send whose storage write reports an error (UltiMail#124). */
@@ -72,6 +74,8 @@ class SendMailStorageOutcomeTest {
     private final List<MailData> staged = new ArrayList<>();
     private boolean inTransaction;
     private Fault fault;
+    /** How many commits succeed before {@link #fault} applies. */
+    private int healthyCommits;
     private DataOperator<MailData> operator;
 
     private ServerMock server;
@@ -149,6 +153,11 @@ class SendMailStorageOutcomeTest {
     }
 
     private void commit() {
+        if (healthyCommits > 0) {
+            healthyCommits--;
+            finishCommit();
+            return;
+        }
         if (fault == Fault.COMMIT_FAILED || fault == Fault.COMMIT_AND_LOOKUP_FAILED) {
             throw new DataAccessException("commit failed");
         }
@@ -297,6 +306,63 @@ class SendMailStorageOutcomeTest {
         order.verify(operator).getById(id);
         order.verify(plugin.getLogger()).error(argThat((String line) -> line.contains(id)
             && line.contains(result) && !line.contains(payload)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, COMMIT_FAILED", "true, STORED_BUT_FAILED", "false, COMMIT_FAILED"})
+    @DisplayName("an unconfirmed broadcast logs the items it does not return (UltiMail#126)")
+    void unconfirmedBroadcastLogsTheItems(boolean mysql, Fault configured) throws Exception {
+        storage(mysql, configured);
+
+        assertThat(service.trySendToAll(sender, "Gifts", new ItemStack[]{new ItemStack(Material.DIAMOND, 5)})).isTrue();
+
+        MailData written = writtenMails(1).get(0);
+        assertThat(diamondsWithSender()).isZero();
+        assertThat(messages()).contains("[mail.sendall.storage_unknown]").contains(written.getId());
+        verify(operator, never()).getById(any());
+        verify(plugin.getLogger()).error(argThat((String line) -> line.contains(written.getId())
+            && line.contains(sender.getUniqueId().toString()) && line.contains(written.getReceiverUuid())
+            && line.contains("itemsBase64=" + payloadOf(written))
+            && line.contains("Once the database has recovered, look for the mail again")
+            && line.contains("only if it is still missing and the sender does not have them")));
+    }
+
+    @Test
+    @DisplayName("after earlier deliveries the logged items are for the recipient, not the sender (UltiMail#126)")
+    void unconfirmedLaterBroadcastMailLogsWhoseItemsTheyAre() throws Exception {
+        server.addPlayer("Third");
+        storage(true, Fault.COMMIT_FAILED);
+        healthyCommits = 1;
+
+        service.trySendToAll(sender, "Gifts", new ItemStack[]{new ItemStack(Material.DIAMOND, 5)});
+
+        MailData unconfirmed = writtenMails(2).get(1);
+        assertThat(stored).hasSize(1).doesNotContainKey(unconfirmed.getId());
+        assertThat(diamondsWithSender()).isZero();
+        verify(plugin.getLogger()).error(argThat((String line) -> line.contains(unconfirmed.getId())
+            && line.contains("itemsBase64=" + payloadOf(unconfirmed))
+            && line.contains("only if it is still missing, and give them to the recipient")));
+    }
+
+    @Test
+    @DisplayName("control: a broadcast that storage refused returns the items and does not log them")
+    void refusedBroadcastReturnsTheItemsWithoutLoggingThem() throws Exception {
+        storage(true, Fault.INSERT_REJECTED);
+
+        service.trySendToAll(sender, "Gifts", new ItemStack[]{new ItemStack(Material.DIAMOND, 5)});
+
+        assertThat(diamondsWithSender()).isEqualTo(5);
+        verify(plugin.getLogger(), never()).error(argThat((String line) -> line.contains("itemsBase64=")));
+    }
+
+    private List<MailData> writtenMails(int count) {
+        ArgumentCaptor<MailData> written = ArgumentCaptor.forClass(MailData.class);
+        verify(operator, times(count)).insert(written.capture());
+        return written.getAllValues();
+    }
+
+    private static String payloadOf(MailData mail) {
+        return mail.getItems().replaceAll("\\s", "");
     }
 
     @ParameterizedTest

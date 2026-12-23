@@ -238,11 +238,9 @@ public class MailService {
         WriteResult result = insertMail(mail, "Mail write failed for mail " + route);
         if (result == WriteResult.UNKNOWN) {
             // Logged before the lookup: that can stall too, and the server may be stopped before it returns.
-            plugin.getLogger().error("Mail " + route + " may or may not be stored; checking now. If no result is "
+            logWithheldItems(mail, "Mail " + route + " may or may not be stored; checking now. If no result is "
                 + "logged below, or it could not be confirmed, do not restore the items yet: MySQL can store the "
-                + "mail late. Once the database has recovered, look for the mail again, and restore the items "
-                + "only if it is still missing and the sender does not have them: itemsBase64="
-                + (mail.getItems() == null ? "none" : mail.getItems().replaceAll("\\s", "")));
+                + "mail late.", "it is still missing and the sender does not have them");
             result = lookUp(mail, route);
             plugin.getLogger().error(switch (result) {
                 case STORED -> "Mail " + route + " was found in storage and counts as sent. Do not restore its items.";
@@ -255,6 +253,16 @@ public class MailService {
             throw new DataAccessException("Delivery of mail " + mail.getId() + " could not be confirmed");
         }
         return result == WriteResult.STORED;
+    }
+
+    /** Records items nobody was given because a write could not be confirmed, so they can be restored by hand. */
+    private void logWithheldItems(MailData mail, String status, String restoreCondition) {
+        plugin.getLogger().error(status + " Once the database has recovered, look for the mail again, and restore "
+            + "the items only if " + restoreCondition + ": itemsBase64=" + encodedItems(mail));
+    }
+
+    private static String encodedItems(MailData mail) {
+        return mail.getItems() == null ? "none" : mail.getItems().replaceAll("\\s", "");
     }
 
     private WriteResult lookUp(MailData mail, String route) {
@@ -334,11 +342,16 @@ public class MailService {
                     offline.getName() != null ? offline.getName() : "Unknown",
                     subject, content, payload, null);
                 mail.setId(UUID.randomUUID().toString());
-                WriteResult result = insertMail(mail, "Broadcast write failed for mail " + mail.getId()
-                    + " from " + senderUuid + " to " + mail.getReceiverUuid()
-                    + " (confirmed deliveries: " + sent + "/" + recipients + ")");
+                String route = mail.getId() + " from " + senderUuid + " to " + mail.getReceiverUuid()
+                    + " (confirmed deliveries: " + sent + "/" + recipients + ")";
+                WriteResult result = insertMail(mail, "Broadcast write failed for mail " + route);
                 if (result != WriteResult.STORED) {
                     if (result == WriteResult.UNKNOWN) {
+                        logWithheldItems(mail, "Broadcast mail " + route + " may or may not be stored, and the "
+                            + "broadcast stopped. Do not restore the items yet: MySQL can store the mail late.",
+                            sent == 0 ? "it is still missing and the sender does not have them"
+                                : "it is still missing, and give them to the recipient: the earlier recipients "
+                                    + "already have their copies");
                         scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_unknown",
                             Arg.number("sent", sent), Arg.string("mail", mail.getId()));
                     } else if (sent > 0) {
@@ -383,7 +396,7 @@ public class MailService {
             if (refund && Bukkit.getPlayer(sender.getUniqueId()) != sender) {
                 String details = failedMail == null || failedMail.getItems() == null
                     ? "unprepared items=" + Arrays.toString(returned)
-                    : "mail=" + failedMail.getId() + " itemsBase64=" + failedMail.getItems().replaceAll("\\s", "");
+                    : "mail=" + failedMail.getId() + " itemsBase64=" + encodedItems(failedMail);
                 plugin.getLogger().error("Undelivered broadcast refund for " + sender.getUniqueId()
                     + " (zero deliveries). Restore manually: " + details);
                 return;
@@ -675,7 +688,10 @@ public class MailService {
         }
 
         mail.setClaimed(true);
-        String failure = writeFailure(mail);
+        String failure = writeFailure(mail, () -> logWithheldItems(mail, "The claim of mail " + mail.getId() + " by "
+            + player.getUniqueId() + " may or may not be recorded, and its items were not given. Do not restore "
+            + "them yet: MySQL can record the claim late.",
+            "it is marked as claimed and the player does not have them"));
         if (failure != null) {
             mail.setClaimed(false);
             logError("mail.log.claim_failed", Arg.string("error", failure));
@@ -721,12 +737,23 @@ public class MailService {
      * the attached commands do not run, and the flags are restored (UltiKits/UltiMail#44).
      */
     private String writeFailure(MailData mail) {
+        return writeFailure(mail, () -> { });
+    }
+
+    /**
+     * As {@link #writeFailure(MailData)}, and runs {@code whenUnknown} if the write may still take effect:
+     * a MySQL server can finish it after the client stopped waiting (UltiKits/UltiMail#126).
+     */
+    private String writeFailure(MailData mail, Runnable whenUnknown) {
         try {
             if (dataOperator.updateCounted(mail) == 0) {
                 return "no stored mail with id " + mail.getId() + " to write to";
             }
             return null;
         } catch (DataAccessException e) {
+            if (dataOperator instanceof MysqlDataOperator<?>) {
+                whenUnknown.run();
+            }
             return String.valueOf(e.getMessage());
         }
     }
