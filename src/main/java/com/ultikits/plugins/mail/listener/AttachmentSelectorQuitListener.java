@@ -13,7 +13,7 @@ import com.ultikits.ultitools.annotations.EventListener;
  * Settles an open attachment selector when its viewer quits, WITHIN the quit event (75 review
  * P1-2; replaces the role 6.x's {@code AttachmentGUIListener#onPlayerQuit} played).
  * <p>
- * <b>Why the return cannot wait for the GUI close callback.</b> On 7.1.0 the framework completes
+ * <b>Why the return cannot wait for the GUI close callback.</b> On 7.8.0 the framework completes
  * a quitting viewer's declarative-GUI result in a later tick — the viewer's entity context is
  * gone, so the close work runs on the global pump — while Paper 26.3 runs
  * {@code closeContainer -> PlayerQuitEvent -> CraftPlayer.disconnect -> save(player)} inside one

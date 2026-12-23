@@ -1,6 +1,6 @@
 # UltiMail
 
-[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-7.1.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
+[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-7.8.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
 
 UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模块，支持玩家之间发送邮件、附带物品，以及管理员群发功能。
 
@@ -71,7 +71,7 @@ This lets each help page show its own route if another plugin owns the other com
 
 ## 📦 安装
 
-1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.1.0+（本模块声明 `api-version: 710`，更早的框架会拒绝加载它）
+1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.8.0 或更高版本（UltiTools-API 7.8.0 or later；本模块声明 `api-version: 780`，更早的框架会拒绝加载它）
 2. 将 `UltiMail.jar` 放入 `plugins/UltiTools/plugins/` 目录
 3. 重启服务器（`/ul reload` 只重载配置，不会加载新的模块 JAR）
 
@@ -236,7 +236,7 @@ UltiToolsPlugin module = UltiToolsPlugin.getPluginManager().getPluginList().stre
     .filter(plugin -> "UltiMail".equals(plugin.getPluginName()))
     .findFirst()
     .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
-GameMailService gameMail = module.getContext().getBean(GameMailService.class);
+GameMailService gameMail = module.getBeanRegistry().getBean(GameMailService.class);
 boolean sent = gameMail.sendSystemMail("targetPlayer", "系统通知", "服务器将于今晚维护");
 ```
 
@@ -257,7 +257,7 @@ UltiMail module = UltiToolsPlugin.getPluginManager().getPluginList().stream()
     .map(UltiMail.class::cast)
     .findFirst()
     .orElseThrow(() -> new IllegalStateException("UltiMail is not loaded"));
-MailService mailService = module.getContext().getBean(MailService.class);
+MailService mailService = module.getBeanRegistry().getBean(MailService.class);
 ```
 
 ### 发送邮件
@@ -398,16 +398,16 @@ UltiMail/
 <dependency>
     <groupId>com.ultikits</groupId>
     <artifactId>UltiTools-API</artifactId>
-    <version>7.1.0</version>
+    <version>7.8.0</version>
     <scope>provided</scope>
 </dependency>
 ```
 
 ### Compatibility verification / 兼容性核查
 
-The dependency above is a build input; `plugin.yml`'s `api-version: 710` is the framework level
+The dependency above is a build input; `plugin.yml`'s `api-version: 780` is the framework level
 checked at module load. Matching those declarations is not, by itself, a complete binary-compatibility proof.
-UltiTools-API [7.1.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/7.1.0/),
+UltiTools-API [7.8.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/7.8.0/),
 so the example uses the released dependency, not a snapshot.
 
 The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull/50) compared only
@@ -416,8 +416,8 @@ The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull
 it did **not** check class or field references, or establish that every reference resolves against the
 released 6.3.0 JAR. [#51](https://github.com/UltiKits/UltiMail/issues/51) records that limitation.
 
-上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 710`，两者一致并不等于
-完整的二进制兼容性证明。7.1.0 正式版已在 Maven Central 上可用，示例用的是正式版依赖而不是快照。旧检查只比较方法引用，6.3.0 一栏使用的是本地
+上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 780`，两者一致并不等于
+完整的二进制兼容性证明。7.8.0 正式版已在 Maven Central 上可用，示例用的是正式版依赖而不是快照。旧检查只比较方法引用，6.3.0 一栏使用的是本地
 SNAPSHOT；它证明旧框架缺少 `DataOperator.updateCounted`，但未核查类和字段引用，也未证明正式版能解析所有引用。
 
 **2.1.0 reference audit.** The 2.1.0 JAR was checked with the framework's `LinkageAudit` (shipped in

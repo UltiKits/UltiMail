@@ -78,7 +78,7 @@ class UltiMailRemovedKeyEndToEndTest {
 
         UltiMail plugin = mock(UltiMail.class, CALLS_REAL_METHODS);
         doReturn("1.21.11").when(plugin).runningMinecraftVersion();
-        doReturn("7.1.0").when(plugin).runningFrameworkVersion();
+        doReturn("7.8.0").when(plugin).runningFrameworkVersion();
         setField(UltiToolsPlugin.class, plugin, "resourceFolderPath", moduleFolder.toString());
         MailConfig config = new MailConfig();
         new ConfigManager().register(plugin, config);

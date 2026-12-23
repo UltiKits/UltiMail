@@ -2,7 +2,7 @@
 
 # === 启动 / 日志 ===
 mail.log.enabled: "UltiMail 已启用！"
-mail.startup.framework_required: "UltiMail 需要 UltiTools 7.1.0 或更高版本（server：<server>，UltiTools：<framework>）。请更新 UltiTools。"
+mail.startup.framework_required: "UltiMail 需要 UltiTools 7.8.0 或更高版本（server：<server>，UltiTools：<framework>）。请更新 UltiTools。"
 mail.startup.version_unknown: "UltiMail 无法确定启动兼容性（server：<server>，UltiTools：<framework>）。将跳过版本检查并继续启动。"
 
 # === 收件箱 ===

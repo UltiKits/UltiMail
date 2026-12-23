@@ -721,7 +721,7 @@ public class MailService {
      * <p>
      * <b>The task runs on the GLOBAL context, like 6.x's {@code Bukkit.getScheduler().runTask}.
      * A task owned by the reader's ENTITY context ends RETIRED, unrun, when the reader logs off
-     * before its tick (7.1.0 {@code Scheduler#entity} javadoc), while the executed marker is
+     * before its tick (7.8.0 {@code Scheduler#entity} javadoc), while the executed marker is
      * already stored — the reward commands would then be recorded as run and never replayed
      * (75 review P2-1). On the global context the tick arrives whatever the reader did.
      * <p>

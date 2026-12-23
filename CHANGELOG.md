@@ -5,6 +5,38 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed
+
+- The minimum framework version is now UltiTools-API 7.8.0 (declared `api-version: 780`). Older
+  frameworks refuse to load this version, and UltiMail's own start-up check now names 7.8.0. No mail
+  data, configuration key, command or permission changes.
+- While the attachment selector is open, clicking outside the window with an item on the cursor no
+  longer throws that item on the ground. The item stays on the cursor. This is framework behaviour
+  since 7.3.0.
+- The README examples now look services up with `getBeanRegistry()`. The framework deprecated
+  `getContext()` for removal in 7.6.0.
+- 最低框架版本提高到 UltiTools-API 7.8.0（声明 `api-version: 780`）。更早的框架会拒绝加载本版本，
+  UltiMail 自己的启动检查也改为提示 7.8.0。邮件数据、配置项、命令和权限均不变。
+- 附件选择页打开时，光标拿着物品点击窗口外，不再把物品丢到地上，物品留在光标上。这是框架自 7.3.0 起的行为。
+- README 示例改用 `getBeanRegistry()` 获取服务；框架在 7.6.0 把 `getContext()` 标为待移除。
+
+### Upgrade notes
+
+- With SQLite, UltiTools-API 7.8.0 uses `sqlite.synchronous: NORMAL` by default. A power loss or
+  operating system crash can lose the last few commits, which can include a sent mail or the record
+  that an attachment was claimed. To keep syncing every commit, set `sqlite.synchronous: FULL` in
+  UltiTools' `config.yml` and restart.
+- With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
+  (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
+  sending again or compensating a player by hand.
+- 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
+  提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
+  `sqlite.synchronous: FULL` 并重启。
+- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
+  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。
+
 ## [3.0.0] - 2026-12-07
 
 ### Changed

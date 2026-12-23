@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * P1-3 of the PR #75 review: proves that mail written by the <b>released</b> 6.x stack reads back
- * with zero attachment loss under UltiTools-API 7.1.0 on a real Paper 26.3 server. The fixture at
+ * with zero attachment loss under UltiTools-API 7.8.0 on a real Paper 26.3 server. The fixture at
  * {@code src/test/resources/legacy/UltiMail-2.1.0.db} was produced end-to-end by UltiMail 2.1.0 /
  * UltiTools-API 6.5.0 on Paper 1.21.11 build 132 (see the README beside it); this test only copies
  * it into a staged server, boots the packaged module (the JAR this build just produced) and lets
@@ -54,7 +54,7 @@ final class LegacyMailPaperIT {
         try (var paper = new PaperProcess(directory)) {
             await("Paper startup", () -> paper.log().matches("(?s).*Done \\(.*?s\\)! For help.*"), paper, 180);
             assertThat(paper.log()).contains("UltiMail loaded! Version: " + BuiltModule.version(Path.of("target")));
-            assertThat(paper.log()).contains("[UltiTools] Enabling UltiTools v7.1.0");
+            assertThat(paper.log()).contains("[UltiTools] Enabling UltiTools v7.8.0");
 
             paper.expectReply("ultimaillegacyread", "LEGACY_MAIL_READ_COMPLETE mismatches=0", 120);
             String log = paper.log();

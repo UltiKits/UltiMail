@@ -115,18 +115,6 @@ public final class TestHelper {
         }
     }
 
-    /**
-     * Binds a configuration entity to {@code plugin}, as the framework does when it loads the file.
-     */
-    @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
-    public static void bindPlugin(com.ultikits.ultitools.abstracts.AbstractConfigEntity config,
-                                  UltiToolsPlugin plugin) throws Exception {
-        java.lang.reflect.Field field =
-                com.ultikits.ultitools.abstracts.AbstractConfigEntity.class.getDeclaredField("ultiToolsPlugin");
-        field.setAccessible(true);
-        field.set(config, plugin);
-    }
-
     /** A plugin double; pair with {@link TestMessages#forCode(String)} for the catalogue language. */
     public static UltiToolsPlugin pluginIn(String code) {
         return mockUltiToolsPlugin();
