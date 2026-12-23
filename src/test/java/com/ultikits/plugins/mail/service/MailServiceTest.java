@@ -85,6 +85,7 @@ class MailServiceTest {
         // Setup mock UltiToolsPlugin
         UltiToolsPlugin mockPlugin = TestHelper.mockUltiToolsPlugin();
         when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mockDataOperator);
+        TestHelper.runTransactions(mockDataOperator);
 
         // Setup Query DSL chain (lenient because not all nested test classes use queries)
         lenient().when(mockDataOperator.query()).thenReturn(mockQueryBuilder);
@@ -173,6 +174,7 @@ class MailServiceTest {
     @Test
     void mysqlChecksFinalCommandJsonInUtf8Bytes() throws Exception {
         DataOperator<MailData> mysql = mock(MysqlDataOperator.class);
+        TestHelper.runTransactions(mysql);
         injectField(mailService, "dataOperator", mysql);
         String limit = "x".repeat(65_531); // Four more bytes for the array and quotes.
         List<String> oversized = List.of("é" + limit.substring(1));
@@ -2282,8 +2284,6 @@ class MailServiceTest {
         @BeforeEach
         @SuppressWarnings("unchecked")
         void setUpSendToAll() throws Exception {
-            lenient().doAnswer(call -> call.<Callable<Void>>getArgument(0).call())
-                .when(mockDataOperator).transaction(any(Callable.class));
             mockedBukkit.when(Bukkit::getScheduler).thenReturn(mockScheduler);
             mockedBukkit.when(Bukkit::getPluginManager).thenReturn(mockPluginManager);
             lenient().when(mockPluginManager.getPlugin("UltiTools")).thenReturn(mockBukkitPlugin);

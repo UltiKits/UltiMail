@@ -5,6 +5,7 @@ import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.ultitools.abstracts.command.BaseCommandExecutor;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.command.*;
+import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
@@ -290,7 +291,16 @@ public class SendMailCommand extends BaseCommandExecutor {
             ItemStack[] items = (ItemStack[]) context.getSessionData(SESSION_ATTACHMENT);
             Messages m = (Messages) context.getSessionData(SESSION_MESSAGES);
 
-            boolean success = service.sendMail(sender, receiver, subject, input, items);
+            boolean success;
+            try {
+                success = service.sendMail(sender, receiver, subject, input, items);
+            } catch (DataAccessException unconfirmed) {
+                // The mail may hold the items, or may still get them, so returning them could duplicate
+                // them (UltiKits/UltiMail#124). sendMail already told the sender and logged the items.
+                context.setSessionData(SESSION_ATTACHMENT, null);
+                context.setSessionData(SESSION_OUTCOME_REPORTED, Boolean.TRUE);
+                return Prompt.END_OF_CONVERSATION;
+            }
 
             // Either way the sender now knows the outcome: a success is confirmed just below, and
             // a refusal has already been explained from inside MailService.sendMail(...). Recording
@@ -299,11 +309,11 @@ public class SendMailCommand extends BaseCommandExecutor {
 
             if (success) {
                 // The mail owns the attachment now, so drop the conversation's custody of it --
-                // this is the ONLY thing that stops settleEndedConversation handing a second copy
-                // back when this conversation ends a moment later. None of MailService.sendMail's
-                // refusal branches (cooldown, subject/content too long, unknown receiver, too many
-                // items, unserializable attachment) touches `items`, which is why custody is kept
-                // on a false return: the settlement returns them, dropping whatever no longer fits.
+                // this is what stops settleEndedConversation handing a second copy back when
+                // this conversation ends a moment later. None of MailService.sendMail's refusal
+                // branches (cooldown, subject/content too long, unknown receiver, too many items,
+                // unserializable attachment, storage failure) touches `items`, which is why custody is
+                // kept on a false return: the settlement returns them, dropping whatever no longer fits.
                 // The GUI attachment path offers 45 slots while MailConfig.maxItems defaults to 27,
                 // so selecting more than the limit hits the confirm-time cap.
                 context.setSessionData(SESSION_ATTACHMENT, null);
