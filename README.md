@@ -445,6 +445,23 @@ UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模�
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
 
+**4.0.0 reference audit.** The audited JAR (`UltiMail-4.0.0.jar` from a clean build of commit `c810bca`) has
+SHA-256 `b392a35e8f97165a30b45a9643b46a342f4469d9cef5a0db5b108f7ef1494253`. The released JAR is rebuilt from the
+merge commit, so its hash differs. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
+(SHA-256 `7589ec18f6de94c1d190ee14e3b7bad18e0e4d9d160dd4a21e81fa921c9bbe8c`). Every `com.ultikits.ultitools`
+reference in the module's class files was resolved in the framework JAR: 70 classes (including types named only in
+descriptors, signatures and annotations) and 94 members (3 field, 58 method and 33 interface-method references,
+matched by name and JVM descriptor, with inherited members found by walking superclasses and superinterfaces; one,
+`DataAccessException.getMessage()`, resolves to `java.lang.Throwable`). Unresolved symbols: **0**. As a control, the
+same JAR checked against UltiTools-API 6.4.0 reports 77 unresolved symbols. Reflection and behaviour behind unchanged
+signatures are outside such an audit.
+
+**4.0.0 引用核查。** 核查对象 JAR（提交 `c810bca` 的 clean build 产出的 `UltiMail-4.0.0.jar`）的 SHA-256 见上；发布的 JAR 由合并提交
+重新构建，因此哈希不同。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），逐个解析模块 class 文件中的
+所有 `com.ultikits.ultitools` 引用：70 个类（含只出现在描述符、泛型签名和注解中的类型）和 94 个成员（字段 3、方法 58、接口方法 33，
+按名字和 JVM 描述符匹配，继承成员沿父类和父接口查找；其中 `DataAccessException.getMessage()` 解析到 `java.lang.Throwable`）。
+未解析符号：**0**。作为对照，同一 JAR 对照 UltiTools-API 6.4.0 会报 77 个未解析符号。反射以及签名不变的行为变化不在这类核查范围内。
+
 **3.0.0 reference audit.** The audited JAR (`UltiMail-3.0.0.jar` from a clean build of commit `3955299`) has
 SHA-256 `4858b5b0ba033cb3011e61b25db1513af5001f2e715e9067d6ff5c468e217de8`. The released JAR is rebuilt from the
 merge commit; its class files are the same, and only the build timestamp in `pom.properties` differs. It was checked against the **released**
