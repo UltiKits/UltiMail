@@ -38,6 +38,7 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -206,7 +207,13 @@ public class MailService {
         return true;
     }
 
+    private static final String LOOK_AGAIN =
+        " MySQL can finish the write late. Once the database has recovered, look for the mail again";
+
     private enum WriteResult { STORED, NOT_STORED, UNKNOWN }
+
+    /** Whether the caller may hand over what a mail carries once: its items or its commands. */
+    private enum HandOver { GRANTED, REFUSED, ALREADY_DONE }
 
     private WriteResult insertMail(MailData mail, String failureLog) {
         return writeInTransaction(() -> dataOperator.insert(mail),
@@ -266,11 +273,10 @@ public class MailService {
 
     /** Records a write that may or may not have taken effect, with any items, so they can be restored by hand. */
     private void logUnconfirmed(MailData mail, String status, String holdItems, String restoreCondition) {
-        String lookAgain = " MySQL can finish the write late. Once the database has recovered, look for the mail again";
         plugin.getLogger().error(status + (mail.hasItems()
-            ? " " + holdItems + lookAgain + ", and restore the items only if " + restoreCondition
+            ? " " + holdItems + LOOK_AGAIN + ", and restore the items only if " + restoreCondition
                 + ": itemsBase64=" + encodedItems(mail)
-            : " It has no items." + lookAgain + " before sending it again."));
+            : " It has no items." + LOOK_AGAIN + " before sending it again."));
     }
 
     private static String encodedItems(MailData mail) {
@@ -706,9 +712,16 @@ public class MailService {
             return ClaimResult.notRecorded();
         }
 
-        String route = mail.getId() + " by " + player.getName() + " (" + player.getUniqueId() + ")";
+        String route = routeOf(mail, player);
         mail.setClaimed(true);
-        if (!recordClaim(mail, route)) {
+        HandOver claim = recordOnce(mail, route, "mail.log.claim_failed", MailData::isClaimed, () ->
+            logUnconfirmed(mail, "The claim of mail " + route + " may or may not be recorded, and its items were "
+                + "not handed over.", "Do not restore the items yet: the player may still claim them.",
+                "it is marked as claimed and no line says that its items were handed over"));
+        if (claim == HandOver.ALREADY_DONE) {
+            return ClaimResult.nothingToClaim();
+        }
+        if (claim == HandOver.REFUSED) {
             mail.setClaimed(false);
             return ClaimResult.notRecorded();
         }
@@ -733,29 +746,46 @@ public class MailService {
         return ClaimResult.claimed(items);
     }
 
+    private static String routeOf(MailData mail, Player player) {
+        return mail.getId() + " by " + player.getName() + " (" + player.getUniqueId() + ")";
+    }
+
     /**
-     * Writes the claimed flag in its own transaction (UltiKits/UltiMail#128).
+     * Writes the flag that lets a mail's items or commands be handed over, in its own transaction
+     * (UltiKits/UltiMail#128, #129). The stored row decides whether that already happened, so an old copy
+     * of the mail cannot repeat it.
      *
-     * @return whether it is recorded; if that is unknown the items are logged, because MySQL can still
-     *         record the claim after nothing was handed over
+     * @param done        the flag, already set on {@code mail}
+     * @param whenUnknown logs what was not handed over; called if MySQL can still store the flag later
      */
-    private boolean recordClaim(MailData mail, String route) {
+    private HandOver recordOnce(MailData mail, String route, String failureKey, Predicate<MailData> done,
+                                Runnable whenUnknown) {
+        AtomicBoolean alreadyDone = new AtomicBoolean();
         WriteResult result = writeInTransaction(() -> {
-            if (dataOperator.updateCounted(mail) == 0) {
-                throw new DataAccessException("no stored mail with id " + mail.getId() + " to write to");
+            MailData stored = dataOperator.getById(mail.getId());
+            if (stored != null && done.test(stored)) {
+                alreadyDone.set(true);
+                return;
             }
-        }, failure -> // Without its cause, whose text can list every column value, the items included.
-            logError("mail.log.claim_failed",
-                Arg.string("error", "mail " + route + ": " + failure.getMessage())));
+            updateRow(mail);
+        }, failure -> // Without its cause, whose text can list every column value, items and commands included.
+            logError(failureKey, Arg.string("error", "mail " + route + ": " + failure.getMessage())));
+        if (alreadyDone.get()) {
+            return HandOver.ALREADY_DONE;
+        }
         if (result == WriteResult.UNKNOWN && !(dataOperator instanceof MysqlDataOperator<?>)) {
-            result = lookUp(mail, route, MailData::isClaimed);
+            result = lookUp(mail, route, done);
         }
         if (result == WriteResult.UNKNOWN) {
-            logUnconfirmed(mail, "The claim of mail " + route + " may or may not be recorded, and its items were "
-                + "not handed over.", "Do not restore the items yet: the player may still claim them.",
-                "it is marked as claimed and no line says that its items were handed over");
+            whenUnknown.run();
         }
-        return result == WriteResult.STORED;
+        return result == WriteResult.STORED ? HandOver.GRANTED : HandOver.REFUSED;
+    }
+
+    private void updateRow(MailData mail) {
+        if (dataOperator.updateCounted(mail) == 0) {
+            throw new DataAccessException("no stored mail with id " + mail.getId() + " to write to");
+        }
     }
 
     /**
@@ -786,12 +816,19 @@ public class MailService {
      * removed it while a reader held the mail in an open mailbox. A count of {@code 0} is reported as a
      * failure, the same as a thrown write, so every caller takes its failure path - a claim hands nothing over,
      * the attached commands do not run, and the flags are restored (UltiKits/UltiMail#44).
+     * <p>
+     * The write covers the whole row. MySQL can finish a statement that timed out after later writes, and
+     * without a transaction that would put back old claimed and executed flags (UltiKits/UltiMail#129).
      */
     private String writeFailure(MailData mail) {
+        if (dataOperator instanceof MysqlDataOperator<?>) {
+            AtomicReference<String> error = new AtomicReference<>();
+            writeInTransaction(() -> updateRow(mail),
+                failure -> error.set(String.valueOf(failure.getMessage())));
+            return error.get();
+        }
         try {
-            if (dataOperator.updateCounted(mail) == 0) {
-                return "no stored mail with id " + mail.getId() + " to write to";
-            }
+            updateRow(mail);
             return null;
         } catch (DataAccessException e) {
             return String.valueOf(e.getMessage());
@@ -934,29 +971,28 @@ public class MailService {
 
     /** Returns the stored row after a confirmed reset, or null if the reset could not be confirmed. */
     private MailData clearCommandMarker(MailData mail) {
-        String failure;
-        try {
-            dataOperator.update("commands_executed", false, mail.getId());
+        AtomicReference<String> error = new AtomicReference<>();
+        WriteResult result = writeInTransaction(
+            () -> dataOperator.update("commands_executed", false, mail.getId()),
+            failure -> error.set(String.valueOf(failure.getMessage())));
+        String key = "mail.log.commands_rollback_failed";
+        if (result == WriteResult.UNKNOWN && dataOperator instanceof MysqlDataOperator<?>) {
+            key = "mail.log.commands_rollback_unconfirmed";
+        } else if (result != WriteResult.NOT_STORED) {
             // The single-column update returns no row count, even when the row is gone.
-            MailData stored;
             try {
-                stored = dataOperator.getById(mail.getId());
+                MailData stored = dataOperator.getById(mail.getId());
+                if (stored != null && !stored.isCommandsExecuted()) {
+                    mail.setCommandsExecuted(false);
+                    return stored;
+                }
+                error.set(stored == null ? "mail no longer exists" : "marker still set");
             } catch (DataAccessException e) {
-                logError("mail.log.commands_rollback_unconfirmed",
-                    Arg.string("mail", String.valueOf(mail.getId())),
-                    Arg.string("error", String.valueOf(e.getMessage())));
-                return null;
+                key = "mail.log.commands_rollback_unconfirmed";
+                error.set(String.valueOf(e.getMessage()));
             }
-            if (stored != null && !stored.isCommandsExecuted()) {
-                mail.setCommandsExecuted(false);
-                return stored;
-            }
-            failure = stored == null ? "mail no longer exists" : "marker still set";
-        } catch (DataAccessException e) {
-            failure = String.valueOf(e.getMessage());
         }
-        logError("mail.log.commands_rollback_failed",
-            Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", failure));
+        logError(key, Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", error.get()));
         return null;
     }
 
@@ -971,60 +1007,82 @@ public class MailService {
             return null;
         }
 
-        List<String> commands;
-        try {
-            commands = GSON.fromJson(mail.getCommands(), STRING_LIST_TYPE);
-        } catch (RuntimeException e) {
-            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
-            return null;
-        }
+        List<String> commands = parseCommands(mail);
         if (commands == null || commands.isEmpty()) {
             return null;
         }
 
+        String route = routeOf(mail, player);
         mail.setCommandsExecuted(true);
-        String failure = writeFailure(mail);
-        if (failure != null) {
+        HandOver run = recordOnce(mail, route, "mail.log.commands_failed", MailData::isCommandsExecuted, () ->
+            plugin.getLogger().error("The attached commands of mail " + route + " may or may not be recorded as "
+                + "executed, and none of them ran. Do not run them by hand yet: the player may still read the mail "
+                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed and no line says that "
+                + "they ran: commands=" + GSON.toJson(commands)));
+        if (run == HandOver.REFUSED) {
             mail.setCommandsExecuted(false);
-            logError("mail.log.commands_failed", Arg.string("error", failure));
             messages.send(player, messages.key("mail.commands.not_recorded"));
+        }
+        return run == HandOver.GRANTED ? commands : null;
+    }
+
+    private List<String> parseCommands(MailData mail) {
+        try {
+            return GSON.fromJson(mail.getCommands(), STRING_LIST_TYPE);
+        } catch (RuntimeException e) {
+            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
             return null;
         }
-        return commands;
     }
 
     /** Runs the commands in order, each in its own guard, once the marker is written. */
     private void dispatchCommands(Player player, MailData mail, List<String> commands) {
-        for (String command : commands) {
-            // Everything per command is inside the guard - a null entry from an API caller included - so
-            // one bad entry can neither stop the commands after it nor escape after the marker was
-            // written.
-            String processedCmd = String.valueOf(command);
-            try {
-                // Replace placeholders
-                processedCmd = command.replace("%player%", player.getName());
-                // Check if console command
-                boolean ran;
-                if (processedCmd.toLowerCase().startsWith("console:")) {
-                    String consoleCmd = processedCmd.substring(8).trim();
-                    ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), consoleCmd);
-                } else {
-                    ran = player.performCommand(processedCmd);
+        int accepted = 0;
+        try {
+            for (String command : commands) {
+                if (dispatchCommand(player, mail, command)) {
+                    accepted++;
                 }
-                // The server answers false for an unknown command, or one whose handler reported failure,
-                // instead of throwing; it is not retried either, so it is logged the same way. A command
-                // that runs and fails without reporting it (a denied permission) answers true.
-                if (!ran) {
-                    logWarn("mail.log.command_rejected",
-                        Arg.string("mail", String.valueOf(mail.getId())),
-                        Arg.string("command", processedCmd));
-                }
-            } catch (RuntimeException e) {
-                logWarn("mail.log.command_failed",
-                    Arg.string("mail", String.valueOf(mail.getId())),
-                    Arg.string("command", processedCmd),
-                    Arg.string("error", String.valueOf(e.getMessage())));
             }
+        } finally {
+            // Tells an earlier unconfirmed marker that was retried from commands that never ran.
+            plugin.getLogger().info("Mail " + routeOf(mail, player) + ": " + accepted + " of " + commands.size()
+                + " attached commands ran. Do not run them again.");
+        }
+    }
+
+    /** Returns whether the server ran the command; the reason is logged if it did not. */
+    private boolean dispatchCommand(Player player, MailData mail, String command) {
+        // Everything per command is inside the guard - a null entry from an API caller included - so
+        // one bad entry can neither stop the commands after it nor escape after the marker was
+        // written.
+        String processedCmd = String.valueOf(command);
+        try {
+            // Replace placeholders
+            processedCmd = command.replace("%player%", player.getName());
+            // Check if console command
+            boolean ran;
+            if (processedCmd.toLowerCase().startsWith("console:")) {
+                String consoleCmd = processedCmd.substring(8).trim();
+                ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), consoleCmd);
+            } else {
+                ran = player.performCommand(processedCmd);
+            }
+            // The server answers false for an unknown command, or one whose handler reported failure,
+            // instead of throwing; it is not retried either, so it is logged the same way. A command
+            // that runs and fails without reporting it (a denied permission) answers true.
+            if (!ran) {
+                logWarn("mail.log.command_rejected",
+                    Arg.string("mail", String.valueOf(mail.getId())),
+                    Arg.string("command", processedCmd));
+            }
+            return ran;
+        } catch (RuntimeException e) {
+            logWarn("mail.log.command_failed",
+                Arg.string("mail", String.valueOf(mail.getId())),
+                Arg.string("command", processedCmd),
+                Arg.string("error", String.valueOf(e.getMessage())));
+            return false;
         }
     }
 

@@ -407,7 +407,7 @@ class MailServiceClaimItemsTest {
         verify(log()).error(argThat((String line) ->
                 line.contains("only if it is marked as claimed and no line says that its items were handed over")));
         verifyHandOverLogged(mail, 0);
-        verify(dataOperator, never()).getById(any());
+        verify(dataOperator, times(1)).getById(any());
 
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
                 .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
@@ -424,7 +424,7 @@ class MailServiceClaimItemsTest {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
         MailData row = new MailData();
         row.setClaimed(recorded);
-        when(dataOperator.getById(mail.getId())).thenReturn(row);
+        when(dataOperator.getById(mail.getId())).thenReturn(new MailData(), row);
 
         MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
 
@@ -441,12 +441,29 @@ class MailServiceClaimItemsTest {
     void aLocalCommitErrorWithoutALookupLogsTheItems() throws Exception {
         storage(false, 1);
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        when(dataOperator.getById(mail.getId())).thenThrow(new DataAccessException("disk gone"));
+        when(dataOperator.getById(mail.getId())).thenReturn(new MailData())
+                .thenThrow(new DataAccessException("disk gone"));
 
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
                 .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
         assertThat(countInInventory(Material.DIAMOND)).isZero();
         verifyItemsLogged(mail, 1);
+    }
+
+    @Test
+    @DisplayName("an old copy of a mail that is already claimed gives nothing (UltiMail#129)")
+    void anOldCopyOfAClaimedMailGivesNothing() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        MailData row = new MailData();
+        row.setClaimed(true);
+        when(dataOperator.getById(mail.getId())).thenReturn(row);
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOTHING_TO_CLAIM);
+
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        assertThat(mail.isClaimed()).isTrue();
+        verify(dataOperator, never()).updateCounted(any(MailData.class));
     }
 
     @Test

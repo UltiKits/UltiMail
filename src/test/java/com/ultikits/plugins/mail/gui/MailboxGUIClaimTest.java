@@ -187,6 +187,7 @@ class MailboxGUIClaimTest {
         server.addPlayer(reader);
         UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
         DataOperator<MailData> operator = mock(DataOperator.class);
+        TestHelper.runTransactions(operator);
         Query<MailData> query = mock(Query.class);
         when(query.where(anyString())).thenReturn(query);
         when(query.eq(any())).thenReturn(query);
@@ -249,6 +250,7 @@ class MailboxGUIClaimTest {
             server.addPlayer(reader);
             UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
             DataOperator<MailData> operator = mock(DataOperator.class);
+            TestHelper.runTransactions(operator);
             Query<MailData> query = mock(Query.class);
             when(query.where(anyString())).thenReturn(query);
             when(query.eq(any())).thenReturn(query);

@@ -34,7 +34,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -73,10 +75,12 @@ class MailServiceDeferredCommandsTest {
         plugin = TestHelper.mockUltiToolsPlugin();
         logger = plugin.getLogger();
         operator = mock(DataOperator.class);
+        TestHelper.runTransactions(operator);
         when(plugin.getDataOperator(MailData.class)).thenReturn(operator);
         when(operator.updateCounted(any(MailData.class))).thenReturn(1);
         reader = mock(Player.class);
         when(reader.getName()).thenReturn("Reader");
+        when(reader.getUniqueId()).thenReturn(UUID.randomUUID());
         when(reader.isConnected()).thenReturn(true);
         scheduler = mock(BukkitScheduler.class);
         console = mock(ConsoleCommandSender.class);
@@ -464,9 +468,10 @@ class MailServiceDeferredCommandsTest {
         MailData snapshot = oldReward();
         snapshot.setCommandsExecuted(true);
         when(operator.getAll()).thenReturn(List.of(snapshot));
-        when(operator.getById(mail.getId())).thenReturn(snapshot);
         service.executeMailCommandsDeferred(reader, mail);
         assertThat(mail.isCommandsExecuted()).isTrue();
+        when(operator.getById(mail.getId())).thenReturn(snapshot);
+        clearInvocations(operator);
         when(reader.isConnected()).thenReturn(false);
         expiry().purgeExpiredMail();
         verify(operator, never()).getById(mail.getId());
@@ -519,6 +524,7 @@ class MailServiceDeferredCommandsTest {
         verify(reader).sendMessage(contains("[mail.commands.not_recorded]"));
         assertThat(deferred).isEmpty();
         verify(operator, never()).delById(snapshot.getId());
+        doReturn(oldReward()).when(operator).getById(snapshot.getId());
         service.executeMailCommandsDeferred(reader, rolledBack);
         scheduledTask().run();
         verify(reader).performCommand("reward");
@@ -565,7 +571,10 @@ class MailServiceDeferredCommandsTest {
         assertThat(stored.isCommandsExecuted()).isFalse();
 
         when(reader.isConnected()).thenReturn(true);
-        service.executeMailCommandsDeferred(reader, stored);
+        MailData reread = oldReward();
+        reread.setSenderUuid(stored.getSenderUuid());
+        reread.setReceiverUuid(stored.getReceiverUuid());
+        service.executeMailCommandsDeferred(reader, reread);
         scheduledTask().run();
         verify(reader).performCommand("reward");
     }

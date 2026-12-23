@@ -18,6 +18,9 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -84,6 +87,48 @@ class RealStorageSendTest {
 
         assertThat(claimThrough(receiver, real, real)).isEqualTo(Status.CLAIMED);
         assertThat(diamonds(receiver)).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("commands run once when their marker is stored but reported as failed, or fails before the commit (UltiMail#129)")
+    void reportedMarkerFailureRunsCommandsOnce(ServerMock server) throws Exception {
+        List<String> ran = new ArrayList<>();
+        PlayerMock reader = new PlayerMock(server, "fifth") {
+            @Override
+            public boolean performCommand(String command) {
+                return ran.add(command);
+            }
+        };
+        server.addPlayer(reader);
+        DataOperator<MailData> real = plugin.getDataOperator(MailData.class);
+        for (String method : List.of("transaction", "updateCounted")) {
+            ran.clear();
+            MailData sent = new MailData();
+            sent.setId(UUID.randomUUID().toString());
+            sent.setReceiverUuid(reader.getUniqueId().toString());
+            sent.setReceiverName("fifth");
+            sent.setSubject(method);
+            sent.setCommands("[\"reward\"]");
+            real.insert(sent);
+
+            readThrough(reader, sent.getId(), throwingAfter(method, real), real);
+            assertThat(ran).as(method).hasSize("transaction".equals(method) ? 1 : 0);
+            readThrough(reader, sent.getId(), real, real);
+            readThrough(reader, sent.getId(), real, real);
+            assertThat(ran).as(method).containsExactly("reward");
+            assertThat(real.getById(sent.getId()).isCommandsExecuted()).isTrue();
+        }
+    }
+
+    private void readThrough(PlayerMock reader, String id, DataOperator<MailData> operator,
+                             DataOperator<MailData> real) throws Exception {
+        MailData mail = real.getById(id);
+        TestHelper.injectField(service, "dataOperator", operator);
+        try {
+            service.executeMailCommands(reader, mail);
+        } finally {
+            TestHelper.injectField(service, "dataOperator", real);
+        }
     }
 
     private static PlayerMock connectedPlayer(ServerMock server, String name) {

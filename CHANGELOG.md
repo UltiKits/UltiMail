@@ -68,6 +68,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - When MySQL cannot confirm that an attachment was claimed, nothing is handed out and the server log now
   records the mail ID, the player and the items. Every successful claim is logged too, so an administrator
   can see whether the player got the items on a later try before restoring them (#128).
+- When MySQL cannot confirm that a mail's attached commands were recorded as executed, none of them runs
+  and the server log now records the mail ID, the player and the commands. Commands that ran are logged as a
+  count. A read mark or deletion that timed out on MySQL can no longer take effect later and make items or
+  commands available a second time (#129).
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -86,6 +90,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   可以补发（#126）。
 - MySQL 无法确认附件是否已领取时，不发放物品，服务器日志现在会记录邮件 ID、玩家和物品。每次成功领取也会记录，管理员
   补发前可以先查看玩家之后是否已经领到（#128）。
+- MySQL 无法确认附带命令是否已记为执行时，不执行任何命令，服务器日志现在会记录邮件 ID、玩家和命令。执行过的命令
+  只记录数量。MySQL 上超时的「已读」或删除操作不会再迟到生效，使物品或命令可以再领一次（#129）。
 
 ### Upgrade notes
 
