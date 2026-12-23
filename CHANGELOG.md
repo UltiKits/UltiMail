@@ -63,6 +63,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Attachments are no longer duplicated when a mail is stored but storage reports an error. If the
   result cannot be confirmed, the items are not returned, the sender is told not to resend, and the
   server log records the mail ID and the items (#124).
+- When `/mail sendall <content> items` cannot confirm whether a mail was stored, the server log now
+  records its items, not only its ID, and says when to restore them (#126).
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -77,6 +79,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - 附带命令正在执行或回滚时，过期清理和删除不再移除该邮件（#117）。
 - 邮件已存入但存储报错时，附件不再被复制。无法确认结果时不退回物品，提示寄件人不要重发，并在服务器日志中记录邮件 ID
   和物品（#124）。
+- `/mail sendall <内容> items` 无法确认某封邮件是否存入时，服务器日志现在除邮件 ID 外还会记录其中的物品，并说明何时
+  可以补发（#126）。
 
 ### Upgrade notes
 
