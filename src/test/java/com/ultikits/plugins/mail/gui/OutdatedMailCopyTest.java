@@ -175,6 +175,21 @@ class OutdatedMailCopyTest {
     }
 
     @Test
+    @DisplayName("a deletion goes by the stored claimed flag, so unclaimed items stay claimable")
+    void deletingKeepsItemsThatAreStoredAsUnclaimed(ServerMock server) throws Exception {
+        PlayerMock player = player(server, "unclaimed");
+        String id = mailFor(player, null);
+        MailData copy = service.getMail(id);
+        copy.setClaimed(true);
+
+        assertThat(service.recordDeletion(copy, player.getUniqueId())).isFalse();
+
+        assertThat(service.getMail(id).isDeletedByReceiver()).isFalse();
+        assertThat(service.claimAttachment(service.getMail(id), player).getStatus()).isEqualTo(Status.CLAIMED);
+        assertThat(diamonds(player)).isEqualTo(ITEMS);
+    }
+
+    @Test
     @DisplayName("a mail claimed elsewhere between the read and the write is handed over once")
     void aClaimMadeBetweenReadAndWriteWins(ServerMock server) throws Exception {
         PlayerMock player = player(server, "between");
@@ -190,6 +205,7 @@ class OutdatedMailCopyTest {
 
         assertThat(elsewhere.get()).isEqualTo(Status.CLAIMED);
         assertThat(here).isEqualTo(Status.NOTHING_TO_CLAIM);
+        assertThat(copy.isClaimed()).as("tells the caller why there was nothing to claim").isTrue();
         assertThat(diamonds(player)).isEqualTo(ITEMS);
     }
 

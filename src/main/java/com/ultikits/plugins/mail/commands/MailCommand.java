@@ -252,9 +252,10 @@ public class MailCommand extends BaseCommandExecutor {
                 messages.send(player, messages.key("mail.claim.not_recorded"));
                 break;
             default:
-                // The checks above already answered "claimed" and "no attachment"; what is left is an
-                // attachment that could not be read, which has nothing to hand over either.
-                messages.send(player, messages.key("mail.claim.no_items"));
+                // Either an earlier claim was recorded after the check above, or the attachment could not
+                // be read and there is nothing to hand over.
+                messages.send(player, messages.key(mail.isClaimed()
+                    ? "mail.claim.already_claimed" : "mail.claim.no_items"));
                 break;
         }
     }

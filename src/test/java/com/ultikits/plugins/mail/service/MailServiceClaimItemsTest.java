@@ -412,7 +412,9 @@ class MailServiceClaimItemsTest {
         verifyItemsLogged(mail, 1);
         verify(log()).error(argThat((String line) ->
                 line.contains(
-                "only if it is marked as claimed or gone, and no line says that its items were handed over")));
+                "only if it is marked as claimed or gone, and no log line on any server that shares this "
+                    + "database says that its items were handed over. Restore them only once per mail, even if "
+                    + "this line appears again: itemsBase64=")));
         verifyHandOverLogged(mail, 0);
         verify(dataOperator, times(1)).getById(any());
 

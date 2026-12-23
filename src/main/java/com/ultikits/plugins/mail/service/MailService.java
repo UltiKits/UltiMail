@@ -771,7 +771,9 @@ public class MailService {
             MailData::setClaimed, () ->
             logUnconfirmed(mail, "The claim of mail " + route + " may or may not be recorded, and its items were "
                 + "not handed over.", "Do not restore the items yet: the player may still claim them.",
-                "it is marked as claimed or gone, and no line says that its items were handed over"));
+                "it is marked as claimed or gone, and no log line on any server that shares this database says "
+                    + "that its items were handed over. Restore them only once per mail, even if this line appears "
+                    + "again"));
         if (claim == HandOver.ALREADY_DONE) {
             return ClaimResult.nothingToClaim();
         }
@@ -1030,8 +1032,9 @@ public class MailService {
             MailData::setCommandsExecuted, () ->
             plugin.getLogger().error("The attached commands of mail " + route + " may or may not be recorded as "
                 + "executed, and none of them ran. Do not run them by hand yet: the player may still read the mail "
-                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed or gone, and no line says "
-                + "how many of them ran: commands=" + GSON.toJson(commands)));
+                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed or gone, and no log "
+                + "line on any server that shares this database says how many of them ran. Run them only once per "
+                + "mail, even if this line appears again: commands=" + GSON.toJson(commands)));
         if (run == HandOver.REFUSED) {
             messages.send(player, messages.key("mail.commands.not_recorded"));
         }

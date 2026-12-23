@@ -157,7 +157,9 @@ class MailCommandStorageOutcomeTest {
         verify(logger, times(lines)).error(argThat((String line) -> line.contains("mail-129")
             && line.contains(readerId.toString()) && line.contains("commands=" + COMMANDS)
             && line.contains(
-                "only if it is marked as executed or gone, and no line says how many of them ran")));
+                "only if it is marked as executed or gone, and no log line on any server that shares this "
+                    + "database says how many of them ran. Run them only once per mail, even if this line "
+                    + "appears again: commands=")));
     }
 
     @ParameterizedTest

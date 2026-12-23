@@ -163,6 +163,21 @@ GUI 会保留打开时的邮件副本。此后，若另一台服务器上的第�
 完成发件人删除，再重新读取邮件后恢复操作（收件箱 GUI 需关闭后重新打开）。不协调写入方、仅重新读取一次，不能防止
 读取与写入之间再次发生冲突。这是集成限制的说明，不是跨服并发安全保证（UltiKits/UltiMail#47）。
 
+**Status columns edited outside UltiMail.** UltiMail stores `read_status`, `claimed_status`, `commands_executed`,
+`deleted_by_sender` and `deleted_by_receiver` in `mail_messages` as 0 or 1. If a manual edit or an external
+script leaves `NULL` or text in one of them, items of that mail cannot be claimed, its attached commands do not
+run and it cannot be deleted. The log says `other writes kept changing mail <id>`. To repair the mail, stop
+every server that uses the database, back it up and set that column to 0 (no) or 1 (yes). If you do not know
+whether items were handed over or commands ran, check the server logs before you set `claimed_status` or
+`commands_executed` to 0. Rows written by UltiMail itself are not affected (UltiKits/UltiMail#130).
+
+**在 UltiMail 之外改过的状态列。** UltiMail 在 `mail_messages` 表中用 0 或 1 保存 `read_status`、`claimed_status`、
+`commands_executed`、`deleted_by_sender` 和 `deleted_by_receiver`。若手工修改或外部脚本把其中某列写成 `NULL` 或文字，
+这封邮件的附件无法领取，附带命令不会执行，邮件也无法删除，日志会出现 `other writes kept changing mail <邮件 ID>`。
+修复时，先停止使用该数据库的所有服务器并备份，再把该列改为 0（否）或 1（是）。若不确定附件是否已发放或命令是否已执行，
+把 `claimed_status` 或 `commands_executed` 改为 0 之前，请先查看服务器日志。UltiMail 自己写入的记录不受影响
+（UltiKits/UltiMail#130）。
+
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
 explicit empty value (`messages: {}`, `messages: ~` or `messages: null`), the file is never changed: UltiMail runs
