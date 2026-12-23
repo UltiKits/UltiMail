@@ -22,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -33,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
@@ -45,6 +48,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -381,6 +385,136 @@ class MailServiceDeferredCommandsTest {
         verify(logger, never()).warn(contains("mail.log.commands_reader_offline"));
         verify(reader, never()).performCommand(anyString());
         verify(logger).error(contains("mail.log.commands_rollback_failed"));
+    }
+
+    /** Runs whatever the stop left behind, as if it had not been cancelled. */
+    private void runLeftovers() {
+        List.copyOf(deferred).forEach(Runnable::run);
+        deferred.clear();
+        service.dispatchPendingCommands();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a stop before the commands run clears the marker, runs nothing, and the next read runs them once (UltiMail#131)")
+    void stopBeforeTheCommandsRunKeepsThemForTheNextRead(boolean globalTaskRan) {
+        MailData mail = mailWith("[\"give %player% diamond 1\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        if (globalTaskRan) {
+            deferred.removeFirst().run();
+        }
+
+        service.cancelWaitingCommands();
+        runLeftovers();
+
+        verify(reader, never()).performCommand(anyString());
+        assertThat(rows.row("mail-1").isCommandsExecuted()).isFalse();
+        verify(logger).info(contains("did not run before UltiMail stopped. They run when the mail is read again."));
+        verify(logger, never()).error(anyString());
+
+        service.executeMailCommandsDeferred(reader, rows.row("mail-1"));
+        scheduledTask().run();
+        verify(reader, times(1)).performCommand("give Reader diamond 1");
+    }
+
+    @Test
+    @DisplayName("commands whose marker cannot be cleared at a stop are named in the log, and the other mails are still handled")
+    void stopLogsCommandsWhoseMarkerStays() {
+        MailData stuck = mailWith("[\"stuck\"]");
+        MailData other = rows.track(new MailData());
+        other.setId("mail-2");
+        other.setCommands("[\"other\"]");
+        service.executeMailCommandsDeferred(reader, stuck);
+        service.executeMailCommandsDeferred(reader, other);
+        doThrow(new IllegalStateException("storage closed")).when(operator).update("commands_executed", false, "mail-1");
+
+        service.cancelWaitingCommands();
+        runLeftovers();
+
+        verify(reader, never()).performCommand(anyString());
+        assertThat(rows.row("mail-1").isCommandsExecuted()).isTrue();
+        assertThat(rows.row("mail-2").isCommandsExecuted()).isFalse();
+        verifyNamedInTheLog("mail-1", "[\"stuck\"]");
+        verify(logger, never()).error(contains("mail-2"));
+    }
+
+    @Test
+    @DisplayName("commands of a mail its receiver deleted since the click are named in the log at a stop")
+    void stopLogsCommandsOfADeletedMail() {
+        MailData mail = mailWith("[\"reward\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        MailData deleted = rows.row("mail-1");
+        deleted.setDeletedByReceiver(true);
+        rows.put(deleted);
+
+        service.cancelWaitingCommands();
+
+        verifyNamedInTheLog("mail-1", "[\"reward\"]");
+        verify(logger, never()).info(anyString());
+    }
+
+    @Test
+    @DisplayName("a failed look-up after clearing the marker is not mistaken for a cleared marker at a stop")
+    void stopLogsCommandsWhenTheLookUpFails() {
+        MailData mail = mailWith("[\"reward\"]");
+        service.executeMailCommandsDeferred(reader, mail);
+        doThrow(new IllegalStateException("storage closed")).when(operator).getById("mail-1");
+
+        service.cancelWaitingCommands();
+
+        verifyNamedInTheLog("mail-1", "[\"reward\"]");
+    }
+
+    private void verifyNamedInTheLog(String id, String commands) {
+        verify(logger, times(1)).error(argThat((String line) -> line.contains(id) && line.contains(reader.getUniqueId().toString())
+            && line.contains("did not run before UltiMail stopped")
+            && line.contains("MySQL can finish the write late. Once the database has recovered, look for the mail "
+                + "again, and run them only if it is marked as executed, deleted by its receiver or gone, and no log "
+                + "line on any server that shares this database says how many of them ran. Run them only once per mail")
+            && line.endsWith("commands=" + commands)));
+    }
+
+    @Test
+    @DisplayName("a stop caused by an attached command leaves the mail that is running alone and cancels the ones behind it")
+    void stopFromARunningCommandDoesNotRepeatIt() {
+        MailData running = mailWith("[\"stops\",\"after\"]");
+        MailData waiting = rows.track(new MailData());
+        waiting.setId("mail-2");
+        waiting.setCommands("[\"waiting\"]");
+        when(reader.performCommand("stops")).thenAnswer(call -> {
+            service.cancelWaitingCommands();
+            return true;
+        });
+        service.executeMailCommandsDeferred(reader, running);
+        service.executeMailCommandsDeferred(reader, waiting);
+
+        runLeftovers();
+
+        verify(reader, times(1)).performCommand("stops");
+        verify(reader, times(1)).performCommand("after");
+        verify(reader, never()).performCommand("waiting");
+        assertThat(rows.row("mail-1").isCommandsExecuted()).isTrue();
+        assertThat(rows.row("mail-2").isCommandsExecuted()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a stop after the commands ran, or after the scheduler refused them, changes and logs nothing")
+    void stopWithNothingWaitingDoesNothing() {
+        service.executeMailCommandsDeferred(reader, mailWith("[\"reward\"]"));
+        scheduledTask().run();
+        MailData refused = rows.track(new MailData());
+        refused.setId("mail-2");
+        refused.setCommands("[\"refused\"]");
+        testScheduler.globalOverride = task -> {
+            throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+        };
+        service.executeMailCommandsDeferred(reader, refused);
+        clearInvocations(operator, logger);
+
+        service.cancelWaitingCommands();
+
+        verifyNoInteractions(operator, logger);
+        assertThat(rows.row("mail-1").isCommandsExecuted()).isTrue();
     }
 
     @Test

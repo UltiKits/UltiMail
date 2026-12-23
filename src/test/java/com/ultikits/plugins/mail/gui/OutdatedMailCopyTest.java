@@ -175,6 +175,45 @@ class OutdatedMailCopyTest {
     }
 
     @Test
+    @DisplayName("a sender's deletion survives everything the receiver does from an older copy (UltiMail#47)")
+    void anOldCopyDoesNotUndoTheSendersDeletion(ServerMock server) throws Exception {
+        PlayerMock player = player(server, "sentbox");
+        UUID sender = UUID.randomUUID();
+        String id = mailFor(player, sender.toString());
+        MailData copy = service.getMail(id);
+        assertThat(service.recordDeletion(service.getMail(id), sender)).isTrue();
+
+        service.markAsRead(copy);
+        assertThat(service.getMail(id).isDeletedBySender()).as("after reading").isTrue();
+        service.executeMailCommands(player, copy);
+        assertThat(service.getMail(id).isDeletedBySender()).as("after the commands").isTrue();
+        assertThat(service.claimAttachment(copy, player).getStatus()).isEqualTo(Status.CLAIMED);
+        assertThat(service.getMail(id).isDeletedBySender()).as("after the claim").isTrue();
+
+        copy.setDeletedBySender(false);
+        assertThat(service.recordDeletion(copy, player.getUniqueId())).isTrue();
+        assertThat(service.getMail(id)).as("deleted by both sides").isNull();
+    }
+
+    @Test
+    @DisplayName("unloading the module keeps commands that are still waiting for the next read (UltiMail#131)")
+    void unloadingKeepsWaitingCommands(ServerMock server) throws Exception {
+        PlayerMock player = player(server, "stop");
+        String id = mailFor(player, null);
+        service.executeMailCommandsDeferred(player, service.getMail(id));
+        assertThat(service.getMail(id).isCommandsExecuted()).isTrue();
+
+        plugin.unregisterSelf();
+        server.getScheduler().performTicks(3);
+        service.dispatchPendingCommands();
+
+        assertThat(ran).isEmpty();
+        assertThat(service.getMail(id).isCommandsExecuted()).isFalse();
+        service.executeMailCommands(player, service.getMail(id));
+        assertThat(ran).containsExactly("reward");
+    }
+
+    @Test
     @DisplayName("a deletion goes by the stored claimed flag, so unclaimed items stay claimable")
     void deletingKeepsItemsThatAreStoredAsUnclaimed(ServerMock server) throws Exception {
         PlayerMock player = player(server, "unclaimed");

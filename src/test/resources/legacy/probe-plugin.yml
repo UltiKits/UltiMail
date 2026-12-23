@@ -7,3 +7,5 @@ commands:
   ultimaillegacyread:
     description: Reads the committed 6.x UltiMail fixture back through the 7.x module
     executor: com.ultikits.plugins.mail.legacy.LegacyReadProbe
+  ultimailstop:
+    description: Clicks a mail with attached commands and stops the server in the same tick

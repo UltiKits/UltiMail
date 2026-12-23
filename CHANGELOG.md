@@ -74,6 +74,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reading, claiming and deleting a mail no longer overwrite what another click, another server on the same
   MySQL database or a late write has stored for it in the meantime, so its items are handed over at most
   once and its attached commands run at most once (#128, #129).
+- Attached commands are no longer lost when the server stops right after a player clicks the mail. They run
+  the next time the mail is read. If that cannot be ensured, the server log records the mail ID, the player and
+  the commands (#131).
+- An inbox that was opened earlier no longer brings a mail back to the sentbox after another plugin deleted
+  the sender's copy (#47). The README's known limitation now covers only older versions and other plugins that write to the same
+  database.
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -96,6 +102,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   只记录数量；没有全部执行时，会指向列出其余命令的警告（#129）。
 - 阅读、领取和删除邮件不会再覆盖期间由另一次点击、共用同一 MySQL 数据库的另一台服务器或迟到的写入所保存的状态，
   因此附件最多发放一次，附带命令最多执行一次（#128、#129）。
+- 玩家点击邮件后服务器立即停止，不再丢失附带命令，下次读取该邮件时会执行。若无法保证，服务器日志会记录邮件 ID、玩家
+  和命令（#131）。
+- 其他插件删除发件人一侧的邮件后，收件人之前打开的收件箱不会再让它重新出现在发件箱中（#47）。README「已知限制」现在只涉及旧版本，
+  以及写入同一数据库的其他插件。
 
 ### Upgrade notes
 
@@ -104,13 +114,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that an attachment was claimed. To keep syncing every commit, set `sqlite.synchronous: FULL` in
   UltiTools' `config.yml` and restart.
 - With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
-  (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
-  sending again or compensating a player by hand. A claimed mail may not have handed out its items;
-  the server log tells the two cases apart.
+  (`mysql.socketTimeout`). Over TLS, which the driver uses when MySQL offers it, closing that connection can take
+  as long again, so each unanswered write can hold the server for about 60 seconds. MySQL may still finish
+  a write that timed out, so check the mail row before sending again or compensating a player by hand. A
+  claimed mail may not have handed out its items; the server log tells the two cases apart.
 - 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
   提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
   `sqlite.synchronous: FULL` 并重启。
-- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
+- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。只要 MySQL 支持，驱动就会使用 TLS，
+  此时关闭该连接可能再等同样长的时间，因此每次没有回复的写入最长可让服务器停顿约 60 秒。超时的写入仍可能在 MySQL
   端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出，
   服务器日志可以区分这两种情况。
 

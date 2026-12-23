@@ -76,6 +76,11 @@ public class MailService {
     // Only the global task and Paper's synchronous tick-end event access this queue.
     private final Queue<Runnable> pendingCommands = new ArrayDeque<>();
 
+    /** Mails whose commands are recorded as executed but have not started, by ID. Whoever removes one handles it. */
+    private final Map<String, WaitingCommands> waitingCommands = new ConcurrentHashMap<>();
+
+    private record WaitingCommands(Player player, MailData mail, List<String> commands) {}
+
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
 
@@ -211,6 +216,9 @@ public class MailService {
 
     private static final String LOOK_AGAIN =
         " MySQL can finish the write late. Once the database has recovered, look for the mail again";
+
+    private static final String NO_LINE_THAT_THEY_RAN = " or gone, and no log line on any server that shares this "
+        + "database says how many of them ran. Run them only once per mail, even if this line appears again: commands=";
 
     private static final int WRITE_ATTEMPTS = 5;
 
@@ -928,15 +936,42 @@ public class MailService {
         }
         var scheduler = new TickEndScheduler(task ->
             this.scheduler.global().run(() -> pendingCommands.add(task)));
+        waitingCommands.put(mail.getId(), new WaitingCommands(player, mail, commands));
         try {
             scheduler.global().run(() -> dispatchIfStillConnected(player, mail, commands));
         } catch (RuntimeException e) {
+            waitingCommands.remove(mail.getId());
             try {
                 clearCommandMarker(mail);
             } finally {
                 releaseMail(mail.getId());
             }
             logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
+        }
+    }
+
+    /**
+     * Clears the executed marker of every mail whose commands have not started, so that they run at the next
+     * read (UltiKits/UltiMail#131). The module calls this when it stops: storage is still open then, and no
+     * later tick runs the commands. Commands that cannot be read again are logged instead.
+     */
+    public void cancelWaitingCommands() {
+        for (String id : List.copyOf(waitingCommands.keySet())) {
+            WaitingCommands waiting = waitingCommands.remove(id);
+            if (waiting == null) {
+                continue;
+            }
+            String status = "The attached commands of mail " + routeOf(waiting.mail(), waiting.player())
+                + " did not run before UltiMail stopped.";
+            MailData stored = clearCommandMarker(waiting.mail());
+            releaseMail(id);
+            if (stored != null && !stored.isDeletedByReceiver()) {
+                plugin.getLogger().info(status + " They run when the mail is read again.");
+            } else {
+                plugin.getLogger().error(status + " Do not run them by hand yet: the player may still read the mail "
+                    + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed, deleted by its "
+                    + "receiver" + NO_LINE_THAT_THEY_RAN + GSON.toJson(waiting.commands()));
+            }
         }
     }
 
@@ -959,6 +994,9 @@ public class MailService {
     }
 
     private void dispatchIfStillConnected(Player player, MailData mail, List<String> commands) {
+        if (waitingCommands.remove(mail.getId()) == null) {
+            return;
+        }
         try {
             completeDelivery(player, mail, commands);
         } finally {
@@ -1002,7 +1040,7 @@ public class MailService {
                     return stored;
                 }
                 error.set(stored == null ? "mail no longer exists" : "marker still set");
-            } catch (DataAccessException e) {
+            } catch (RuntimeException e) {
                 key = "mail.log.commands_rollback_unconfirmed";
                 error.set(String.valueOf(e.getMessage()));
             }
@@ -1032,9 +1070,8 @@ public class MailService {
             MailData::setCommandsExecuted, () ->
             plugin.getLogger().error("The attached commands of mail " + route + " may or may not be recorded as "
                 + "executed, and none of them ran. Do not run them by hand yet: the player may still read the mail "
-                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed or gone, and no log "
-                + "line on any server that shares this database says how many of them ran. Run them only once per "
-                + "mail, even if this line appears again: commands=" + GSON.toJson(commands)));
+                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed" + NO_LINE_THAT_THEY_RAN
+                + GSON.toJson(commands)));
         if (run == HandOver.REFUSED) {
             messages.send(player, messages.key("mail.commands.not_recorded"));
         }

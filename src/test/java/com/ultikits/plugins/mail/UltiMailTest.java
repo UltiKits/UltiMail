@@ -136,11 +136,12 @@ class UltiMailTest {
         /**
          * On 7.x the framework ends the module's UI sessions BEFORE {@code onUnregister()} and the
          * attachment selector's container commits its items to the module's own settlement, so the
-         * hook is a documented no-op and the 6.x listener it delegated to is gone. This pins that
-         * the hook still runs and never throws, with or without a container.
+         * hook only settles commands that have not run (UltiKits/UltiMail#131; its effect is tested on a
+         * real store by {@code OutdatedMailCopyTest}). This pins that the hook never throws when the
+         * module was never wired.
          */
         @Test
-        void onUnregisterIsANoOpThatNeverThrows() {
+        void onUnregisterNeverThrowsWithoutAService() {
             UltiMail plugin = mock(UltiMail.class);
             doCallRealMethod().when(plugin).onUnregister();
             assertThatCode(plugin::onUnregister).doesNotThrowAnyException();
