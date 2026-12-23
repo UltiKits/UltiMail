@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Quit custody against the REAL framework ({@code @UltiToolsTest}, real {@code UiService}, real
  * session and quit listener): an attachment selector left open, unconfirmed, when its viewer
  * disconnects must hand the items back while the quit event is still being dispatched
- * (75 review P1-2). On 7.1.0 the framework's close callback for a quitting viewer completes only
+ * (75 review P1-2). On 7.8.0 the framework's close callback for a quitting viewer completes only
  * on a later tick, which on Paper 26.3 is after the player has been saved — 6.x returned inside
  * the event and this test pins that the 7.x rewrite kept the invariant. The Mockito page tests
  * cannot show this because their {@code UiService} and close timing are stubs.

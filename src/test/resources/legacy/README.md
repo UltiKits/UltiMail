@@ -1,7 +1,7 @@
 # Legacy 6.x attachment fixture — `UltiMail-2.1.0.db`
 
 This SQLite file is a real UltiMail database written **end-to-end by released 6.x software**.
-`LegacyMailPaperIT` starts it under UltiTools-API 7.1.0 on real Paper 26.3 build 258 and checks
+`LegacyMailPaperIT` starts it under UltiTools-API 7.8.0 on real Paper 26.3 build 258 and checks
 that every attachment field 6.x wrote reads back without loss (P1-3 of the PR #75 review).
 Nothing under this directory is generated at test time; the IT only copies this file.
 

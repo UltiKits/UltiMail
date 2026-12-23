@@ -7,7 +7,7 @@ import java.time.Clock;
 
 /**
  * Publishes the module's wall clock as a container bean so tests can replace it with
- * {@code BeanOverrides} (the same pattern UltiSocial uses on 7.1.0).
+ * {@code BeanOverrides}.
  */
 @Configuration
 public class MailTimeConfiguration {

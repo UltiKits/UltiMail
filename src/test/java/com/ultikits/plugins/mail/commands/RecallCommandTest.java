@@ -84,10 +84,8 @@ class RecallCommandTest {
 
         // The module's text comes from its language file: answered from the real zh catalogue, the
         // language every Chinese assertion below quotes (UltiKits/UltiMail#22).
-        // Use real MailConfig with defaults (the Chinese text an untouched zh server's mail.yml holds),
-        // bound to the plugin as the framework binds it
+        // Use real MailConfig with defaults (the Chinese text an untouched zh server's mail.yml holds)
         config = new MailConfig();
-        TestHelper.bindPlugin(config, mockPlugin);
 
         // Setup players
         lenient().when(player.getName()).thenReturn("NormalPlayer");
@@ -1086,7 +1084,7 @@ class RecallCommandTest {
     class CommandFormatTests {
 
         @Test
-        @DisplayName("无参数召回由唯一的 greedy 映射承担（7.1.0 拒绝空路径与 greedy 尾并存）")
+        @DisplayName("无参数召回由唯一的 greedy 映射承担（7.8.0 拒绝空路径与 greedy 尾并存）")
         void shouldServeBareRecallFromTheGreedyMapping() throws Exception {
             Method mapping = RecallCommand.class.getDeclaredMethod(
                     "sendRecallWithMessage", CommandSender.class, String[].class);

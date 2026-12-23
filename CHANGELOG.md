@@ -5,6 +5,87 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed
+
+- The minimum framework version is now UltiTools-API 7.8.0 (declared `api-version: 780`). Older
+  frameworks refuse to load this version, and UltiMail's own start-up check now names 7.8.0. No mail
+  data, configuration key, command or permission changes.
+- While the attachment selector is open, clicking outside the window with an item on the cursor no
+  longer throws that item on the ground. The item stays on the cursor. This is framework behaviour
+  since 7.3.0.
+- Recall messages are now sent with `/mail recall [message...]` or `/callback`; UltiMail no longer
+  registers `/recall`, which conflicted with UltiEssentials (#105).
+- Recall now sends in-game mail only, and any `email.*` settings left in `config/mail.yml` are
+  ignored; recall e-mails never reached players because released UltiLogin versions do not provide
+  the address lookup (#121).
+- The README examples now look services up with `getBeanRegistry()`. The framework deprecated
+  `getContext()` for removal in 7.6.0.
+- 最低框架版本提高到 UltiTools-API 7.8.0（声明 `api-version: 780`）。更早的框架会拒绝加载本版本，
+  UltiMail 自己的启动检查也改为提示 7.8.0。邮件数据、配置项、命令和权限均不变。
+- 附件选择页打开时，光标拿着物品点击窗口外，不再把物品丢到地上，物品留在光标上。这是框架自 7.3.0 起的行为。
+- 召回消息改用 `/mail recall [消息...]` 或 `/callback` 发送；UltiMail 不再注册与 UltiEssentials 冲突的
+  `/recall`（#105）。
+- 召回只发送游戏内邮件，`config/mail.yml` 中残留的 `email.*` 设置不再生效；已发布的 UltiLogin 不提供邮箱查询，
+  召回电子邮件从未送达玩家（#121）。
+- README 示例改用 `getBeanRegistry()` 获取服务；框架在 7.6.0 把 `getContext()` 标为待移除。
+
+### Fixed
+
+- Clicking a mail in the inbox window now shows its full text in chat instead of leaving only a short
+  preview (#94).
+- Confirming an empty attachment selector now continues with a text-only mail or broadcast instead of
+  silently ending the send (#94).
+- The numbers in `/mail read`, `/mail claim` and `/mail delete` now refer to the inbox list the player
+  last saw with `/mail inbox`, so newly arrived mail can no longer make a command act on a different
+  message (#94).
+- Mail numbers of 1000 and above now appear as plain digits in the inbox list and the claim and delete
+  hints, so they can be typed into commands (#113).
+- On MySQL, attachments or attached commands above the 65,535-byte column limit are now refused before
+  the mail is stored, and refused attachments go back to the sender (#95).
+- Mail without a sender, such as system mail, can now be deleted by its recipient, and its unclaimed
+  attachments stay protected (#95).
+- If a sender disconnects before a failed broadcast returns their items, the server log now records the
+  items for manual recovery (#95).
+- Mail with unclaimed attachments now stays in the recipient's inbox when another plugin asks UltiMail
+  to delete it (#112).
+- A deleted mail no longer reappears when its reader disconnects before the attached commands run, and
+  the log promises a retry only after confirming one is possible (#106).
+- Disconnecting right after clicking a mail with attached commands no longer loses the reward (#111).
+- Expiry and deletion no longer remove a mail while its attached commands are being delivered or rolled
+  back (#117).
+- 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
+- 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
+- `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
+  作用到另一封邮件（#94）。
+- 收件箱列表和领取、删除提示中，1000 及以上的邮件编号改为纯数字，可以直接输入命令（#113）。
+- 使用 MySQL 时，附件或附带命令超过 65,535 字节的列上限会在写入前拒绝，被拒绝的附件退回寄件人（#95）。
+- 系统邮件等没有寄件人的邮件现在可以由收件人删除，其中未领取的附件仍受保护（#95）。
+- 群发失败、退回物品之前寄件人已下线时，服务器日志现在会记录这些物品，供人工恢复（#95）。
+- 其他插件请求删除邮件时，附件未领取的邮件现在会保留在收件人的收件箱中（#112）。
+- 读信人在附带命令执行前下线，已删除的邮件不会再次出现；日志只在确认可以重试后才提示重试（#106）。
+- 点击带附带命令的邮件后立即下线，不再丢失奖励（#111）。
+- 附带命令正在执行或回滚时，过期清理和删除不再移除该邮件（#117）。
+
+### Upgrade notes
+
+- With SQLite, UltiTools-API 7.8.0 uses `sqlite.synchronous: NORMAL` by default. A power loss or
+  operating system crash can lose the last few commits, which can include a sent mail or the record
+  that an attachment was claimed. To keep syncing every commit, set `sqlite.synchronous: FULL` in
+  UltiTools' `config.yml` and restart.
+- With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
+  (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
+  sending again or compensating a player by hand. A claimed mail may not have handed out its items,
+  and items sent with `/sendmail <player> <subject> attach` may be returned to the sender while also
+  staying in the stored mail (#124).
+- 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
+  提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
+  `sqlite.synchronous: FULL` 并重启。
+- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
+  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出；用
+  `/sendmail <玩家> <主题> attach` 寄出的附件可能既被退回给寄件人，又留在已存入的邮件里（#124）。
+
 ## [3.0.0] - 2026-12-07
 
 ### Changed

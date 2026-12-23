@@ -2,7 +2,7 @@
 
 # === Startup / logs ===
 mail.log.enabled: "UltiMail enabled!"
-mail.startup.framework_required: "UltiMail needs UltiTools 7.1.0 or later (server: <server>, UltiTools: <framework>). Please update UltiTools."
+mail.startup.framework_required: "UltiMail needs UltiTools 7.8.0 or later (server: <server>, UltiTools: <framework>). Please update UltiTools."
 mail.startup.version_unknown: "UltiMail could not determine startup compatibility (server: <server>, UltiTools: <framework>). Continuing without the version check."
 
 # === Inbox ===
