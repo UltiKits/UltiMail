@@ -126,9 +126,9 @@ public class MailService {
      * Send a mail to a player with optional commands.
      * This is the full API method for third-party plugins.
      * On MySQL the Gson command array must fit 65,535 UTF-8 bytes, including escaping.
-     * Oversize input returns false before insertion. A storage exception may leave delivery
-     * uncertain. Callers own any items they removed and must verify delivery before refunding
-     * or retrying after an exception.
+     * Oversize input returns false before insertion. False always means the mail was not stored, so
+     * callers may return any items they removed. A {@link DataAccessException} means delivery could not
+     * be confirmed: callers must neither refund nor retry before checking the mail named in the server log.
      *
      * @param sender Sender player
      * @param receiverName Receiver name
@@ -136,7 +136,8 @@ public class MailService {
      * @param content Mail content
      * @param items Attached items (can be null)
      * @param commands Commands to execute when read (can be null)
-     * @return true if sent successfully
+     * @return true if the mail is stored, false if it is not
+     * @throws DataAccessException if storage could not confirm whether the mail was stored
      */
     public boolean sendMail(Player sender, String receiverName, String subject, String content,
                            ItemStack[] items, List<String> commands) {
@@ -184,8 +185,15 @@ public class MailService {
             return false;
         }
 
-        // Save to database
-        dataOperator.insert(mail);
+        try {
+            if (!storeMail(mail)) {
+                sendRaw(sender, "mail.sendall.storage_failed");
+                return false;
+            }
+        } catch (DataAccessException unconfirmed) {
+            sendRaw(sender, "mail.send.storage_unknown", Arg.string("mail", mail.getId()));
+            throw unconfirmed;
+        }
 
         // Set cooldown
         sendCooldowns.put(sender.getUniqueId(), clock.millis());
@@ -194,6 +202,64 @@ public class MailService {
         notifyReceiver(receiverName, sender.getName());
 
         return true;
+    }
+
+    private enum WriteResult { STORED, NOT_STORED, UNKNOWN }
+
+    /**
+     * Inserts a mail in its own transaction. The framework never commits after an insert that throws,
+     * so only a failure after the insert returned leaves the result unknown.
+     */
+    private WriteResult insertMail(MailData mail, String failureLog) {
+        AtomicBoolean readyToCommit = new AtomicBoolean();
+        try {
+            dataOperator.transaction(() -> {
+                dataOperator.insert(mail);
+                readyToCommit.set(true);
+                return null;
+            });
+            return WriteResult.STORED;
+        } catch (Exception failure) {
+            plugin.getLogger().error(failure, failureLog);
+            return readyToCommit.get() || failure.getSuppressed().length > 0
+                ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
+        }
+    }
+
+    /**
+     * Stores one mail, looking it up by its ID when the write result is unknown (UltiKits/UltiMail#124).
+     *
+     * @return whether the mail is stored
+     * @throws DataAccessException if that could not be confirmed; the log names the mail and its items
+     */
+    private boolean storeMail(MailData mail) {
+        mail.setId(UUID.randomUUID().toString());
+        String route = mail.getId() + " from " + mail.getSenderUuid() + " to " + mail.getReceiverUuid();
+        WriteResult result = insertMail(mail, "Mail write failed for mail " + route);
+        if (result == WriteResult.UNKNOWN) {
+            result = lookUp(mail, route);
+        }
+        if (result == WriteResult.UNKNOWN) {
+            plugin.getLogger().error("Delivery of mail " + route + " could not be confirmed. If it is not in "
+                + "storage, restore its items manually: itemsBase64="
+                + (mail.getItems() == null ? "none" : mail.getItems().replaceAll("\\s", "")));
+            throw new DataAccessException("Delivery of mail " + mail.getId() + " could not be confirmed");
+        }
+        return result == WriteResult.STORED;
+    }
+
+    private WriteResult lookUp(MailData mail, String route) {
+        try {
+            if (dataOperator.getById(mail.getId()) != null) {
+                return WriteResult.STORED;
+            }
+        } catch (DataAccessException failure) {
+            plugin.getLogger().error(failure, "Lookup failed for mail " + route);
+            return WriteResult.UNKNOWN;
+        }
+        // A MySQL server can still finish a commit after the client stopped waiting for its reply, so a
+        // missing row proves nothing there. SQLite and JSON commit in this process: a failed commit is over.
+        return dataOperator instanceof MysqlDataOperator<?> ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
     }
 
     /**
@@ -259,18 +325,11 @@ public class MailService {
                     offline.getName() != null ? offline.getName() : "Unknown",
                     subject, content, payload, null);
                 mail.setId(UUID.randomUUID().toString());
-                AtomicBoolean readyToCommit = new AtomicBoolean();
-                try {
-                    dataOperator.transaction(() -> {
-                        dataOperator.insert(mail);
-                        readyToCommit.set(true);
-                        return null;
-                    });
-                } catch (Exception failure) {
-                    plugin.getLogger().error(failure, "Broadcast write failed for mail " + mail.getId()
-                        + " from " + senderUuid + " to " + mail.getReceiverUuid()
-                        + " (confirmed deliveries: " + sent + "/" + recipients + ")");
-                    if (readyToCommit.get() || failure.getSuppressed().length > 0) {
+                WriteResult result = insertMail(mail, "Broadcast write failed for mail " + mail.getId()
+                    + " from " + senderUuid + " to " + mail.getReceiverUuid()
+                    + " (confirmed deliveries: " + sent + "/" + recipients + ")");
+                if (result != WriteResult.STORED) {
+                    if (result == WriteResult.UNKNOWN) {
                         scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_unknown",
                             Arg.number("sent", sent), Arg.string("mail", mail.getId()));
                     } else if (sent > 0) {
@@ -1100,7 +1159,9 @@ public class MailService {
      * @param subject Mail subject
      * @param content Mail content
      * @param items Attached items (can be null)
-     * @return true if sent successfully
+     * @return true if the mail is stored, false if it is not
+     * @throws DataAccessException if storage could not confirm whether the mail was stored; callers must
+     *     neither refund nor retry before checking the mail named in the server log
      */
     public boolean sendMailInternal(UUID senderUuid, String senderName, String receiverName,
                                     String subject, String content, ItemStack[] items) {
@@ -1121,8 +1182,9 @@ public class MailService {
             return false;
         }
 
-        // Save to database
-        dataOperator.insert(mail);
+        if (!storeMail(mail)) {
+            return false;
+        }
 
         // Notify receiver if online
         notifyReceiver(receiverName, senderName);

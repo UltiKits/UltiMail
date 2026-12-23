@@ -7,6 +7,7 @@ import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.Callable;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
@@ -43,6 +44,7 @@ public final class TestHelper {
 
         // Mock DataOperator
         DataOperator<?> mockDataOperator = mock(DataOperator.class);
+        runTransactions(mockDataOperator);
         lenient().when(plugin.getDataOperator(any())).thenReturn((DataOperator) mockDataOperator);
 
         mockPlugin = plugin;
@@ -98,6 +100,17 @@ public final class TestHelper {
             }
         }
         throw new NoSuchFieldException("Field '" + fieldName + "' not found in " + target.getClass().getName());
+    }
+
+    /** Makes a mocked operator's {@code transaction} run its action, as every real backend does. */
+    @SuppressWarnings("unchecked")
+    public static void runTransactions(DataOperator<?> operator) {
+        try {
+            lenient().doAnswer(call -> call.<Callable<Object>>getArgument(0).call())
+                .when(operator).transaction(any(Callable.class));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

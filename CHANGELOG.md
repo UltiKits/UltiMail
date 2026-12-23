@@ -55,6 +55,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Disconnecting right after clicking a mail with attached commands no longer loses the reward (#111).
 - Expiry and deletion no longer remove a mail while its attached commands are being delivered or rolled
   back (#117).
+- Attachments are no longer duplicated when a mail is stored but storage reports an error. If the
+  result cannot be confirmed, the items are not returned, the sender is told not to resend, and the
+  server log records the mail ID and the items (#124).
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -67,6 +70,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - 读信人在附带命令执行前下线，已删除的邮件不会再次出现；日志只在确认可以重试后才提示重试（#106）。
 - 点击带附带命令的邮件后立即下线，不再丢失奖励（#111）。
 - 附带命令正在执行或回滚时，过期清理和删除不再移除该邮件（#117）。
+- 邮件已存入但存储报错时，附件不再被复制。无法确认结果时不退回物品，提示寄件人不要重发，并在服务器日志中记录邮件 ID
+  和物品（#124）。
 
 ### Upgrade notes
 
@@ -76,15 +81,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   UltiTools' `config.yml` and restart.
 - With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
   (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
-  sending again or compensating a player by hand. A claimed mail may not have handed out its items,
-  and items sent with `/sendmail <player> <subject> attach` may be returned to the sender while also
-  staying in the stored mail (#124).
+  sending again or compensating a player by hand. A claimed mail may not have handed out its items.
 - 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
   提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
   `sqlite.synchronous: FULL` 并重启。
 - 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
-  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出；用
-  `/sendmail <玩家> <主题> attach` 寄出的附件可能既被退回给寄件人，又留在已存入的邮件里（#124）。
+  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出。
 
 ## [3.0.0] - 2026-12-07
 
