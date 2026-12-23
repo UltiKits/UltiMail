@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -353,6 +354,35 @@ class SendMailStorageOutcomeTest {
 
         assertThat(diamondsWithSender()).isEqualTo(5);
         verify(plugin.getLogger(), never()).error(argThat((String line) -> line.contains("itemsBase64=")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Fault.class, names = "INSERT_REJECTED", mode = EnumSource.Mode.EXCLUDE)
+    @DisplayName("an unconfirmed mail without items is logged without advice to restore items (UltiMail#126)")
+    void unconfirmedTextMailLogsNothingToRestore(Fault configured) throws Exception {
+        for (boolean broadcast : new boolean[]{true, false}) {
+            for (boolean mysql : new boolean[]{true, false}) {
+                clearInvocations(plugin.getLogger());
+                storage(mysql, configured);
+
+                if (broadcast) {
+                    service.sendToAll(sender, "News", null);
+                } else {
+                    try {
+                        service.sendMail(sender, "ReceiverName", "News", "Text", null, null);
+                    } catch (DataAccessException unknown) {
+                        assertThat(unknown).hasMessageContaining("could not be confirmed");
+                    }
+                }
+
+                String id = writtenMails(1).get(0).getId();
+                verify(plugin.getLogger()).error(argThat((String line) -> line.contains(id)
+                    && line.contains("may or may not be stored") && line.contains("It has no items.")
+                    && line.contains("Once the database has recovered, look for the mail again")));
+                verify(plugin.getLogger(), never()).error(argThat((String line) ->
+                    line.contains("itemsBase64") || line.contains("restore") || line.contains("Its items")));
+            }
+        }
     }
 
     private List<MailData> writtenMails(int count) {

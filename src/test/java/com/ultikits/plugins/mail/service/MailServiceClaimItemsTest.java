@@ -243,49 +243,6 @@ class MailServiceClaimItemsTest {
     }
 
     @Test
-    @DisplayName("MySQL can record a claim whose write reported an error: the items that were not given are logged (UltiMail#126)")
-    void anUnconfirmedMysqlClaimLogsTheItems() throws Exception {
-        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        DataOperator<MailData> mysql = mysqlStorage();
-        doThrow(new DataAccessException("Read timed out")).when(mysql).updateCounted(any(MailData.class));
-
-        MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
-
-        assertThat(result.getStatus()).isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
-        assertThat(countInInventory(Material.DIAMOND)).isZero();
-        verify(TestHelper.getMockPlugin().getLogger()).error(org.mockito.ArgumentMatchers.argThat((String line) ->
-            line.contains(mail.getId()) && line.contains(receiver.getUniqueId().toString())
-                && line.contains("itemsBase64=" + mail.getItems().replaceAll("\\s", ""))
-                && line.contains("Once the database has recovered, look for the mail again")
-                && line.contains("only if it is marked as claimed and the player does not have them")));
-    }
-
-    @Test
-    @DisplayName("control: a claim that is known not to be recorded does not log the items")
-    void aClaimKnownNotToBeRecordedDoesNotLogTheItems() throws Exception {
-        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        doThrow(new DataAccessException("disk full")).when(dataOperator).updateCounted(any(MailData.class));
-        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
-                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
-
-        DataOperator<MailData> mysql = mysqlStorage();
-        when(mysql.updateCounted(any(MailData.class))).thenReturn(0);
-        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
-                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
-
-        verify(TestHelper.getMockPlugin().getLogger(), org.mockito.Mockito.never())
-                .error(org.mockito.ArgumentMatchers.contains("itemsBase64="));
-    }
-
-    @SuppressWarnings("unchecked")
-    private DataOperator<MailData> mysqlStorage() throws Exception {
-        DataOperator<MailData> mysql =
-                mock(com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator.class);
-        TestHelper.injectField(mailService, "dataOperator", mysql);
-        return mysql;
-    }
-
-    @Test
     @DisplayName("the stored row is gone (no row matched the write): nothing is given, the mail stays unclaimed, and the failure is logged (UltiMail#44)")
     void aClaimOfAGoneRowGivesNothing() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
