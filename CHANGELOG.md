@@ -114,13 +114,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that an attachment was claimed. To keep syncing every commit, set `sqlite.synchronous: FULL` in
   UltiTools' `config.yml` and restart.
 - With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
-  (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
-  sending again or compensating a player by hand. A claimed mail may not have handed out its items;
-  the server log tells the two cases apart.
+  (`mysql.socketTimeout`). Over TLS, which the driver uses when MySQL offers it, closing that connection can take
+  as long again, so each unanswered write can hold the server for about 60 seconds. MySQL may still finish
+  a write that timed out, so check the mail row before sending again or compensating a player by hand. A
+  claimed mail may not have handed out its items; the server log tells the two cases apart.
 - 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
   提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
   `sqlite.synchronous: FULL` 并重启。
-- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
+- 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。只要 MySQL 支持，驱动就会使用 TLS，
+  此时关闭该连接可能再等同样长的时间，因此每次没有回复的写入最长可让服务器停顿约 60 秒。超时的写入仍可能在 MySQL
   端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出，
   服务器日志可以区分这两种情况。
 

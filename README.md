@@ -162,11 +162,14 @@ whether items were handed over or commands ran, check the server logs before you
 （UltiKits/UltiMail#130）。
 
 **A stop can take longer when MySQL accepts connections but does not answer writes.** For each mail whose attached
-commands were about to run when the server stops, UltiMail waits for one write, by default up to about 30 seconds
-(`mysql.socketTimeout`). Usually this is no mail or one (UltiKits/UltiMail#131).
+commands were about to run when the server stops, UltiMail waits for one write: up to about 60 seconds with the
+default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
+it is about 30 seconds. The driver uses TLS when MySQL offers it. Usually this is no mail or one
+(UltiKits/UltiMail#131).
 
-**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，UltiMail 就要等待一次写入，默认最长约
-30 秒（`mysql.socketTimeout`）。通常没有或只有一封（UltiKits/UltiMail#131）。
+**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，UltiMail 就要等待一次写入。`mysql.socketTimeout`
+默认为 30 秒，而关闭 TLS 连接可能再等同样长的时间，因此最长约 60 秒；不使用 TLS 时约 30 秒。只要 MySQL 支持，驱动就会使用 TLS。
+通常没有或只有一封（UltiKits/UltiMail#131）。
 
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
