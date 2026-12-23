@@ -2,9 +2,11 @@ package com.ultikits.plugins.mail.service;
 
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.utils.StoredMails;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.plugins.mail.utils.TestMessages;
 import com.ultikits.plugins.mail.utils.TestScheduler;
+import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.exceptions.ErrorCode;
 import com.ultikits.ultitools.interfaces.DataOperator;
@@ -48,11 +50,13 @@ class MailCommandStorageOutcomeTest {
     private static final String COMMANDS = "[\"reward %player%\",\"bonus\"]";
 
     private final List<String> ran = new ArrayList<>();
-    /** For each full-row write, whether it was made inside a transaction. */
+    /** For each write of a whole row, whether it was made inside a transaction. */
     private final List<Boolean> writesInTransaction = new ArrayList<>();
-    private final MailData row = mail();
+    private final List<Integer> conditionsPerWrite = new ArrayList<>();
+    private static final String SENDER = UUID.randomUUID().toString();
     private final UUID readerId = UUID.randomUUID();
     private DataOperator<MailData> operator;
+    private StoredMails rows;
     private MailService service;
     private PluginLogger logger;
     private Player reader;
@@ -79,7 +83,7 @@ class MailCommandStorageOutcomeTest {
     private static MailData mail() {
         MailData mail = new MailData();
         mail.setId("mail-129");
-        mail.setSenderUuid(UUID.randomUUID().toString());
+        mail.setSenderUuid(SENDER);
         mail.setReceiverUuid(UUID.randomUUID().toString());
         mail.setCommands(COMMANDS);
         return mail;
@@ -88,36 +92,21 @@ class MailCommandStorageOutcomeTest {
     @SuppressWarnings("unchecked")
     private void storage(boolean mysql) throws Exception {
         operator = mysql ? mock(MysqlDataOperator.class) : mock(DataOperator.class);
-        Runnable[] staged = new Runnable[1];
-        lenient().when(operator.getById(row.getId())).thenAnswer(call -> {
-            MailData copy = mail();
-            copy.setCommandsExecuted(row.isCommandsExecuted());
-            return copy;
-        });
-        lenient().when(operator.updateCounted(any(MailData.class))).thenAnswer(call -> {
+        rows = StoredMails.in(operator);
+        rows.put(mail());
+        lenient().doAnswer(call -> {
             writesInTransaction.add(inTransaction);
+            conditionsPerWrite.add(call.getArguments().length - 1);
             if (failingWrites-- > 0) {
                 // The framework's cause quotes the statement with its parameters.
                 throw new DataAccessException(ErrorCode.DATA_OPERATION_FAILED, "Failed to update entity",
                     new SQLException("Parameters: [" + COMMANDS + "]"));
             }
-            boolean executed = call.<MailData>getArgument(0).isCommandsExecuted();
-            staged[0] = () -> row.setCommandsExecuted(executed);
-            if (!inTransaction) {
-                staged[0].run();
-            }
-            return 1;
-        });
-        lenient().doAnswer(call -> {
-            staged[0] = () -> row.setCommandsExecuted(false);
-            if (!inTransaction) {
-                staged[0].run();
-            }
-            return null;
-        }).when(operator).update(eq("commands_executed"), eq(false), any());
+            return rows.updateIf(call);
+        }).when(operator).updateIf(any(MailData.class), any(WhereCondition[].class));
         lenient().doAnswer(call -> {
             inTransaction = true;
-            staged[0] = () -> { };
+            Runnable rollback = rows.savepoint();
             Object result;
             try {
                 result = call.<Callable<Object>>getArgument(0).call();
@@ -125,8 +114,8 @@ class MailCommandStorageOutcomeTest {
                 inTransaction = false;
             }
             boolean fails = failingCommits-- > 0;
-            if (!fails || failedCommitStores) {
-                staged[0].run();
+            if (fails && !failedCommitStores) {
+                rollback.run();
             }
             if (fails) {
                 throw new DataAccessException("Failed to commit transaction");
@@ -161,13 +150,14 @@ class MailCommandStorageOutcomeTest {
         }
         assertThat(ran).isEqualTo(expected);
         verify(logger, times(times)).info(argThat((String line) -> line.contains("mail-129")
-            && line.contains(readerId.toString()) && line.contains("2 of 2 attached commands ran")));
+            && line.contains(readerId.toString()) && line.contains("2 of 2 attached commands ran. Do not run them again.")));
     }
 
     private void verifyCommandsLogged(int lines) {
         verify(logger, times(lines)).error(argThat((String line) -> line.contains("mail-129")
             && line.contains(readerId.toString()) && line.contains("commands=" + COMMANDS)
-            && line.contains("only if it is marked as executed and no line says that they ran")));
+            && line.contains(
+                "only if it is marked as executed or gone, and no line says how many of them ran")));
     }
 
     @ParameterizedTest
@@ -222,10 +212,10 @@ class MailCommandStorageOutcomeTest {
         read(openMailbox, fromMailbox);
         verifyCommandsLogged(1);
         read(openMailbox, fromMailbox);
-        read(operator.getById(row.getId()), fromMailbox);
+        read(operator.getById("mail-129"), fromMailbox);
 
         assertRan(0);
-        assertThat(row.isCommandsExecuted()).isTrue();
+        assertThat(rows.row("mail-129").isCommandsExecuted()).isTrue();
         assertThat(openMailbox.isCommandsExecuted()).isTrue();
     }
 
@@ -240,7 +230,7 @@ class MailCommandStorageOutcomeTest {
         read(mail(), true);
 
         assertRan(recorded ? 1 : 0);
-        assertThat(row.isCommandsExecuted()).isEqualTo(recorded);
+        assertThat(rows.row("mail-129").isCommandsExecuted()).isEqualTo(recorded);
         verifyCommandsLogged(0);
     }
 
@@ -254,26 +244,39 @@ class MailCommandStorageOutcomeTest {
         assertRan(1);
     }
 
-    @Test
-    @DisplayName("the line for commands that ran counts the ones the server did not run")
-    void rejectedCommandsAreNotCountedAsRun() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    @DisplayName("the line for commands that ran counts them, and does not say to leave out the ones that did not run")
+    void rejectedCommandsAreNotCountedAsRun(int accepted) throws Exception {
         storage(false);
-        lenient().when(reader.performCommand("bonus")).thenReturn(false);
+        lenient().when(reader.performCommand(anyString())).thenReturn(false);
+        lenient().when(reader.performCommand("reward Reader")).thenReturn(accepted == 1);
 
         read(mail(), false);
 
-        verify(logger).info(argThat((String line) -> line.contains("1 of 2 attached commands ran")));
+        verify(logger).info(argThat((String line) -> line.contains(accepted + " of 2 attached commands ran. The warnings above "
+            + "name the others; check them before running any by hand.") && !line.contains("Do not run")));
+        verify(logger, times(2 - accepted)).warn(contains("mail.log.command_rejected"));
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    @DisplayName("on MySQL every full-row write has a transaction, so a late read mark cannot reset the marker")
-    void mysqlRowWritesCannotLandLate(boolean mysql) throws Exception {
+    @DisplayName("no write can put back older flags: a row is written on conditions in a transaction, the read mark alone")
+    void rowWritesCannotPutBackOlderFlags(boolean mysql) throws Exception {
         storage(mysql);
         MailData mail = mail();
         service.markAsRead(mail);
-        service.recordDeletion(mail, UUID.fromString(mail.getSenderUuid()));
-        assertThat(writesInTransaction).containsExactly(mysql, mysql);
+        verify(operator).update("read_status", true, mail.getId());
+        assertThat(writesInTransaction).isEmpty();
+
+        assertThat(service.recordDeletion(mail, UUID.fromString(SENDER))).isTrue();
+        read(mail, false);
+        assertThat(writesInTransaction).containsExactly(true, true);
+        assertThat(conditionsPerWrite).as("all five flags are compared").containsExactly(5, 5);
+        verify(operator, never()).updateCounted(any(MailData.class));
+        verify(operator, never()).update(any(MailData.class));
+        MailData stored = rows.row(mail.getId());
+        assertThat(stored.isRead() && stored.isDeletedBySender() && stored.isCommandsExecuted()).isTrue();
     }
 
     @ParameterizedTest

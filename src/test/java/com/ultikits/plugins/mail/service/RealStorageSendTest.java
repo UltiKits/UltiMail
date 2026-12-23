@@ -81,7 +81,7 @@ class RealStorageSendTest {
         DataOperator<MailData> real = plugin.getDataOperator(MailData.class);
         assertThat(sendThrough("fourth", real, real)).isTrue();
 
-        assertThat(claimThrough(receiver, throwingAfter("updateCounted", real), real)).isEqualTo(Status.NOT_RECORDED);
+        assertThat(claimThrough(receiver, throwingAfter("updateIf", real), real)).isEqualTo(Status.NOT_RECORDED);
         assertThat(diamonds(receiver)).isZero();
         assertThat(service.getInbox(receiver.getUniqueId()).get(0).isClaimed()).isFalse();
 
@@ -101,7 +101,7 @@ class RealStorageSendTest {
         };
         server.addPlayer(reader);
         DataOperator<MailData> real = plugin.getDataOperator(MailData.class);
-        for (String method : List.of("transaction", "updateCounted")) {
+        for (String method : List.of("transaction", "updateIf")) {
             ran.clear();
             MailData sent = new MailData();
             sent.setId(UUID.randomUUID().toString());

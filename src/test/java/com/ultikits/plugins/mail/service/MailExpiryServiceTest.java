@@ -101,6 +101,7 @@ class MailExpiryServiceTest {
         verify(operator).delById("sender-only");
         verify(operator).delById("receiver-only");
         verify(operator, never()).updateCounted(any());
+        verify(operator, never()).updateIf(any(), any(com.ultikits.ultitools.entities.WhereCondition[].class));
     }
 
     @ParameterizedTest

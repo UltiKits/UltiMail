@@ -3,8 +3,10 @@ package com.ultikits.plugins.mail.service;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.utils.StoredMails;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.UltiTools;
+import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
@@ -60,6 +62,9 @@ class MailServiceTest {
 
     private MailConfig config;
 
+    /** The table behind {@code mockDataOperator}; every mail a test creates is stored in it. */
+    private StoredMails storedMails;
+
     /** The fixed clock injected into {@code mailService}; the service stamps ITS millis. */
     private java.time.Clock injectedClock;
 
@@ -92,8 +97,7 @@ class MailServiceTest {
         lenient().when(mockQueryBuilder.where(anyString())).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.eq(any())).thenReturn(mockQueryBuilder);
         lenient().when(mockQueryBuilder.delete()).thenReturn(1);
-        // A write that matched its stored row (UltiTools-Reborn#558: updateCounted returns the row count).
-        lenient().when(mockDataOperator.updateCounted(any(MailData.class))).thenReturn(1);
+        storedMails = StoredMails.in(mockDataOperator);
 
         // Use real MailConfig with default values
         config = new MailConfig();
@@ -724,10 +728,9 @@ class MailServiceTest {
     // ==================== a write whose stored row is gone (UltiKits/UltiMail#44) ====================
 
     /**
-     * UltiTools-Reborn#558: an update of a row that no longer exists writes nothing and returns normally; only
-     * {@code updateCounted} says so, with {@code 0}. Every state write of this module goes through one place, and
-     * its callers used to take that no-op as a committed write, so a claim handed over an attachment from a mail an
-     * administrator had removed. A {@code 0} now takes the failure path a thrown write takes.
+     * UltiTools-Reborn#558: an update of a row that no longer exists writes nothing and returns normally. The
+     * callers used to take that no-op as a committed write, so a claim handed over an attachment from a mail an
+     * administrator had removed. A missing row now takes the failure path a thrown write takes.
      */
     @Nested
     @DisplayName("a mail state write whose stored row is gone is a failed write (UltiMail#44)")
@@ -735,7 +738,7 @@ class MailServiceTest {
 
         @BeforeEach
         void rowIsGone() {
-            lenient().when(mockDataOperator.updateCounted(any(MailData.class))).thenReturn(0);
+            storedMails.removeAll();
         }
 
         @Test
@@ -775,9 +778,9 @@ class MailServiceTest {
         }
 
         @Test
-        @DisplayName("control: the same mail, its row present (count 1), runs its commands and is recorded")
+        @DisplayName("control: the same mail, its row present, runs its commands and is recorded")
         void commandsOfAPresentRowRun() {
-            lenient().when(mockDataOperator.updateCounted(any(MailData.class))).thenReturn(1);
+            storedMails = StoredMails.in(mockDataOperator);
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
             mail.setCommands("[\"give %player% diamond 1\"]");
 
@@ -803,14 +806,16 @@ class MailServiceTest {
             mailService.markAsRead(mail);
 
             assertThat(mail.isRead()).isTrue();
-            verify(mockDataOperator).updateCounted(mail);
+            assertThat(storedMails.row(mail.getId()).isRead()).isTrue();
+            verify(mockDataOperator).update("read_status", true, mail.getId());
+            verifyNoFullRowWrite();
         }
 
         @Test
         @DisplayName("update失败时应该记录错误")
         void shouldLogErrorOnUpdateFailure() throws Exception {
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
-            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test error"))).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test error"))).when(mockDataOperator).update("read_status", true, mail.getId());
 
             // Should not throw exception
             mailService.markAsRead(mail);
@@ -977,7 +982,7 @@ class MailServiceTest {
             mailService.executeMailCommands(receiver, mail);
 
             assertThat(mail.isCommandsExecuted()).isTrue();
-            verify(mockDataOperator).updateCounted(mail);
+            assertThat(storedMails.row(mail.getId()).isCommandsExecuted()).isTrue();
         }
 
         @Test
@@ -1086,7 +1091,7 @@ class MailServiceTest {
             mailService.deleteMail(mail, receiverUuid);
 
             assertThat(mail.isDeletedByReceiver()).isTrue();
-            verify(mockDataOperator).updateCounted(mail);
+            assertThat(storedMails.row(mail.getId()).isDeletedByReceiver()).isTrue();
         }
 
         @Test
@@ -1116,11 +1121,12 @@ class MailServiceTest {
 
             assertThat(mailService.recordDeletion(mail, senderUuid)).isTrue();
             assertThat(mail.isDeletedBySender()).isTrue();
-            verify(mockDataOperator).updateCounted(mail);
+            assertThat(storedMails.row(mail.getId()).isDeletedBySender()).isTrue();
+            clearInvocations(mockDataOperator);
 
             mailService.deleteMail(mail, receiverUuid);
             assertThat(mail.isDeletedByReceiver()).isFalse();
-            verifyNoMoreInteractions(mockDataOperator);
+            verifyNoInteractions(mockDataOperator);
         }
 
         @Test
@@ -1146,7 +1152,7 @@ class MailServiceTest {
             mailService.deleteMail(mail, senderUuid);
 
             assertThat(mail.isDeletedBySender()).isTrue();
-            verify(mockDataOperator).updateCounted(mail);
+            assertThat(storedMails.row(mail.getId()).isDeletedBySender()).isTrue();
         }
 
         @Test
@@ -1308,7 +1314,7 @@ class MailServiceTest {
         @DisplayName("A failed update is reported as not recorded, logged, and the mail keeps its flags")
         void aFailedUpdateIsNotRecorded() throws Exception {
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateCounted(any(MailData.class));
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             boolean recorded = mailService.recordDeletion(mail, receiverUuid);
 
@@ -1337,7 +1343,7 @@ class MailServiceTest {
         @DisplayName("The old deleteMail entry point no longer throws on a storage failure")
         void deleteMailDoesNotThrow() throws Exception {
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateCounted(any(MailData.class));
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             mailService.deleteMail(mail, receiverUuid);
 
@@ -1351,14 +1357,15 @@ class MailServiceTest {
             MailData second = createTestMail("s2", "sender2", receiverUuid.toString(), "ReceiverPlayer");
             MailData third = createTestMail("s3", "sender3", receiverUuid.toString(), "ReceiverPlayer");
             when(mockQueryBuilder.list()).thenReturn(new ArrayList<>(java.util.Arrays.asList(first, second, third)));
-            doReturn(1).doThrow(new DataAccessException("connection lost")).doReturn(1)
-                    .when(mockDataOperator).updateCounted(any(MailData.class));
+            doAnswer(storedMails::updateIf).doThrow(new DataAccessException("connection lost"))
+                    .doAnswer(storedMails::updateIf)
+                    .when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             MailService.DeleteResult result = mailService.deleteAllFromInbox(receiverUuid);
 
             assertThat(result.getDeleted()).isEqualTo(2);
             assertThat(result.getNotRecorded()).isEqualTo(1);
-            verify(mockDataOperator, times(3)).updateCounted(any(MailData.class));
+            verify(mockDataOperator, times(3)).updateIf(any(MailData.class), any(WhereCondition[].class));
         }
 
         @Test
@@ -1369,8 +1376,8 @@ class MailServiceTest {
             first.setRead(true);
             second.setRead(true);
             when(mockQueryBuilder.list()).thenReturn(new ArrayList<>(java.util.Arrays.asList(first, second)));
-            doThrow(new DataAccessException("connection lost")).doReturn(1)
-                    .when(mockDataOperator).updateCounted(any(MailData.class));
+            doThrow(new DataAccessException("connection lost")).doAnswer(storedMails::updateIf)
+                    .when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             MailService.DeleteResult result = mailService.deleteReadFromInbox(receiverUuid);
 
@@ -1764,7 +1771,7 @@ class MailServiceTest {
         @DisplayName("update异常时不应抛出")
         void shouldNotThrowOnUpdateException() throws Exception {
             MailData mail = createTestMail(senderUuid.toString(), "SenderPlayer", "r1", "receiver1");
-            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test"))).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test"))).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             // Should not throw
             mailService.deleteMail(mail, senderUuid);
@@ -1823,7 +1830,7 @@ class MailServiceTest {
         void shouldNotThrowOnUpdateFailure() throws Exception {
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
             mail.setCommands("[\"test\"]");
-            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test"))).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("test"))).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             // Should not throw — caught by general catch(Exception)
             mailService.executeMailCommands(receiver, mail);
@@ -1845,7 +1852,7 @@ class MailServiceTest {
             mailService.executeMailCommands(receiver, mail);
 
             verify(receiver, never()).performCommand(anyString());
-            verify(mockDataOperator, never()).updateCounted(any(MailData.class));
+            verify(mockDataOperator, never()).updateIf(any(MailData.class), any(WhereCondition[].class));
             assertThat(mail.isCommandsExecuted()).isFalse();
         }
     }
@@ -2083,7 +2090,7 @@ class MailServiceTest {
         @DisplayName("the executed marker cannot be written (unchecked database error): no command runs and the reader is told")
         void aFailedMarkerWriteRunsNoCommand() throws Exception {
             MailData mail = mailWithCommands("[\"give %player% diamond 1\",\"console:eco give %player% 100\"]");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             mailService.executeMailCommands(receiver, mail);
 
@@ -2096,7 +2103,7 @@ class MailServiceTest {
         @DisplayName("the executed marker cannot be written (IllegalAccessException): no command runs")
         void aCheckedMarkerWriteFailureRunsNoCommand() throws Exception {
             MailData mail = mailWithCommands("[\"give %player% diamond 1\"]");
-            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("field not accessible"))).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("field not accessible"))).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             mailService.executeMailCommands(receiver, mail);
 
@@ -2113,8 +2120,8 @@ class MailServiceTest {
             doAnswer(inv -> {
                 ranAtWrite.add(ran.size());
                 markedAtWrite.add(((MailData) inv.getArgument(0)).isCommandsExecuted());
-                return 1;
-            }).when(mockDataOperator).updateCounted(mail);
+                return storedMails.updateIf(inv);
+            }).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             mailService.executeMailCommands(receiver, mail);
 
@@ -2127,7 +2134,7 @@ class MailServiceTest {
         @DisplayName("across a failed marker write the commands run exactly once")
         void theCommandsRunExactlyOnce() throws Exception {
             MailData mail = mailWithCommands("[\"give %player% diamond 1\"]");
-            doThrow(new DataAccessException("connection lost")).doReturn(1).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException("connection lost")).doAnswer(storedMails::updateIf).when(mockDataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
             mailService.executeMailCommands(receiver, mail);
             mailService.executeMailCommands(receiver, mail);
@@ -2234,7 +2241,7 @@ class MailServiceTest {
         @DisplayName("an unchecked database error while marking read is logged, not thrown")
         void markAsReadSurvivesADatabaseError() throws Exception {
             MailData mail = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
-            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).updateCounted(mail);
+            doThrow(new DataAccessException("connection lost")).when(mockDataOperator).update("read_status", true, mail.getId());
 
             mailService.markAsRead(mail);
 
@@ -3067,9 +3074,17 @@ class MailServiceTest {
         }
     }
 
+    /** A full-row write without conditions could put back flags stored since the mail was read. */
+    private void verifyNoFullRowWrite() throws Exception {
+        verify(mockDataOperator, never()).update(any(MailData.class));
+        verify(mockDataOperator, never()).updateCounted(any(MailData.class));
+        verify(mockDataOperator, never()).updateIf(any(MailData.class), any(WhereCondition[].class));
+    }
+
     // Helper method
     private MailData createTestMail(String senderUuid, String senderName, String receiverUuid, String receiverName) {
-        MailData mail = new MailData();
+        MailData mail = storedMails.track(new MailData());
+        mail.setId(UUID.randomUUID().toString());
         mail.setSenderUuid(senderUuid);
         mail.setSenderName(senderName);
         mail.setReceiverUuid(receiverUuid);

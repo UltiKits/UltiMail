@@ -4,11 +4,13 @@ import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.plugins.mail.utils.MockBukkitHelper;
+import com.ultikits.plugins.mail.utils.StoredMails;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.plugins.mail.utils.TestMessages;
 import com.ultikits.plugins.mail.utils.TestScheduler;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
@@ -193,18 +195,19 @@ class MailboxGUIClaimTest {
         when(query.eq(any())).thenReturn(query);
         when(query.list()).thenReturn(new ArrayList<>());
         when(operator.query()).thenReturn(query);
+        StoredMails stored = StoredMails.in(operator);
         boolean[] markerWritesFail = {true};
         doAnswer(inv -> {
             if (markerWritesFail[0] && ((MailData) inv.getArgument(0)).isCommandsExecuted()) {
                 throw new DataAccessException("connection lost");
             }
-            return 1;
-        }).when(operator).updateCounted(any(MailData.class));
+            return stored.updateIf(inv);
+        }).when(operator).updateIf(any(MailData.class), any(WhereCondition[].class));
         when(plugin.getDataOperator(any())).thenReturn((DataOperator) operator);
         MailService service = realService(plugin);
         MailboxGUI page = new MailboxGUI(ui, new TestScheduler(), messages, reader, service);
         MailData mail = new MailData();
-        mail.setId("mail-10");
+        stored.track(mail).setId("mail-10");
         mail.setRead(false);
         mail.setCommands("[\"give %player% diamond 1\"]");
 
@@ -230,6 +233,7 @@ class MailboxGUIClaimTest {
         final boolean[] insideClick = {false};
         final MailService service;
         final MailboxGUI page;
+        final StoredMails stored;
 
         @SuppressWarnings("unchecked")
         ClickRig() throws Exception {
@@ -256,7 +260,7 @@ class MailboxGUIClaimTest {
             when(query.eq(any())).thenReturn(query);
             when(query.list()).thenReturn(new ArrayList<>());
             when(operator.query()).thenReturn(query);
-            when(operator.updateCounted(any(MailData.class))).thenReturn(1);
+            stored = StoredMails.in(operator);
             when(plugin.getDataOperator(any())).thenReturn((DataOperator) operator);
             // The SERVICE's scheduler records what the click deferred instead of running it inline
             // (7.x: the deferral lives in MailService#executeMailCommandsDeferred), so the
@@ -269,6 +273,7 @@ class MailboxGUIClaimTest {
         }
 
         void click(MailData mail) {
+            stored.track(mail);
             insideClick[0] = true;
             try {
                 page.handleMailClick(mail);
