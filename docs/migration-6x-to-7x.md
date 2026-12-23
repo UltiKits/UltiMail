@@ -3,15 +3,15 @@
 Back up the server and its `plugins/UltiMail/` files before upgrading. Mail storage, mailbox data and
 attachment serialisation are unchanged; this is a TEXT-migration note only.
 
-## Recall changes after 3.0.0
+## Recall changes in 4.0.0
 
 UltiMail 3.0.0 registered `/recall` and `/callback`. Its 21 settings included ten `email.*`
 entries, including two recall text templates. Enabling email displayed an email count even
 though the address lookup failed. For the original settings and key map, see the
 [3.0.0 migration guide](https://github.com/UltiKits/UltiMail/blob/v3.0.0/docs/migration-6x-to-7x.md).
 
-In this build, replace `/recall` with `/mail recall`. Both `/mail recall` and `/callback` send
-only in-game mail to offline players. The summary omits the email count. This build ignores
+From 4.0.0 on, replace `/recall` with `/mail recall`. Both `/mail recall` and `/callback` send
+only in-game mail to offline players. The summary omits the email count. UltiMail 4.0.0 ignores
 `email.*` on startup and reload. After upgrading, you can remove that section from
 `config/mail.yml`, including any saved SMTP credentials.
 
