@@ -12,6 +12,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BookMeta;
 import org.bukkit.inventory.meta.Damageable;
@@ -20,6 +21,7 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +52,10 @@ public final class LegacyReadProbe extends JavaPlugin implements CommandExecutor
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equals("ultimailstop")) {
+            queueCommandsAndStop();
+            return true;
+        }
         mismatches.clear();
         try {
             readAndCheck();
@@ -60,6 +66,45 @@ public final class LegacyReadProbe extends JavaPlugin implements CommandExecutor
         getLogger().info("LEGACY_MAIL_READ_COMPLETE mismatches=" + mismatches.size()
                 + (mismatches.isEmpty() ? "" : " detail=" + mismatches));
         return true;
+    }
+
+    /** Clicks a mail with attached commands and stops the server before the tick that would run them. */
+    private void queueCommandsAndStop() {
+        try {
+            Object service = mailService();
+            Object mail = service.getClass().getMethod("getMail", String.class).invoke(service, MAIL_ID);
+            Player reader = (Player) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Player.class},
+                    (proxy, method, arguments) -> switch (method.getName()) {
+                        case "getName" -> "LegacyReceiver";
+                        case "getUniqueId" -> UUID.fromString(RECEIVER_UUID);
+                        case "isConnected" -> true;
+                        case "performCommand" -> {
+                            getLogger().info("LEGACY_MAIL_COMMAND_RAN " + arguments[0]);
+                            yield true;
+                        }
+                        default -> throw new UnsupportedOperationException(method.toString());
+                    });
+            service.getClass().getMethod("executeMailCommandsDeferred", Player.class, mail.getClass())
+                    .invoke(service, reader, mail);
+            mail = service.getClass().getMethod("getMail", String.class).invoke(service, MAIL_ID);
+            getLogger().info("LEGACY_MAIL_QUEUED commandsExecuted=" + mail.getClass().getMethod("isCommandsExecuted").invoke(mail));
+        } catch (ReflectiveOperationException failure) {
+            getLogger().log(java.util.logging.Level.SEVERE, "LEGACY_MAIL_QUEUE_THREW", failure);
+        }
+        Bukkit.shutdown();
+    }
+
+    private Object mailService() throws ReflectiveOperationException {
+        Class<?> moduleType = Class.forName("com.ultikits.ultitools.abstracts.UltiToolsPlugin");
+        Object manager = moduleType.getMethod("getPluginManager").invoke(null);
+        for (Object module : (List<?>) manager.getClass().getMethod("getPluginList").invoke(manager)) {
+            if (module.getClass().getName().equals("com.ultikits.plugins.mail.UltiMail")) {
+                Object context = moduleType.getMethod("getContext").invoke(module);
+                return context.getClass().getMethod("getBean", Class.class).invoke(context,
+                        module.getClass().getClassLoader().loadClass("com.ultikits.plugins.mail.service.MailService"));
+            }
+        }
+        throw new ClassNotFoundException("UltiMail module is not loaded by the framework");
     }
 
     private void readAndCheck() throws Exception {

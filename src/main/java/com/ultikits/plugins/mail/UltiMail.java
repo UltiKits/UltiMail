@@ -2,6 +2,7 @@ package com.ultikits.plugins.mail;
 
 import com.ultikits.plugins.mail.config.RemovedConfigKeys;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.UltiToolsModule;
@@ -32,6 +33,9 @@ public class UltiMail extends UltiToolsPlugin {
 
     @Autowired
     private Messages messages;
+
+    @Autowired
+    private MailService mailService;
 
     @Override
     public boolean registerSelf() {
@@ -114,15 +118,17 @@ public class UltiMail extends UltiToolsPlugin {
     }
 
     /**
-     * Keeps {@code onUnregister} as a documented no-op: on 7.x the framework ends this module's UI
+     * Settles attached commands that are recorded as executed but have not run (UltiKits/UltiMail#131).
+     * <p>
+     * Open attachment selectors need no sweep: on 7.x the framework ends this module's UI
      * sessions BEFORE {@code onUnregister()} runs, and the attachment selector's container commits
-     * its contents to the module (returning them to their owner through the GUI's own settlement),
-     * so no module-side unload sweep of open selectors is needed any more (6.x's
-     * {@code AttachmentGUIListener#returnEveryOpenSelector} is gone with the GUI rewrite).
+     * its contents to the module (returning them to their owner through the GUI's own settlement).
      */
     @Override
     protected void onUnregister() {
-        // Nothing to sweep: see the javadoc.
+        if (mailService != null) {
+            mailService.cancelWaitingCommands();
+        }
     }
 
     /** Renders a console-log line from the catalogue in the fallback language. */

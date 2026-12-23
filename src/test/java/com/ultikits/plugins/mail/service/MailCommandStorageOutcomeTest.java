@@ -301,4 +301,28 @@ class MailCommandStorageOutcomeTest {
         verify(logger).error(argThat((String line) -> line.contains(key) && line.contains("mail-129")));
         verify(logger, times(1)).error(anyString());
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("on MySQL, an unconfirmed clearing of the marker at a stop names the commands in the log and runs none")
+    void anUnconfirmedMysqlClearingAtAStopLogsTheCommands(boolean cleared) throws Exception {
+        storage(true);
+        List<Runnable> tasks = new ArrayList<>();
+        TestScheduler scheduler = new TestScheduler();
+        scheduler.globalOverride = tasks::add;
+        TestHelper.injectField(service, "scheduler", scheduler);
+        service.executeMailCommandsDeferred(reader, mail());
+        failingCommits = 1;
+        failedCommitStores = cleared;
+
+        service.cancelWaitingCommands();
+        tasks.forEach(Runnable::run);
+        service.dispatchPendingCommands();
+
+        assertThat(ran).isEmpty();
+        assertThat(rows.row("mail-129").isCommandsExecuted()).isEqualTo(!cleared);
+        verify(logger, times(1)).error(argThat((String line) -> line.contains("mail-129")
+            && line.contains("did not run before UltiMail stopped") && line.endsWith("commands=" + COMMANDS)));
+        verify(logger, never()).info(anyString());
+    }
 }

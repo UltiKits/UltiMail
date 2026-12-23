@@ -74,6 +74,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reading, claiming and deleting a mail no longer overwrite what another click, another server on the same
   MySQL database or a late write has stored for it in the meantime, so its items are handed over at most
   once and its attached commands run at most once (#128, #129).
+- Attached commands are no longer lost when the server stops right after a player clicks the mail. They run
+  the next time the mail is read. If that cannot be ensured, the server log records the mail ID, the player and
+  the commands (#131).
+- An inbox that was opened earlier no longer brings a mail back to the sentbox after another plugin deleted
+  the sender's copy (#47). The README's known limitation now covers only older versions and other plugins that write to the same
+  database.
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -96,6 +102,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   只记录数量；没有全部执行时，会指向列出其余命令的警告（#129）。
 - 阅读、领取和删除邮件不会再覆盖期间由另一次点击、共用同一 MySQL 数据库的另一台服务器或迟到的写入所保存的状态，
   因此附件最多发放一次，附带命令最多执行一次（#128、#129）。
+- 玩家点击邮件后服务器立即停止，不再丢失附带命令，下次读取该邮件时会执行。若无法保证，服务器日志会记录邮件 ID、玩家
+  和命令（#131）。
+- 其他插件删除发件人一侧的邮件后，收件人之前打开的收件箱不会再让它重新出现在发件箱中（#47）。README「已知限制」现在只涉及旧版本，
+  以及写入同一数据库的其他插件。
 
 ### Upgrade notes
 

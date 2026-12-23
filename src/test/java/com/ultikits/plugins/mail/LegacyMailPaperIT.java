@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +85,27 @@ final class LegacyMailPaperIT {
                     .filter(line -> !line.contains("LEGACY_MAIL_READ_THREW"))
                     .toList();
             assertThat(errors).as("server ERROR/SEVERE lines after the run:\n%s", String.join("\n", errors)).isEmpty();
+
+            // Stops between a click and the tick that runs the mail's commands (UltiKits/UltiMail#131).
+            paper.console("ultimailstop");
+            assertThat(paper.process.waitFor(60, TimeUnit.SECONDS)).as("Paper stopped").isTrue();
+            String stopped = paper.log().substring(log.length());
+            assertThat(stopped).contains("LEGACY_MAIL_QUEUED commandsExecuted=true")
+                    .contains("did not run before UltiMail stopped. They run when the mail is read again.")
+                    .doesNotContain("LEGACY_MAIL_COMMAND_RAN").doesNotContain("attached commands ran");
+            assertThat(commandsExecuted(directory, "legacy-mail-0001")).isFalse();
+        }
+    }
+
+    private static boolean commandsExecuted(Path directory, String mail) throws SQLException {
+        String url = "jdbc:sqlite:" + directory.resolve("plugins/UltiTools/sqliteDB/UltiMail.db");
+        try (var connection = DriverManager.getConnection(url);
+             var query = connection.prepareStatement("SELECT commands_executed FROM mail_messages WHERE id = ?")) {
+            query.setString(1, mail);
+            try (var rows = query.executeQuery()) {
+                assertThat(rows.next()).as("stored mail " + mail).isTrue();
+                return rows.getInt(1) != 0;
+            }
         }
     }
 
