@@ -2,6 +2,7 @@ package com.ultikits.plugins.mail.service;
 
 import com.ultikits.plugins.mail.UltiMail;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.service.MailService.ClaimResult.Status;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.exceptions.DataAccessException;
@@ -55,6 +56,62 @@ class RealStorageSendTest {
         assertThat(sendThrough("second", throwingAfter("transaction", real), real)).isTrue();
         assertThat(service.getInbox(receiver.getUniqueId())).singleElement()
             .satisfies(mail -> assertThat(service.getItemCount(mail)).isEqualTo(1));
+    }
+
+    @Test
+    @DisplayName("a claim whose commit succeeds and then reports an error is found recorded and handed over once (UltiMail#128)")
+    void reportedClaimCommitFailureHandsOverOnce(ServerMock server) throws Exception {
+        PlayerMock receiver = connectedPlayer(server, "third");
+        DataOperator<MailData> real = plugin.getDataOperator(MailData.class);
+        assertThat(sendThrough("third", real, real)).isTrue();
+
+        assertThat(claimThrough(receiver, throwingAfter("transaction", real), real)).isEqualTo(Status.CLAIMED);
+        assertThat(diamonds(receiver)).isEqualTo(5);
+        assertThat(claimThrough(receiver, real, real)).isEqualTo(Status.NOTHING_TO_CLAIM);
+        assertThat(diamonds(receiver)).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("a claim whose update writes and then throws is rolled back, and a retry hands it over once (UltiMail#128)")
+    void failedClaimUpdateIsRolledBack(ServerMock server) throws Exception {
+        PlayerMock receiver = connectedPlayer(server, "fourth");
+        DataOperator<MailData> real = plugin.getDataOperator(MailData.class);
+        assertThat(sendThrough("fourth", real, real)).isTrue();
+
+        assertThat(claimThrough(receiver, throwingAfter("updateCounted", real), real)).isEqualTo(Status.NOT_RECORDED);
+        assertThat(diamonds(receiver)).isZero();
+        assertThat(service.getInbox(receiver.getUniqueId()).get(0).isClaimed()).isFalse();
+
+        assertThat(claimThrough(receiver, real, real)).isEqualTo(Status.CLAIMED);
+        assertThat(diamonds(receiver)).isEqualTo(5);
+    }
+
+    private static PlayerMock connectedPlayer(ServerMock server, String name) {
+        PlayerMock player = new PlayerMock(server, name) {
+            // MockBukkit does not implement isConnected().
+            @Override
+            public boolean isConnected() {
+                return isOnline();
+            }
+        };
+        server.addPlayer(player);
+        return player;
+    }
+
+    private static int diamonds(PlayerMock player) {
+        return player.getInventory().all(Material.DIAMOND).values().stream().mapToInt(ItemStack::getAmount).sum();
+    }
+
+    /** Claims the player's only mail, read from the real store as {@code /mail claim} does. */
+    private Status claimThrough(PlayerMock player, DataOperator<MailData> operator,
+                                DataOperator<MailData> real) throws Exception {
+        MailData mail = service.getInbox(player.getUniqueId()).get(0);
+        TestHelper.injectField(service, "dataOperator", operator);
+        try {
+            return service.claimAttachment(mail, player).getStatus();
+        } finally {
+            TestHelper.injectField(service, "dataOperator", real);
+        }
     }
 
     /** Forwards every call to the real store, then reports an error after {@code method} has finished there. */

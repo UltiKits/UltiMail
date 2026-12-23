@@ -38,6 +38,8 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Service for managing mail system.
@@ -206,21 +208,26 @@ public class MailService {
 
     private enum WriteResult { STORED, NOT_STORED, UNKNOWN }
 
-    /**
-     * Inserts a mail in its own transaction. The framework never commits after an insert that throws,
-     * so only a failure after the insert returned leaves the result unknown.
-     */
     private WriteResult insertMail(MailData mail, String failureLog) {
+        return writeInTransaction(() -> dataOperator.insert(mail),
+            failure -> plugin.getLogger().error(failure, failureLog));
+    }
+
+    /**
+     * Runs a write in its own transaction. The framework never commits after a write that throws,
+     * so only a failure after the write returned leaves the result unknown.
+     */
+    private WriteResult writeInTransaction(Runnable write, Consumer<Exception> onFailure) {
         AtomicBoolean readyToCommit = new AtomicBoolean();
         try {
             dataOperator.transaction(() -> {
-                dataOperator.insert(mail);
+                write.run();
                 readyToCommit.set(true);
                 return null;
             });
             return WriteResult.STORED;
         } catch (Exception failure) {
-            plugin.getLogger().error(failure, failureLog);
+            onFailure.accept(failure);
             return readyToCommit.get() || failure.getSuppressed().length > 0
                 ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
         }
@@ -241,7 +248,7 @@ public class MailService {
             logUnconfirmed(mail, "Mail " + route + " may or may not be stored; checking now.",
                 "If no result is logged below, or it could not be confirmed, do not restore the items yet.",
                 "it is still missing and the sender does not have them");
-            result = lookUp(mail, route);
+            result = lookUp(mail, route, stored -> true);
             plugin.getLogger().error(switch (result) {
                 case STORED -> "Mail " + route + " was found in storage and counts as sent."
                     + (mail.hasItems() ? " Do not restore its items." : "");
@@ -257,9 +264,9 @@ public class MailService {
         return result == WriteResult.STORED;
     }
 
-    /** Records a mail that may or may not be stored, with any items, so they can be restored by hand. */
+    /** Records a write that may or may not have taken effect, with any items, so they can be restored by hand. */
     private void logUnconfirmed(MailData mail, String status, String holdItems, String restoreCondition) {
-        String lookAgain = " MySQL can store the mail late. Once the database has recovered, look for the mail again";
+        String lookAgain = " MySQL can finish the write late. Once the database has recovered, look for the mail again";
         plugin.getLogger().error(status + (mail.hasItems()
             ? " " + holdItems + lookAgain + ", and restore the items only if " + restoreCondition
                 + ": itemsBase64=" + encodedItems(mail)
@@ -270,9 +277,10 @@ public class MailService {
         return mail.getItems().replaceAll("\\s", "");
     }
 
-    private WriteResult lookUp(MailData mail, String route) {
+    private WriteResult lookUp(MailData mail, String route, Predicate<MailData> written) {
         try {
-            if (dataOperator.getById(mail.getId()) != null) {
+            MailData stored = dataOperator.getById(mail.getId());
+            if (stored != null && written.test(stored)) {
                 return WriteResult.STORED;
             }
         } catch (DataAccessException failure) {
@@ -280,7 +288,7 @@ public class MailService {
             return WriteResult.UNKNOWN;
         }
         // A MySQL server can still finish a commit after the client stopped waiting for its reply, so a
-        // missing row proves nothing there. SQLite and JSON commit in this process: a failed commit is over.
+        // missing write proves nothing there. SQLite and JSON commit in this process: a failed commit is over.
         return dataOperator instanceof MysqlDataOperator<?> ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
     }
 
@@ -668,12 +676,13 @@ public class MailService {
      * handed the items over first and only logged a failed write, and because {@link #getInbox}
      * re-reads the table on every command the same attachment could then be claimed again at once
      * (UltiKits/UltiMail#31). On a failed write the in-memory flag is restored, nothing is handed over,
-     * and the result tells the caller so. A failed write is caught: the unchecked
+     * and the result tells the caller so. The write has its own transaction, so an error before the commit
+     * means the claim was not recorded. If only the commit reports an error on MySQL, the items are logged,
+     * and every hand-over is logged too, so that a later successful retry can be told from items that are
+     * still owed (UltiKits/UltiMail#128). A failed write is caught: the unchecked
      * {@link DataAccessException} the relational backends throw on any SQL error ({@code updateCounted}
      * wraps the {@code IllegalAccessException} that {@code update} declares in one), and a write that
-     * matches no stored row is a failure too (UltiKits/UltiMail#44). On the JSON storage backend a write only reaches an in-memory
-     * cache that a timer flushes to disk, so a disk failure there cannot be seen at claim time - the
-     * framework's storage contract, not changed here.
+     * matches no stored row is a failure too (UltiKits/UltiMail#44).
      * <p>
      * Does NOT check for inventory space - caller should check first; anything that does not fit is
      * dropped at the player's feet by {@link ItemReturns#giveOrDrop}.
@@ -692,11 +701,15 @@ public class MailService {
             return ClaimResult.nothingToClaim();
         }
 
+        // The inventory of a player who has left is no longer saved: anything put there is lost.
+        if (!player.isConnected()) {
+            return ClaimResult.notRecorded();
+        }
+
+        String route = mail.getId() + " by " + player.getName() + " (" + player.getUniqueId() + ")";
         mail.setClaimed(true);
-        String failure = writeFailure(mail);
-        if (failure != null) {
+        if (!recordClaim(mail, route)) {
             mail.setClaimed(false);
-            logError("mail.log.claim_failed", Arg.string("error", failure));
             return ClaimResult.notRecorded();
         }
 
@@ -705,8 +718,44 @@ public class MailService {
         // place this module hands items back, and it also skips the null and air entries a stored
         // Base64 payload round-trips faithfully -- passing those straight to Inventory#addItem threw
         // out of this method and aborted the whole claim.
-        ItemReturns.giveOrDrop(player, items);
+        try {
+            ItemReturns.giveOrDrop(player, items);
+        } catch (RuntimeException failure) {
+            // Some items may have arrived, so the claim must not become repeatable.
+            plugin.getLogger().error("The claim of mail " + route + " was recorded, but handing over its items "
+                + "failed. Check which items the player received before restoring any: itemsBase64="
+                + encodedItems(mail));
+            throw failure;
+        }
+        // Tells an earlier unconfirmed claim that was retried from one whose items are still owed.
+        plugin.getLogger().info("The claim of mail " + route + " was recorded and its items were handed over. "
+            + "Do not restore them.");
         return ClaimResult.claimed(items);
+    }
+
+    /**
+     * Writes the claimed flag in its own transaction (UltiKits/UltiMail#128).
+     *
+     * @return whether it is recorded; if that is unknown the items are logged, because MySQL can still
+     *         record the claim after nothing was handed over
+     */
+    private boolean recordClaim(MailData mail, String route) {
+        WriteResult result = writeInTransaction(() -> {
+            if (dataOperator.updateCounted(mail) == 0) {
+                throw new DataAccessException("no stored mail with id " + mail.getId() + " to write to");
+            }
+        }, failure -> // Without its cause, whose text can list every column value, the items included.
+            logError("mail.log.claim_failed",
+                Arg.string("error", "mail " + route + ": " + failure.getMessage())));
+        if (result == WriteResult.UNKNOWN && !(dataOperator instanceof MysqlDataOperator<?>)) {
+            result = lookUp(mail, route, MailData::isClaimed);
+        }
+        if (result == WriteResult.UNKNOWN) {
+            logUnconfirmed(mail, "The claim of mail " + route + " may or may not be recorded, and its items were "
+                + "not handed over.", "Do not restore the items yet: the player may still claim them.",
+                "it is marked as claimed and no line says that its items were handed over");
+        }
+        return result == WriteResult.STORED;
     }
 
     /**
