@@ -20,6 +20,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Recall now sends in-game mail only, and any `email.*` settings left in `config/mail.yml` are
   ignored; recall e-mails never reached players because released UltiLogin versions do not provide
   the address lookup (#121).
+- For plugins that send mail through `MailService` or the framework's `GameMailService`: a send that
+  storage rejected now returns `false` instead of throwing. `DataAccessException` now means only that
+  delivery could not be confirmed, so check the mail in the server log before refunding (#124).
 - The README examples now look services up with `getBeanRegistry()`. The framework deprecated
   `getContext()` for removal in 7.6.0.
 - 最低框架版本提高到 UltiTools-API 7.8.0（声明 `api-version: 780`）。更早的框架会拒绝加载本版本，
@@ -29,6 +32,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `/recall`（#105）。
 - 召回只发送游戏内邮件，`config/mail.yml` 中残留的 `email.*` 设置不再生效；已发布的 UltiLogin 不提供邮箱查询，
   召回电子邮件从未送达玩家（#121）。
+- 对通过 `MailService` 或框架 `GameMailService` 发信的插件：存储拒绝写入时，现在返回 `false`，不再抛出异常。
+  `DataAccessException` 现在只表示无法确认是否送达，退还物品前请先按服务器日志核对该邮件（#124）。
 - README 示例改用 `getBeanRegistry()` 获取服务；框架在 7.6.0 把 `getContext()` 标为待移除。
 
 ### Fixed

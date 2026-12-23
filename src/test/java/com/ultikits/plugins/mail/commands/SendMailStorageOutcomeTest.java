@@ -25,10 +25,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -43,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -68,6 +72,7 @@ class SendMailStorageOutcomeTest {
     private final List<MailData> staged = new ArrayList<>();
     private boolean inTransaction;
     private Fault fault;
+    private DataOperator<MailData> operator;
 
     private ServerMock server;
     private PlayerMock sender;
@@ -93,7 +98,7 @@ class SendMailStorageOutcomeTest {
     @SuppressWarnings("unchecked")
     private void storage(boolean mysql, Fault configured) throws Exception {
         fault = configured;
-        DataOperator<MailData> operator = mysql ? mock(MysqlDataOperator.class) : mock(DataOperator.class);
+        operator = mysql ? mock(MysqlDataOperator.class) : mock(DataOperator.class);
         lenient().doAnswer(call -> {
             MailData mail = call.getArgument(0);
             if (fault == Fault.INSERT_REJECTED) {
@@ -267,6 +272,31 @@ class SendMailStorageOutcomeTest {
 
         assertThat(diamondsWithSender()).isZero();
         assertThat(seen).contains("[mail.send.storage_unknown]").doesNotContain("[mail.send.cancelled]");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "true, STORED_BUT_FAILED, was found in storage",
+        "false, COMMIT_FAILED, is not in storage",
+        "true, COMMIT_FAILED, could not be confirmed",
+        "true, COMMIT_AND_LOOKUP_FAILED, could not be confirmed"
+    })
+    @DisplayName("the items are logged before the lookup, which can stall, and the result after it")
+    void itemsAreLoggedBeforeTheLookup(boolean mysql, Fault configured, String result) throws Exception {
+        storage(mysql, configured);
+
+        sendFiveDiamonds();
+
+        ArgumentCaptor<MailData> written = ArgumentCaptor.forClass(MailData.class);
+        verify(operator).insert(written.capture());
+        String id = written.getValue().getId();
+        String payload = written.getValue().getItems().replaceAll("\\s", "");
+        InOrder order = inOrder(plugin.getLogger(), operator);
+        order.verify(plugin.getLogger()).error(argThat((String line) -> line.contains(id)
+            && line.contains(payload) && line.contains("Once the database has recovered")));
+        order.verify(operator).getById(id);
+        order.verify(plugin.getLogger()).error(argThat((String line) -> line.contains(id)
+            && line.contains(result) && !line.contains(payload)));
     }
 
     @ParameterizedTest

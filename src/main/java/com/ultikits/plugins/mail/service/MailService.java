@@ -237,12 +237,21 @@ public class MailService {
         String route = mail.getId() + " from " + mail.getSenderUuid() + " to " + mail.getReceiverUuid();
         WriteResult result = insertMail(mail, "Mail write failed for mail " + route);
         if (result == WriteResult.UNKNOWN) {
+            // Logged before the lookup: that can stall too, and the server may be stopped before it returns.
+            plugin.getLogger().error("Mail " + route + " may or may not be stored; checking now. If no result is "
+                + "logged below, or it could not be confirmed, do not restore the items yet: MySQL can store the "
+                + "mail late. Once the database has recovered, look for the mail again, and restore the items "
+                + "only if it is still missing and the sender does not have them: itemsBase64="
+                + (mail.getItems() == null ? "none" : mail.getItems().replaceAll("\\s", "")));
             result = lookUp(mail, route);
+            plugin.getLogger().error(switch (result) {
+                case STORED -> "Mail " + route + " was found in storage and counts as sent. Do not restore its items.";
+                case NOT_STORED -> "Mail " + route + " is not in storage and was not sent. Do not restore its items "
+                    + "from this log; the sender or the calling plugin still has them.";
+                case UNKNOWN -> "Delivery of mail " + route + " could not be confirmed. Its items are logged above.";
+            });
         }
         if (result == WriteResult.UNKNOWN) {
-            plugin.getLogger().error("Delivery of mail " + route + " could not be confirmed. If it is not in "
-                + "storage, restore its items manually: itemsBase64="
-                + (mail.getItems() == null ? "none" : mail.getItems().replaceAll("\\s", "")));
             throw new DataAccessException("Delivery of mail " + mail.getId() + " could not be confirmed");
         }
         return result == WriteResult.STORED;

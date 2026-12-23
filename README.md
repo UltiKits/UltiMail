@@ -284,7 +284,7 @@ mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ```
 
 返回 `false` 表示邮件没有存入，可以把物品退还给玩家。抛出 `DataAccessException` 表示无法确认邮件是否已存入：
-先按服务器日志中的邮件 ID 核对，再决定是否退还或重发，否则物品可能重复。`GameMailService` 的发送方法规则相同。
+等数据库恢复后，先按服务器日志中的邮件 ID 核对，再决定是否退还或重发，否则物品可能重复。`GameMailService` 的发送方法规则相同。
 
 ### 群发邮件
 
