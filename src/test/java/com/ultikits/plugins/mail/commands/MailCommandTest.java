@@ -565,6 +565,29 @@ class MailCommandTest {
             assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
         }
 
+        /** An earlier claim can be recorded while this one waits; the service then marks the mail as claimed. */
+        @Test
+        @DisplayName("a mail that turns out to be claimed already is answered as claimed, not as having no attachments")
+        void shouldReportAClaimRecordedInTheMeantimeAsAlreadyClaimed() {
+            MailData mail = createTestMail("sender", false, false);
+            mail.setItems("base64data");
+            when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail));
+            when(mockMailService.getItemCount(mail)).thenReturn(1);
+            when(playerInventory.getStorageContents()).thenReturn(new ItemStack[]{null, null});
+            when(mockMailService.claimAttachment(mail, player)).thenAnswer(call -> {
+                mail.setClaimed(true);
+                return MailService.ClaimResult.nothingToClaim();
+            });
+
+            listInbox();
+            mailCommand.claim(player, 1);
+
+            ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
+            verify(player, atLeastOnce()).sendMessage(told.capture());
+            assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.already_claimed]"));
+            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.no_items]"));
+        }
+
         /**
          * A claim the service refused because its claimed flag could not be written is not a success:
          * nothing was given, and the player is told to try again (UltiKits/UltiMail#31).

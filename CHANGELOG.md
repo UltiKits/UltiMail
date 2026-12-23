@@ -65,6 +65,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   server log records the mail ID and the items (#124).
 - When `/mail sendall <content> items` cannot confirm whether a mail was stored, the server log now
   records its items, not only its ID, and says when to restore them (#126).
+- When MySQL cannot confirm that an attachment was claimed, nothing is handed out and the server log now
+  records the mail ID, the player and the items. Every successful claim is logged too, so an administrator
+  can see whether the player got the items on a later try before restoring them (#128).
+- When MySQL cannot confirm that a mail's attached commands were recorded as executed, none of them runs
+  and the server log now records the mail ID, the player and the commands. Commands that ran are logged as a
+  count, and a line that counts fewer than all of them points to the warnings that name the others (#129).
+- Reading, claiming and deleting a mail no longer overwrite what another click, another server on the same
+  MySQL database or a late write has stored for it in the meantime, so its items are handed over at most
+  once and its attached commands run at most once (#128, #129).
 - 在收件箱界面点击邮件，现在会在聊天栏显示全文，而不是只留下简短预览（#94）。
 - 附件选择页不放物品直接确认，现在会继续发送纯文本邮件或群发，而不是悄悄结束（#94）。
 - `/mail read`、`/mail claim`、`/mail delete` 的编号现在对应玩家上次用 `/mail inbox` 看到的列表，新到的邮件不会再让命令
@@ -81,6 +90,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   和物品（#124）。
 - `/mail sendall <内容> items` 无法确认某封邮件是否存入时，服务器日志现在除邮件 ID 外还会记录其中的物品，并说明何时
   可以补发（#126）。
+- MySQL 无法确认附件是否已领取时，不发放物品，服务器日志现在会记录邮件 ID、玩家和物品。每次成功领取也会记录，管理员
+  补发前可以先查看玩家之后是否已经领到（#128）。
+- MySQL 无法确认附带命令是否已记为执行时，不执行任何命令，服务器日志现在会记录邮件 ID、玩家和命令。执行过的命令
+  只记录数量；没有全部执行时，会指向列出其余命令的警告（#129）。
+- 阅读、领取和删除邮件不会再覆盖期间由另一次点击、共用同一 MySQL 数据库的另一台服务器或迟到的写入所保存的状态，
+  因此附件最多发放一次，附带命令最多执行一次（#128、#129）。
 
 ### Upgrade notes
 
@@ -90,12 +105,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   UltiTools' `config.yml` and restart.
 - With MySQL, UltiTools-API 7.8.0 stops waiting for a reply after 30 seconds by default
   (`mysql.socketTimeout`). MySQL may still finish a write that timed out, so check the mail row before
-  sending again or compensating a player by hand. A claimed mail may not have handed out its items.
+  sending again or compensating a player by hand. A claimed mail may not have handed out its items;
+  the server log tells the two cases apart.
 - 使用 SQLite 时，UltiTools-API 7.8.0 默认 `sqlite.synchronous: NORMAL`。断电或操作系统崩溃可能丢失最后几次
   提交，其中可能包括刚发出的邮件或「附件已领取」的记录。要让每次提交都落盘，请在 UltiTools 的 `config.yml` 中设置
   `sqlite.synchronous: FULL` 并重启。
 - 使用 MySQL 时，UltiTools-API 7.8.0 默认等待回复 30 秒后超时（`mysql.socketTimeout`）。超时的写入仍可能在 MySQL
-  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出。
+  端完成，重发邮件或人工补偿玩家之前，请先核对该邮件的记录。邮件可能已标记领取但物品没有发出，
+  服务器日志可以区分这两种情况。
 
 ## [3.0.0] - 2026-12-07
 

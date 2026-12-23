@@ -12,6 +12,7 @@ import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.annotations.PostConstruct;
 import com.ultikits.ultitools.annotations.Service;
+import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
@@ -38,6 +39,10 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Service for managing mail system.
@@ -204,26 +209,87 @@ public class MailService {
         return true;
     }
 
-    private enum WriteResult { STORED, NOT_STORED, UNKNOWN }
+    private static final String LOOK_AGAIN =
+        " MySQL can finish the write late. Once the database has recovered, look for the mail again";
+
+    private static final int WRITE_ATTEMPTS = 5;
+
+    private enum WriteResult { STORED, NOT_STORED, UNKNOWN, UNCHANGED }
+
+    /** Whether the caller may hand over what a mail carries once: its items or its commands. */
+    private enum HandOver { GRANTED, REFUSED, ALREADY_DONE }
+
+    private WriteResult insertMail(MailData mail, String failureLog) {
+        return writeInTransaction(() -> dataOperator.insert(mail),
+            failure -> plugin.getLogger().error(failure, failureLog));
+    }
 
     /**
-     * Inserts a mail in its own transaction. The framework never commits after an insert that throws,
-     * so only a failure after the insert returned leaves the result unknown.
+     * Runs a write in its own transaction. The framework never commits after a write that throws,
+     * so only a failure after the write returned leaves the result unknown.
      */
-    private WriteResult insertMail(MailData mail, String failureLog) {
+    private WriteResult writeInTransaction(Runnable write, Consumer<Exception> onFailure) {
         AtomicBoolean readyToCommit = new AtomicBoolean();
         try {
             dataOperator.transaction(() -> {
-                dataOperator.insert(mail);
+                write.run();
                 readyToCommit.set(true);
                 return null;
             });
             return WriteResult.STORED;
         } catch (Exception failure) {
-            plugin.getLogger().error(failure, failureLog);
+            onFailure.accept(failure);
             return readyToCommit.get() || failure.getSuppressed().length > 0
                 ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
         }
+    }
+
+    /**
+     * Changes the stored mail instead of the caller's copy, which may be old, and writes it only while none
+     * of its flags has changed since it was read. The read stays outside the transaction: on SQLite, a
+     * transaction that reads first cannot write once another connection has written.
+     *
+     * @param change applies the change, or returns {@code false} to leave the mail as it is
+     */
+    private WriteResult changeStored(MailData mail, Predicate<MailData> change, Consumer<Exception> onFailure) {
+        for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+            MailData stored;
+            try {
+                stored = storedMail(mail);
+            } catch (RuntimeException failure) {
+                onFailure.accept(failure);
+                return WriteResult.NOT_STORED;
+            }
+            WhereCondition[] seen = {
+                flag("read_status", stored.isRead()),
+                flag("claimed_status", stored.isClaimed()),
+                flag("commands_executed", stored.isCommandsExecuted()),
+                flag("deleted_by_sender", stored.isDeletedBySender()),
+                flag("deleted_by_receiver", stored.isDeletedByReceiver())
+            };
+            if (!change.test(stored)) {
+                return WriteResult.UNCHANGED;
+            }
+            AtomicBoolean matched = new AtomicBoolean(true);
+            WriteResult result = writeInTransaction(() -> matched.set(dataOperator.updateIf(stored, seen)), onFailure);
+            if (matched.get()) {
+                return result;
+            }
+        }
+        onFailure.accept(new DataAccessException("other writes kept changing mail " + mail.getId()));
+        return WriteResult.NOT_STORED;
+    }
+
+    private static WhereCondition flag(String column, boolean value) {
+        return WhereCondition.builder().column(column).value(value).build();
+    }
+
+    private MailData storedMail(MailData mail) {
+        MailData stored = dataOperator.getById(mail.getId());
+        if (stored == null) {
+            throw new DataAccessException("no stored mail with id " + mail.getId());
+        }
+        return stored;
     }
 
     /**
@@ -241,13 +307,13 @@ public class MailService {
             logUnconfirmed(mail, "Mail " + route + " may or may not be stored; checking now.",
                 "If no result is logged below, or it could not be confirmed, do not restore the items yet.",
                 "it is still missing and the sender does not have them");
-            result = lookUp(mail, route);
+            result = lookUp(mail, route, stored -> true);
             plugin.getLogger().error(switch (result) {
                 case STORED -> "Mail " + route + " was found in storage and counts as sent."
                     + (mail.hasItems() ? " Do not restore its items." : "");
                 case NOT_STORED -> "Mail " + route + " is not in storage and was not sent." + (mail.hasItems()
                     ? " Do not restore its items from this log; the sender or the calling plugin still has them." : "");
-                case UNKNOWN -> "Delivery of mail " + route + " could not be confirmed."
+                default -> "Delivery of mail " + route + " could not be confirmed."
                     + (mail.hasItems() ? " Its items are logged above." : "");
             });
         }
@@ -257,22 +323,22 @@ public class MailService {
         return result == WriteResult.STORED;
     }
 
-    /** Records a mail that may or may not be stored, with any items, so they can be restored by hand. */
+    /** Records a write that may or may not have taken effect, with any items, so they can be restored by hand. */
     private void logUnconfirmed(MailData mail, String status, String holdItems, String restoreCondition) {
-        String lookAgain = " MySQL can store the mail late. Once the database has recovered, look for the mail again";
         plugin.getLogger().error(status + (mail.hasItems()
-            ? " " + holdItems + lookAgain + ", and restore the items only if " + restoreCondition
+            ? " " + holdItems + LOOK_AGAIN + ", and restore the items only if " + restoreCondition
                 + ": itemsBase64=" + encodedItems(mail)
-            : " It has no items." + lookAgain + " before sending it again."));
+            : " It has no items." + LOOK_AGAIN + " before sending it again."));
     }
 
     private static String encodedItems(MailData mail) {
         return mail.getItems().replaceAll("\\s", "");
     }
 
-    private WriteResult lookUp(MailData mail, String route) {
+    private WriteResult lookUp(MailData mail, String route, Predicate<MailData> written) {
         try {
-            if (dataOperator.getById(mail.getId()) != null) {
+            MailData stored = dataOperator.getById(mail.getId());
+            if (stored != null && written.test(stored)) {
                 return WriteResult.STORED;
             }
         } catch (DataAccessException failure) {
@@ -280,7 +346,7 @@ public class MailService {
             return WriteResult.UNKNOWN;
         }
         // A MySQL server can still finish a commit after the client stopped waiting for its reply, so a
-        // missing row proves nothing there. SQLite and JSON commit in this process: a failed commit is over.
+        // missing write proves nothing there. SQLite and JSON commit in this process: a failed commit is over.
         return dataOperator instanceof MysqlDataOperator<?> ? WriteResult.UNKNOWN : WriteResult.NOT_STORED;
     }
 
@@ -583,9 +649,12 @@ public class MailService {
         // A read flag is not a one-time hand-over, so a failed write is logged and the read goes on.
         // It must not throw: both hand-overs run right after it, and their refusal replies are what the
         // reader needs to see during a storage outage (UltiKits/UltiMail#31).
-        String failure = writeFailure(mail);
-        if (failure != null) {
-            logError("mail.log.mark_read_failed", Arg.string("error", failure));
+        // Only this column is written, so an old copy cannot put back the claimed or executed flag.
+        try {
+            storedMail(mail);
+            dataOperator.update("read_status", true, mail.getId());
+        } catch (DataAccessException failure) {
+            logError("mail.log.mark_read_failed", Arg.string("error", String.valueOf(failure.getMessage())));
         }
     }
 
@@ -668,12 +737,12 @@ public class MailService {
      * handed the items over first and only logged a failed write, and because {@link #getInbox}
      * re-reads the table on every command the same attachment could then be claimed again at once
      * (UltiKits/UltiMail#31). On a failed write the in-memory flag is restored, nothing is handed over,
-     * and the result tells the caller so. A failed write is caught: the unchecked
-     * {@link DataAccessException} the relational backends throw on any SQL error ({@code updateCounted}
-     * wraps the {@code IllegalAccessException} that {@code update} declares in one), and a write that
-     * matches no stored row is a failure too (UltiKits/UltiMail#44). On the JSON storage backend a write only reaches an in-memory
-     * cache that a timer flushes to disk, so a disk failure there cannot be seen at claim time - the
-     * framework's storage contract, not changed here.
+     * and the result tells the caller so. The write has its own transaction, so an error before the commit
+     * means the claim was not recorded. If only the commit reports an error on MySQL, the items are logged,
+     * and every hand-over is logged too, so that a later successful retry can be told from items that are
+     * still owed (UltiKits/UltiMail#128). A failed write is caught: the unchecked
+     * {@link DataAccessException} the relational backends throw on any SQL error, and a mail that is no
+     * longer stored is a failure too (UltiKits/UltiMail#44).
      * <p>
      * Does NOT check for inventory space - caller should check first; anything that does not fit is
      * dropped at the player's feet by {@link ItemReturns#giveOrDrop}.
@@ -692,11 +761,23 @@ public class MailService {
             return ClaimResult.nothingToClaim();
         }
 
-        mail.setClaimed(true);
-        String failure = writeFailure(mail);
-        if (failure != null) {
-            mail.setClaimed(false);
-            logError("mail.log.claim_failed", Arg.string("error", failure));
+        // The inventory of a player who has left is no longer saved: anything put there is lost.
+        if (!player.isConnected()) {
+            return ClaimResult.notRecorded();
+        }
+
+        String route = routeOf(mail, player);
+        HandOver claim = recordOnce(mail, route, "mail.log.claim_failed", MailData::isClaimed,
+            MailData::setClaimed, () ->
+            logUnconfirmed(mail, "The claim of mail " + route + " may or may not be recorded, and its items were "
+                + "not handed over.", "Do not restore the items yet: the player may still claim them.",
+                "it is marked as claimed or gone, and no log line on any server that shares this database says "
+                    + "that its items were handed over. Restore them only once per mail, even if this line appears "
+                    + "again"));
+        if (claim == HandOver.ALREADY_DONE) {
+            return ClaimResult.nothingToClaim();
+        }
+        if (claim == HandOver.REFUSED) {
             return ClaimResult.notRecorded();
         }
 
@@ -705,8 +786,51 @@ public class MailService {
         // place this module hands items back, and it also skips the null and air entries a stored
         // Base64 payload round-trips faithfully -- passing those straight to Inventory#addItem threw
         // out of this method and aborted the whole claim.
-        ItemReturns.giveOrDrop(player, items);
+        try {
+            ItemReturns.giveOrDrop(player, items);
+        } catch (RuntimeException failure) {
+            // Some items may have arrived, so the claim must not become repeatable.
+            plugin.getLogger().error("The claim of mail " + route + " was recorded, but handing over its items "
+                + "failed. Check which items the player received before restoring any: itemsBase64="
+                + encodedItems(mail));
+            throw failure;
+        }
+        // Tells an earlier unconfirmed claim that was retried from one whose items are still owed.
+        plugin.getLogger().info("The claim of mail " + route + " was recorded and its items were handed over. "
+            + "Do not restore them.");
         return ClaimResult.claimed(items);
+    }
+
+    private static String routeOf(MailData mail, Player player) {
+        return mail.getId() + " by " + player.getName() + " (" + player.getUniqueId() + ")";
+    }
+
+    /**
+     * Writes the flag that lets a mail's items or commands be handed over, in its own transaction
+     * (UltiKits/UltiMail#128, #129). The stored mail decides whether that already happened. The flag is set
+     * on {@code mail} too, unless the result is {@code REFUSED}.
+     *
+     * @param whenUnknown logs what was not handed over; called if MySQL can still store the flag later
+     */
+    private HandOver recordOnce(MailData mail, String route, String failureKey, Predicate<MailData> done,
+                                BiConsumer<MailData, Boolean> setDone, Runnable whenUnknown) {
+        WriteResult result = changeStored(mail, stored -> {
+            boolean first = !done.test(stored);
+            setDone.accept(stored, true);
+            return first;
+        }, failure -> // Without its cause, whose text can list every column value, items and commands included.
+            logError(failureKey, Arg.string("error", "mail " + route + ": " + failure.getMessage())));
+        if (result == WriteResult.UNKNOWN && !(dataOperator instanceof MysqlDataOperator<?>)) {
+            result = lookUp(mail, route, done);
+        }
+        if (result == WriteResult.UNKNOWN) {
+            whenUnknown.run();
+        }
+        if (result != WriteResult.STORED && result != WriteResult.UNCHANGED) {
+            return HandOver.REFUSED;
+        }
+        setDone.accept(mail, true);
+        return result == WriteResult.STORED ? HandOver.GRANTED : HandOver.ALREADY_DONE;
     }
 
     /**
@@ -724,29 +848,6 @@ public class MailService {
      */
     public ItemStack[] claimItems(MailData mail, Player player) {
         return claimAttachment(mail, player).getItems();
-    }
-
-    /**
-     * Writes a mail's flags and returns {@code null}, or the failure's message instead of throwing:
-     * the relational backends throw the unchecked {@link DataAccessException} on any SQL error, and
-     * {@code updateCounted} wraps the {@code IllegalAccessException} that {@code update} declares in one.
-     * <p>
-     * The write goes through {@code updateCounted} because an update of a row that no longer exists writes
-     * nothing and returns normally on every backend (UltiTools-Reborn#558), which {@code update} gives the
-     * caller no way to see. The row can be gone: an administrator or another server on a shared database
-     * removed it while a reader held the mail in an open mailbox. A count of {@code 0} is reported as a
-     * failure, the same as a thrown write, so every caller takes its failure path - a claim hands nothing over,
-     * the attached commands do not run, and the flags are restored (UltiKits/UltiMail#44).
-     */
-    private String writeFailure(MailData mail) {
-        try {
-            if (dataOperator.updateCounted(mail) == 0) {
-                return "no stored mail with id " + mail.getId() + " to write to";
-            }
-            return null;
-        } catch (DataAccessException e) {
-            return String.valueOf(e.getMessage());
-        }
     }
 
     /**
@@ -885,29 +986,28 @@ public class MailService {
 
     /** Returns the stored row after a confirmed reset, or null if the reset could not be confirmed. */
     private MailData clearCommandMarker(MailData mail) {
-        String failure;
-        try {
-            dataOperator.update("commands_executed", false, mail.getId());
+        AtomicReference<String> error = new AtomicReference<>();
+        WriteResult result = writeInTransaction(
+            () -> dataOperator.update("commands_executed", false, mail.getId()),
+            failure -> error.set(String.valueOf(failure.getMessage())));
+        String key = "mail.log.commands_rollback_failed";
+        if (result == WriteResult.UNKNOWN && dataOperator instanceof MysqlDataOperator<?>) {
+            key = "mail.log.commands_rollback_unconfirmed";
+        } else if (result != WriteResult.NOT_STORED) {
             // The single-column update returns no row count, even when the row is gone.
-            MailData stored;
             try {
-                stored = dataOperator.getById(mail.getId());
+                MailData stored = dataOperator.getById(mail.getId());
+                if (stored != null && !stored.isCommandsExecuted()) {
+                    mail.setCommandsExecuted(false);
+                    return stored;
+                }
+                error.set(stored == null ? "mail no longer exists" : "marker still set");
             } catch (DataAccessException e) {
-                logError("mail.log.commands_rollback_unconfirmed",
-                    Arg.string("mail", String.valueOf(mail.getId())),
-                    Arg.string("error", String.valueOf(e.getMessage())));
-                return null;
+                key = "mail.log.commands_rollback_unconfirmed";
+                error.set(String.valueOf(e.getMessage()));
             }
-            if (stored != null && !stored.isCommandsExecuted()) {
-                mail.setCommandsExecuted(false);
-                return stored;
-            }
-            failure = stored == null ? "mail no longer exists" : "marker still set";
-        } catch (DataAccessException e) {
-            failure = String.valueOf(e.getMessage());
         }
-        logError("mail.log.commands_rollback_failed",
-            Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", failure));
+        logError(key, Arg.string("mail", String.valueOf(mail.getId())), Arg.string("error", error.get()));
         return null;
     }
 
@@ -922,60 +1022,83 @@ public class MailService {
             return null;
         }
 
-        List<String> commands;
-        try {
-            commands = GSON.fromJson(mail.getCommands(), STRING_LIST_TYPE);
-        } catch (RuntimeException e) {
-            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
-            return null;
-        }
+        List<String> commands = parseCommands(mail);
         if (commands == null || commands.isEmpty()) {
             return null;
         }
 
-        mail.setCommandsExecuted(true);
-        String failure = writeFailure(mail);
-        if (failure != null) {
-            mail.setCommandsExecuted(false);
-            logError("mail.log.commands_failed", Arg.string("error", failure));
+        String route = routeOf(mail, player);
+        HandOver run = recordOnce(mail, route, "mail.log.commands_failed", MailData::isCommandsExecuted,
+            MailData::setCommandsExecuted, () ->
+            plugin.getLogger().error("The attached commands of mail " + route + " may or may not be recorded as "
+                + "executed, and none of them ran. Do not run them by hand yet: the player may still read the mail "
+                + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed or gone, and no log "
+                + "line on any server that shares this database says how many of them ran. Run them only once per "
+                + "mail, even if this line appears again: commands=" + GSON.toJson(commands)));
+        if (run == HandOver.REFUSED) {
             messages.send(player, messages.key("mail.commands.not_recorded"));
+        }
+        return run == HandOver.GRANTED ? commands : null;
+    }
+
+    private List<String> parseCommands(MailData mail) {
+        try {
+            return GSON.fromJson(mail.getCommands(), STRING_LIST_TYPE);
+        } catch (RuntimeException e) {
+            logError("mail.log.commands_failed", Arg.string("error", String.valueOf(e.getMessage())));
             return null;
         }
-        return commands;
     }
 
     /** Runs the commands in order, each in its own guard, once the marker is written. */
     private void dispatchCommands(Player player, MailData mail, List<String> commands) {
-        for (String command : commands) {
-            // Everything per command is inside the guard - a null entry from an API caller included - so
-            // one bad entry can neither stop the commands after it nor escape after the marker was
-            // written.
-            String processedCmd = String.valueOf(command);
-            try {
-                // Replace placeholders
-                processedCmd = command.replace("%player%", player.getName());
-                // Check if console command
-                boolean ran;
-                if (processedCmd.toLowerCase().startsWith("console:")) {
-                    String consoleCmd = processedCmd.substring(8).trim();
-                    ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), consoleCmd);
-                } else {
-                    ran = player.performCommand(processedCmd);
+        int accepted = 0;
+        try {
+            for (String command : commands) {
+                if (dispatchCommand(player, mail, command)) {
+                    accepted++;
                 }
-                // The server answers false for an unknown command, or one whose handler reported failure,
-                // instead of throwing; it is not retried either, so it is logged the same way. A command
-                // that runs and fails without reporting it (a denied permission) answers true.
-                if (!ran) {
-                    logWarn("mail.log.command_rejected",
-                        Arg.string("mail", String.valueOf(mail.getId())),
-                        Arg.string("command", processedCmd));
-                }
-            } catch (RuntimeException e) {
-                logWarn("mail.log.command_failed",
-                    Arg.string("mail", String.valueOf(mail.getId())),
-                    Arg.string("command", processedCmd),
-                    Arg.string("error", String.valueOf(e.getMessage())));
             }
+        } finally {
+            // Tells an earlier unconfirmed marker that was retried from commands that never ran.
+            plugin.getLogger().info("Mail " + routeOf(mail, player) + ": " + accepted + " of " + commands.size()
+                + " attached commands ran. " + (accepted == commands.size() ? "Do not run them again."
+                    : "The warnings above name the others; check them before running any by hand."));
+        }
+    }
+
+    /** Returns whether the server ran the command; the reason is logged if it did not. */
+    private boolean dispatchCommand(Player player, MailData mail, String command) {
+        // Everything per command is inside the guard - a null entry from an API caller included - so
+        // one bad entry can neither stop the commands after it nor escape after the marker was
+        // written.
+        String processedCmd = String.valueOf(command);
+        try {
+            // Replace placeholders
+            processedCmd = command.replace("%player%", player.getName());
+            // Check if console command
+            boolean ran;
+            if (processedCmd.toLowerCase().startsWith("console:")) {
+                String consoleCmd = processedCmd.substring(8).trim();
+                ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), consoleCmd);
+            } else {
+                ran = player.performCommand(processedCmd);
+            }
+            // The server answers false for an unknown command, or one whose handler reported failure,
+            // instead of throwing; it is not retried either, so it is logged the same way. A command
+            // that runs and fails without reporting it (a denied permission) answers true.
+            if (!ran) {
+                logWarn("mail.log.command_rejected",
+                    Arg.string("mail", String.valueOf(mail.getId())),
+                    Arg.string("command", processedCmd));
+            }
+            return ran;
+        } catch (RuntimeException e) {
+            logWarn("mail.log.command_failed",
+                Arg.string("mail", String.valueOf(mail.getId())),
+                Arg.string("command", processedCmd),
+                Arg.string("error", String.valueOf(e.getMessage())));
+            return false;
         }
     }
 
@@ -996,10 +1119,9 @@ public class MailService {
      * A write the storage cannot make is caught, logged with {@code mail.log.update_failed} and
      * reported as not recorded, and the mail keeps the flags it had, so it is still there and can be
      * deleted again. A failed write is caught: the unchecked {@link DataAccessException} the relational
-     * backends throw on any SQL error ({@code updateCounted} wraps the {@code IllegalAccessException} that
-     * {@code update} declares in one), which used to escape and abort {@code /mail delete},
-     * {@code delall} and {@code delread} part-way (UltiKits/UltiMail#38). A write that matches no stored
-     * row is a failure too: the mail is already gone, which is reported as not recorded rather than
+     * backends throw on any SQL error, which used to escape and abort {@code /mail delete},
+     * {@code delall} and {@code delread} part-way (UltiKits/UltiMail#38). A mail that is no longer
+     * stored is a failure too: the mail is already gone, which is reported as not recorded rather than
      * special-cased, because every delete path re-reads the inbox in the same command, so this only
      * happens when another writer removes the row between that read and this write (UltiKits/UltiMail#44).
      * <p>
@@ -1008,69 +1130,56 @@ public class MailService {
      * @return whether the deletion was recorded / 删除是否已记录
      */
     public boolean recordDeletion(MailData mail, UUID playerUuid) {
-        if (mail.getSenderUuid() == null && mail.hasItems() && !mail.isClaimed()) {
+        String player = playerUuid.toString();
+        if (holdsUnclaimedItems(mail, player)) {
             return false;
         }
         if (!reserveMail(mail.getId())) {
             return false;
         }
         try {
-            if (!mail.hasCommands()) {
-                return deleteReservedMail(mail, playerUuid);
-            }
-            // A caller may retry with a copy taken before a deferred command rolled back.
-            // Apply deletion to the current row so the counted write preserves that rollback.
-            MailData current;
-            try {
-                current = dataOperator.getById(mail.getId());
-            } catch (DataAccessException e) {
-                logError("mail.log.update_failed", Arg.string("error", String.valueOf(e.getMessage())));
-                return false;
-            }
-            if (current == null) {
-                logError("mail.log.update_failed", Arg.string("error", "no stored mail with id " + mail.getId()));
-                return false;
-            }
-            if (!deleteReservedMail(current, playerUuid)) {
-                return false;
-            }
-            mail.setDeletedBySender(current.isDeletedBySender());
-            mail.setDeletedByReceiver(current.isDeletedByReceiver());
-            mail.setCommandsExecuted(current.isCommandsExecuted());
-            return true;
+            return deleteReservedMail(mail, player);
         } finally {
             releaseMail(mail.getId());
         }
     }
 
-    private boolean deleteReservedMail(MailData mail, UUID playerUuid) {
-        boolean wasDeletedBySender = mail.isDeletedBySender();
-        boolean isReceiver = mail.getReceiverUuid().equals(playerUuid.toString());
-        if (isReceiver && mail.hasItems() && !mail.isClaimed()) {
+    private boolean deleteReservedMail(MailData mail, String player) {
+        AtomicReference<MailData> latest = new AtomicReference<>();
+        WriteResult result = changeStored(mail, stored -> {
+            latest.set(stored);
+            if (holdsUnclaimedItems(stored, player)) {
+                return false;
+            }
+            stored.setDeletedBySender(stored.isDeletedBySender() || player.equals(stored.getSenderUuid()));
+            stored.setDeletedByReceiver(stored.isDeletedByReceiver() || player.equals(stored.getReceiverUuid()));
+            return !isUnneeded(stored);
+        }, failure -> logError("mail.log.update_failed", Arg.string("error", String.valueOf(failure.getMessage()))));
+        MailData stored = latest.get();
+        if (result == WriteResult.UNCHANGED && isUnneeded(stored)) {
+            String failure = deleteFailure(stored);
+            if (failure != null) {
+                logError("mail.log.update_failed", Arg.string("error", failure));
+                return false;
+            }
+        } else if (result != WriteResult.STORED) {
             return false;
         }
-        boolean wasDeletedByReceiver = mail.isDeletedByReceiver();
-        if (playerUuid.toString().equals(mail.getSenderUuid())) {
-            mail.setDeletedBySender(true);
-        }
-        if (isReceiver) {
-            mail.setDeletedByReceiver(true);
-        }
-
-        String failure;
-        if ((mail.getSenderUuid() == null || mail.isDeletedBySender()) && mail.isDeletedByReceiver()) {
-            // No mailbox still needs it: remove it for good.
-            failure = deleteFailure(mail);
-        } else {
-            failure = writeFailure(mail);
-        }
-        if (failure != null) {
-            mail.setDeletedBySender(wasDeletedBySender);
-            mail.setDeletedByReceiver(wasDeletedByReceiver);
-            logError("mail.log.update_failed", Arg.string("error", failure));
-            return false;
-        }
+        mail.setDeletedBySender(stored.isDeletedBySender());
+        mail.setDeletedByReceiver(stored.isDeletedByReceiver());
+        mail.setCommandsExecuted(stored.isCommandsExecuted());
         return true;
+    }
+
+    /** Whether {@code player}'s deletion would lose items: a sender's own mailbox does not show them. */
+    private static boolean holdsUnclaimedItems(MailData mail, String player) {
+        return mail.hasItems() && !mail.isClaimed()
+            && (mail.getSenderUuid() == null || player.equals(mail.getReceiverUuid()));
+    }
+
+    /** Whether no mailbox shows the mail any more, so that its row can go. */
+    private static boolean isUnneeded(MailData mail) {
+        return (mail.getSenderUuid() == null || mail.isDeletedBySender()) && mail.isDeletedByReceiver();
     }
 
     /**

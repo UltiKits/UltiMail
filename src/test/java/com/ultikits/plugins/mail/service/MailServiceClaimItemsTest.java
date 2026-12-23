@@ -3,10 +3,14 @@ package com.ultikits.plugins.mail.service;
 import com.ultikits.plugins.mail.config.MailConfig;
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.utils.MockBukkitHelper;
+import com.ultikits.plugins.mail.utils.StoredMails;
 import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
+import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.exceptions.DataAccessException;
+import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
+import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
 import org.bukkit.Material;
 import org.bukkit.entity.Item;
@@ -16,19 +20,27 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.world.WorldMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -56,23 +68,41 @@ class MailServiceClaimItemsTest {
 
     private ServerMock server;
     private PlayerMock receiver;
+    private boolean connected = true;
+    private boolean worldFails;
     private MailService mailService;
     private DataOperator<MailData> dataOperator;
+    private StoredMails rows;
 
     @BeforeEach
     void setUp() throws Exception {
         server = MockBukkitHelper.bootstrapServer();
         // An attachment that no longer fits is dropped at the claimer's location.
         server.addSimpleWorld("world");
-        receiver = server.addPlayer("claimer");
+        receiver = new PlayerMock(server, "claimer") {
+            // MockBukkit does not implement isConnected().
+            @Override
+            public boolean isConnected() {
+                return connected;
+            }
+
+            @Override
+            public WorldMock getWorld() {
+                if (worldFails) {
+                    throw new IllegalStateException("world unavailable");
+                }
+                return super.getWorld();
+            }
+        };
+        server.addPlayer(receiver);
 
         UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
         @SuppressWarnings("unchecked")
         DataOperator<MailData> operator = mock(DataOperator.class);
         dataOperator = operator;
         lenient().when(plugin.getDataOperator(any())).thenReturn((DataOperator) dataOperator);
-        // A write that matched its stored row (UltiTools-Reborn#558: updateCounted returns the row count).
-        lenient().when(dataOperator.updateCounted(any(MailData.class))).thenReturn(1);
+        rows = StoredMails.in(dataOperator);
+        TestHelper.runTransactions(dataOperator);
 
         mailService = new MailService();
         TestHelper.injectField(mailService, "plugin", plugin);
@@ -106,7 +136,7 @@ class MailServiceClaimItemsTest {
                         + "take its empty-items early return and this test would prove nothing")
                 .isNotNull();
 
-        MailData mail = new MailData();
+        MailData mail = rows.track(new MailData());
         mail.setId(UUID.randomUUID().toString());
         mail.setReceiverUuid(receiver.getUniqueId().toString());
         mail.setReceiverName(receiver.getName());
@@ -218,7 +248,7 @@ class MailServiceClaimItemsTest {
     @DisplayName("the claimed flag cannot be written (unchecked database error): nothing is given and the mail stays claimable")
     void aFailedClaimedWriteGivesNothing() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        doThrow(new DataAccessException("connection lost")).when(dataOperator).updateCounted(any(MailData.class));
+        doThrow(new DataAccessException("connection lost")).when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
         MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
 
@@ -233,7 +263,7 @@ class MailServiceClaimItemsTest {
     @DisplayName("the claimed flag cannot be written (IllegalAccessException): nothing is given and the mail stays claimable")
     void aCheckedFailureOfTheClaimedWriteGivesNothing() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("field not accessible"))).when(dataOperator).updateCounted(any(MailData.class));
+        doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_ENTITY_INVALID, "Failed to access entity fields", new IllegalAccessException("field not accessible"))).when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
         MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
 
@@ -243,10 +273,10 @@ class MailServiceClaimItemsTest {
     }
 
     @Test
-    @DisplayName("the stored row is gone (no row matched the write): nothing is given, the mail stays unclaimed, and the failure is logged (UltiMail#44)")
+    @DisplayName("the stored row is gone (nothing to write to): nothing is given, the mail stays unclaimed, and the failure is logged (UltiMail#44)")
     void aClaimOfAGoneRowGivesNothing() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        when(dataOperator.updateCounted(any(MailData.class))).thenReturn(0);
+        rows.removeAll();
 
         MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
 
@@ -259,7 +289,7 @@ class MailServiceClaimItemsTest {
     }
 
     @Test
-    @DisplayName("control: the same claim with its row present (count 1) hands the attachment over")
+    @DisplayName("control: the same claim with its row present hands the attachment over")
     void aClaimOfAPresentRowGivesTheItems() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
 
@@ -277,8 +307,8 @@ class MailServiceClaimItemsTest {
         doAnswer(inv -> {
             diamondsAtWrite.add(countInInventory(Material.DIAMOND));
             claimedAtWrite.add(((MailData) inv.getArgument(0)).isClaimed());
-            return 1;
-        }).when(dataOperator).updateCounted(any(MailData.class));
+            return rows.updateIf(inv);
+        }).when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
         MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
 
@@ -292,8 +322,8 @@ class MailServiceClaimItemsTest {
     @DisplayName("across a failed write the attachment is handed over exactly once")
     void theAttachmentIsHandedOverExactlyOnce() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        doThrow(new DataAccessException("connection lost")).doReturn(1)
-                .when(dataOperator).updateCounted(any(MailData.class));
+        doThrow(new DataAccessException("connection lost")).doAnswer(rows::updateIf)
+                .when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
 
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
                 .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
@@ -303,6 +333,201 @@ class MailServiceClaimItemsTest {
                 .isEqualTo(MailService.ClaimResult.Status.NOTHING_TO_CLAIM);
 
         assertThat(countInInventory(Material.DIAMOND) + countDropped(Material.DIAMOND)).isEqualTo(2);
+    }
+
+    // ==================== claims whose result is unknown (UltiKits/UltiMail#128) ====================
+
+    /** Replaces the storage, and makes the next commits report an error, after storing the update or not. */
+    @SuppressWarnings("unchecked")
+    private void storage(boolean mysql, int failingCommits, boolean failedCommitStores) throws Exception {
+        dataOperator = mysql ? mock(MysqlDataOperator.class) : mock(DataOperator.class);
+        rows = StoredMails.in(dataOperator);
+        int[] left = {failingCommits};
+        lenient().doAnswer(call -> {
+            Runnable rollback = rows.savepoint();
+            Object result = call.<Callable<Object>>getArgument(0).call();
+            if (left[0]-- > 0) {
+                if (!failedCommitStores) {
+                    rollback.run();
+                }
+                throw new DataAccessException("Failed to commit transaction");
+            }
+            return result;
+        }).when(dataOperator).transaction(any(Callable.class));
+        TestHelper.injectField(mailService, "dataOperator", dataOperator);
+    }
+
+    private static PluginLogger log() {
+        return TestHelper.getMockPlugin().getLogger();
+    }
+
+    private void verifyHandOverLogged(MailData mail, int lines) {
+        verify(log(), times(lines)).info(argThat((String line) -> line.contains(mail.getId())
+                && line.contains(receiver.getUniqueId().toString()) && line.contains("were handed over")));
+    }
+
+    private void verifyItemsLogged(MailData mail, int lines) {
+        verify(log(), times(lines)).error(argThat((String line) -> line.contains(mail.getId())
+                && line.contains(receiver.getUniqueId().toString())
+                && line.contains("itemsBase64=" + mail.getItems().replaceAll("\\s", ""))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("an error before the commit gives and logs no items; the retry hands them over and logs that")
+    void anErrorBeforeTheCommitIsAKnownRefusal(boolean mysql) throws Exception {
+        storage(mysql, 0, false);
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        // The framework's cause quotes the statement with its parameters.
+        doThrow(new DataAccessException(com.ultikits.ultitools.exceptions.ErrorCode.DATA_OPERATION_FAILED,
+                "Failed to update entity", new java.sql.SQLException("Parameters: [" + mail.getItems() + "]")))
+                .doAnswer(rows::updateIf).when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        assertThat(mail.isClaimed()).isFalse();
+        verifyHandOverLogged(mail, 0);
+        verify(log()).error(argThat((String line) -> line.contains("mail.log.claim_failed")
+                && line.contains(mail.getId()) && line.contains(receiver.getUniqueId().toString())));
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
+        assertThat(countInInventory(Material.DIAMOND)).isEqualTo(2);
+        verifyHandOverLogged(mail, 1);
+        verify(log(), never()).error(argThat((String line) -> line.contains(mail.getItems())
+                || line.contains("itemsBase64")));
+    }
+
+    @Test
+    @DisplayName("a MySQL commit that reports an error gives nothing and logs the items once; a retry logs the hand-over")
+    void anUnconfirmedMysqlCommitLogsTheItems() throws Exception {
+        storage(true, 1, false);
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
+        assertThat(countInInventory(Material.DIAMOND) + countDropped(Material.DIAMOND)).isZero();
+        assertThat(mail.isClaimed()).isFalse();
+        verifyItemsLogged(mail, 1);
+        verify(log()).error(argThat((String line) ->
+                line.contains(
+                "only if it is marked as claimed or gone, and no log line on any server that shares this "
+                    + "database says that its items were handed over. Restore them only once per mail, even if "
+                    + "this line appears again: itemsBase64=")));
+        verifyHandOverLogged(mail, 0);
+        verify(dataOperator, times(1)).getById(any());
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
+        assertThat(countInInventory(Material.DIAMOND)).isEqualTo(2);
+        verifyItemsLogged(mail, 1);
+        verifyHandOverLogged(mail, 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("SQLite and JSON finish a commit in this process, so the stored row decides after an error")
+    void aLocalCommitErrorIsDecidedByTheStoredRow(boolean recorded) throws Exception {
+        storage(false, 1, recorded);
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+
+        MailService.ClaimResult result = mailService.claimAttachment(mail, receiver);
+
+        assertThat(result.getStatus()).isEqualTo(recorded
+                ? MailService.ClaimResult.Status.CLAIMED : MailService.ClaimResult.Status.NOT_RECORDED);
+        assertThat(countInInventory(Material.DIAMOND)).isEqualTo(recorded ? 2 : 0);
+        assertThat(mail.isClaimed()).isEqualTo(recorded);
+        verifyHandOverLogged(mail, recorded ? 1 : 0);
+        verifyItemsLogged(mail, 0);
+    }
+
+    @Test
+    @DisplayName("a local commit error whose row cannot be read either gives nothing and logs the items")
+    void aLocalCommitErrorWithoutALookupLogsTheItems() throws Exception {
+        storage(false, 1, true);
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        doAnswer(rows::getById).doThrow(new DataAccessException("disk gone"))
+                .when(dataOperator).getById(mail.getId());
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        verifyItemsLogged(mail, 1);
+    }
+
+    @Test
+    @DisplayName("an old copy of a mail that is already claimed gives nothing (UltiMail#129)")
+    void anOldCopyOfAClaimedMailGivesNothing() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        mail.setClaimed(true);
+        rows.put(mail);
+        mail.setClaimed(false);
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOTHING_TO_CLAIM);
+
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        assertThat(mail.isClaimed()).isTrue();
+        verify(dataOperator, never()).updateIf(any(MailData.class), any(WhereCondition[].class));
+    }
+
+    @Test
+    @DisplayName("a mail whose flags change on every try gives nothing, logs why, and stays claimable")
+    void aMailThatKeepsChangingGivesNothing() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        doAnswer(call -> {
+            Object read = rows.getById(call);
+            MailData changed = rows.row(mail.getId());
+            changed.setDeletedBySender(!changed.isDeletedBySender());
+            rows.put(changed);
+            return read;
+        }).when(dataOperator).getById(mail.getId());
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
+
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        assertThat(mail.isClaimed()).isFalse();
+        assertThat(rows.row(mail.getId()).isClaimed()).isFalse();
+        verify(log()).error(argThat((String line) -> line.contains("mail.log.claim_failed")
+                && line.contains("kept changing") && line.contains(mail.getId())));
+
+        doAnswer(rows::getById).when(dataOperator).getById(mail.getId());
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
+        assertThat(countInInventory(Material.DIAMOND)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a player who is no longer connected claims nothing, and the mail stays claimable")
+    void aDisconnectedPlayerClaimsNothing() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        connected = false;
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOT_RECORDED);
+
+        assertThat(mail.isClaimed()).isFalse();
+        assertThat(countInInventory(Material.DIAMOND)).isZero();
+        verify(dataOperator, never()).updateIf(any(MailData.class), any(WhereCondition[].class));
+    }
+
+    @Test
+    @DisplayName("a hand-over that fails after the claim was recorded logs the items and is not repeatable")
+    void aFailedHandOverLogsTheItems() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        fillInventory();
+        worldFails = true;
+
+        assertThatThrownBy(() -> mailService.claimAttachment(mail, receiver))
+                .isInstanceOf(IllegalStateException.class).hasMessage("world unavailable");
+
+        worldFails = false;
+        verifyItemsLogged(mail, 1);
+        verifyHandOverLogged(mail, 0);
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.NOTHING_TO_CLAIM);
     }
 
     // ==================== the pre-existing claimItems descriptor ====================
@@ -320,7 +545,7 @@ class MailServiceClaimItemsTest {
         assertThat(legacy.getReturnType()).isEqualTo(ItemStack[].class);
 
         MailData refused = mailCarrying(new ItemStack(Material.DIAMOND, 2));
-        doThrow(new DataAccessException("connection lost")).doReturn(1).when(dataOperator).updateCounted(any(MailData.class));
+        doThrow(new DataAccessException("connection lost")).doAnswer(rows::updateIf).when(dataOperator).updateIf(any(MailData.class), any(WhereCondition[].class));
         assertThat(mailService.claimItems(refused, receiver)).isEmpty();
         assertThat(countInInventory(Material.DIAMOND)).isZero();
         assertThat(refused.isClaimed()).isFalse();
