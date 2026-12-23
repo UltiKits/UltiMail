@@ -468,8 +468,9 @@ class MailServiceDeferredCommandsTest {
     private void verifyNamedInTheLog(String id, String commands) {
         verify(logger, times(1)).error(argThat((String line) -> line.contains(id) && line.contains(reader.getUniqueId().toString())
             && line.contains("did not run before UltiMail stopped")
-            && line.contains("only if it is marked as executed, deleted or gone, and no log line on any server that "
-                + "shares this database says how many of them ran. Run them only once per mail")
+            && line.contains("MySQL can finish the write late. Once the database has recovered, look for the mail "
+                + "again, and run them only if it is marked as executed, deleted by its receiver or gone, and no log "
+                + "line on any server that shares this database says how many of them ran. Run them only once per mail")
             && line.endsWith("commands=" + commands)));
     }
 

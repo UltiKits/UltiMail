@@ -969,8 +969,8 @@ public class MailService {
                 plugin.getLogger().info(status + " They run when the mail is read again.");
             } else {
                 plugin.getLogger().error(status + " Do not run them by hand yet: the player may still read the mail "
-                    + "again. Look for the mail once the database works, and run them only if it is marked as "
-                    + "executed, deleted" + NO_LINE_THAT_THEY_RAN + GSON.toJson(waiting.commands()));
+                    + "again." + LOOK_AGAIN + ", and run them only if it is marked as executed, deleted by its "
+                    + "receiver" + NO_LINE_THAT_THEY_RAN + GSON.toJson(waiting.commands()));
             }
         }
     }
