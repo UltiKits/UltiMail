@@ -32,7 +32,8 @@ What server owners will notice after updating:
 - UltiMail's settings and message overrides are in `plugins/UltiTools/pluginConfig/UltiMail/`. The migration guide of
   3.0.0 and 4.0.0 told you to back up `plugins/UltiMail/`, a folder that UltiMail does not use. If you followed it, your
   backup does not contain these files, so back up the right folder before you update. Mail is stored separately, with
-  SQLite in `plugins/UltiTools/sqliteDB/UltiMail.db`.
+  SQLite in `plugins/UltiTools/sqliteDB/UltiMail.db`. Stop the server before you copy these files: while it runs, the
+  newest mail may not be in `UltiMail.db` yet.
 
 升级后服主会看到的变化：
 
@@ -41,7 +42,8 @@ What server owners will notice after updating:
   玩家自己的邮箱中，由玩家领取。
 - UltiMail 的设置和自定义文案在 `plugins/UltiTools/pluginConfig/UltiMail/`。3.0.0 和 4.0.0 的迁移指南曾写成备份
   `plugins/UltiMail/`，而 UltiMail 并不使用这个目录。如果你照做过，备份里没有这些文件，升级前请备份正确的目录。
-  邮件另外存放，使用 SQLite 时在 `plugins/UltiTools/sqliteDB/UltiMail.db`。
+  邮件另外存放，使用 SQLite 时在 `plugins/UltiTools/sqliteDB/UltiMail.db`。请先停服再复制这些文件：服务器运行时，
+  最新的邮件可能还没有写进 `UltiMail.db`。
 
 ### Changed
 

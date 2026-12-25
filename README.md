@@ -116,7 +116,8 @@ Mail stays visible until the pass removes it. This is an asynchronous full-table
 batch; very large tables still require storage capacity planning. With JSON storage, deletions follow
 the framework's normal cache-flush durability contract.
 
-Back up mail storage before opting in: enabling applies to existing mail as well as new mail, using
+Stop the server and back up mail storage before opting in (while the server runs, a copied file can lack the
+newest mail): enabling applies to existing mail as well as new mail, using
 its original sending time. Setting `0` and reloading stops future passes from deleting mail; it does
 not recover rows already removed, and a pass already running finishes with its previous setting.
 The old `mail-expire-days` key is **still ignored** (and warned about). An old `mail-expire-days: 30`
@@ -128,7 +129,8 @@ claim pending value from expiry because such mail is never eligible for deletion
 邮件过期默认关闭。主动设置新键 `expiry.retention-days` 为 `1-365` 并执行 `/ul reload UltiMail` 后，
 后台每 1200 tick 检查一次，只永久删除自发送起达到天数、已读且没有待领取物品或待执行命令的邮件，
 收件箱和发件箱共用的记录会一起删除。未读邮件和仍有待领取附件或待执行命令的邮件始终保留。
-旧的 `mail-expire-days: 30` 仍无效，不会自动启用或迁移。启用前请备份；改回 `0` 只停止后续清理，
+旧的 `mail-expire-days: 30` 仍无效，不会自动启用或迁移。启用前请先停服再备份
+（服务器运行时复制的文件可能缺少最新的邮件）；改回 `0` 只停止后续清理，
 不能恢复已删邮件，正在运行的一轮仍按原设置完成。这里的天数从发送时间计算，每天为 24 小时。
 
 ## ⚠️ Known limitations / 已知限制
