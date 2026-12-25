@@ -147,6 +147,7 @@ class SendMailStorageOutcomeTest {
         TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
         TestHelper.injectField(service, "config", new MailConfig());
         service.init();
+        TestHelper.injectField(service, "ui", TestHelper.droppingUi());
         command = new SendMailCommand(service, MockBukkit.createMockPlugin());
         TestHelper.injectField(command, "messages", TestMessages.keysOnly());
         TestHelper.injectField(command, "scheduler", new TestScheduler());

@@ -8,15 +8,15 @@ import com.ultikits.plugins.mail.utils.TestHelper;
 import com.ultikits.ultitools.UltiTools;
 import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
+import com.ultikits.ultitools.ui.Delivery;
+import com.ultikits.ultitools.ui.UiService;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.interfaces.Query;
 
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
-import org.bukkit.World;
 import org.bukkit.Server;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
@@ -33,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.CompletableFuture;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -53,6 +54,8 @@ import static org.mockito.Mockito.*;
 class MailServiceTest {
 
     private MailService mailService;
+
+    private final UiService ui = mock(UiService.class);
 
     @Mock
     private DataOperator<MailData> mockDataOperator;
@@ -135,6 +138,7 @@ class MailServiceTest {
                 new com.ultikits.plugins.mail.utils.TestScheduler());
         injectedClock = java.time.Clock.fixed(java.time.Instant.now(), java.time.ZoneOffset.UTC);
         injectField(mailService, "clock", injectedClock);
+        injectField(mailService, "ui", ui);
     }
 
     @AfterEach
@@ -1053,6 +1057,31 @@ class MailServiceTest {
         assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
         verify(mockQueryBuilder).eq("system");
         verify(mockQueryBuilder).where("id");
+        verify(mockQueryBuilder).delete();
+    }
+
+    @Test
+    @DisplayName("a recall mail stored with the sender SYSTEM is system mail too (UltiMail#137)")
+    void recallMailOfAnEarlierVersionIsRemoved() {
+        MailData mail = createTestMail("SYSTEM", "Minecraft Server", receiverUuid.toString(), "Receiver");
+        mail.setId("recall");
+
+        assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
+        verify(mockQueryBuilder).eq("recall");
+        verify(mockQueryBuilder).delete();
+    }
+
+    @Test
+    @DisplayName("a mail from a player named SYSTEM stays until that player deletes it")
+    void mailOfAPlayerNamedSystemStays() {
+        MailData mail = createTestMail(senderUuid.toString(), "SYSTEM", receiverUuid.toString(), "Receiver");
+        mail.setId("ordinary");
+
+        assertThat(mailService.recordDeletion(mail, receiverUuid)).isTrue();
+        verify(mockQueryBuilder, never()).delete();
+        assertThat(mail.isDeletedByReceiver()).isTrue();
+
+        assertThat(mailService.recordDeletion(mail, senderUuid)).isTrue();
         verify(mockQueryBuilder).delete();
     }
 
@@ -2556,16 +2585,14 @@ class MailServiceTest {
             mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{onlySender});
             ItemStack attachment = mock(ItemStack.class);
             when(attachment.getType()).thenReturn(Material.DIAMOND);
-            World world = mock(World.class);
-            Location location = mock(Location.class);
-            when(sender.getWorld()).thenReturn(world);
-            when(sender.getLocation()).thenReturn(location);
+            when(ui.deliver(sender, List.of(attachment))).thenReturn(CompletableFuture.completedStage(
+                new Delivery(List.of(), List.of(), List.of())));
             when(senderInventory.addItem(any(ItemStack[].class)))
                 .thenReturn(new HashMap<>(Map.of(0, attachment)));
 
             assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
 
-            verify(world).dropItemNaturally(location, attachment);
+            verify(ui).deliver(sender, List.of(attachment));
         }
 
         @Test

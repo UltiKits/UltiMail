@@ -180,7 +180,7 @@ public class RecallCommand extends BaseCommandExecutor {
                 Arg.string("server", serverName), Arg.string("sender", senderName));
 
         MailData mail = new MailData();
-        mail.setSenderUuid("SYSTEM");
+        // No sender UUID: no player sent it, so the row goes as soon as the receiver deletes it (UltiMail#137).
         mail.setSenderName(serverName);
         mail.setReceiverUuid(receiverUuid);
         mail.setReceiverName(receiverName);

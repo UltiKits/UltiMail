@@ -42,6 +42,14 @@ public final class MockBukkitHelper {
         return server;
     }
 
+    /** {@link #bootstrapServer()} with a server that overrides some of its behaviour. */
+    public static <T extends ServerMock> T bootstrapServer(T custom) {
+        ensureCleanState();
+        MockBukkit.mock(custom);
+        MockBukkit.createMockPlugin();
+        return custom;
+    }
+
     /**
      * 安全地清理 MockBukkit 和 Bukkit 的单例状态
      * 在每个测试的 @BeforeEach 开始时调用

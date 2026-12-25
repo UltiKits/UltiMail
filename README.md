@@ -213,8 +213,8 @@ subject that should itself end with that word cannot be sent as written; reword 
 
 ### 收件箱 GUI
 
-- 未读邮件显示为 **绿色羊毛** ✉️
-- 已读邮件显示为 **灰色羊毛** 📭
+- 未读邮件显示为 **书与笔** ✉️
+- 已读邮件显示为 **书** 📭
 - 有附件的邮件在 Lore 中显示物品数量
 - 点击邮件可阅读并领取附件
 
@@ -291,6 +291,14 @@ List<String> commands = List.of("console:minecraft:give %player% minecraft:diamo
 mailService.sendMail(sender, "target", "标题", "内容", items, commands);
 ```
 
+接收者不在线、服务器也没有缓存其名称时，按名称发送会在当前线程查询，可能要等待网络。在主线程发送前，请先用
+`resolveReceiver` 查到 UUID。它在后台查询，然后回到主线程继续；请在回调里再扣除物品：
+
+```java
+mailService.resolveReceiver(sender, "target", receiverUuid ->
+    mailService.sendMail(sender, receiverUuid, "target", "标题", "内容", items));
+```
+
 返回 `false` 表示邮件没有存入，可以把物品退还给玩家。抛出 `DataAccessException` 表示无法确认邮件是否已存入：
 等数据库恢复后，先按服务器日志中的邮件 ID 核对，再决定是否退还或重发，否则物品可能重复。`GameMailService` 的发送方法规则相同。
 
@@ -337,7 +345,7 @@ mailService.executeMailCommands(player, mail);
 
 ```java
 public class MailData extends BaseDataEntity<String> {
-    private String senderUuid;  // Sender UUID, null, or "SYSTEM"
+    private String senderUuid;  // Sender UUID, or null for system mail
     private String receiverUuid; // Receiver UUID as text
     private String senderName;  // 发送者名称
     private String receiverName;// 接收者名称
@@ -353,8 +361,8 @@ public class MailData extends BaseDataEntity<String> {
 ```
 
 从邮件对象 `mail` 读取发送者标识、接收者 UUID 和发送时间。玩家发送的邮件使用 UUID 字符串作为
-发送者标识。系统邮件的发送者标识可以是 `null`，召回邮件则使用 `"SYSTEM"`。将发送者标识解析为
-UUID 前，请先区分这两种情况。
+发送者标识。系统邮件（包括召回邮件）的发送者标识是 `null`；4.0.0 及更早版本存入的召回邮件则是 `"SYSTEM"`。
+将发送者标识解析为 UUID 前，请先区分这两种情况。
 
 ```java
 String senderUuid = mail.getSenderUuid();
@@ -521,7 +529,7 @@ UltiMail 的文本随 jar 内置消息目录发布，按查看者语言渲染（
 
 覆盖文件放在 `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`；
 框架配置 `plugins/UltiTools/config.yml` 的 `language` / `fallback-language` 决定默认与回退语言。
-旧的 `plugins/UltiMail/lang/` 目录已删除，不再读取。
+旧的 `plugins/UltiTools/pluginConfig/UltiMail/lang/` 目录已删除，不再读取。
 
 ## 📄 开源协议
 

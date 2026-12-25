@@ -332,7 +332,7 @@ class RecallCommandTest {
 
             verify(mailDataOperator).insert(argThat(mail -> {
                 MailData m = (MailData) mail;
-                return "SYSTEM".equals(m.getSenderUuid()) &&
+                return m.getSenderUuid() == null &&
                        "uuid-123".equals(m.getReceiverUuid()) &&
                        "TestPlayer".equals(m.getReceiverName());
             }));
@@ -422,8 +422,8 @@ class RecallCommandTest {
         }
 
         @Test
-        @DisplayName("发送者UUID应该是SYSTEM")
-        void shouldUseSYSTEMasSenderUuid() throws Exception {
+        @DisplayName("召回邮件不写发送者UUID (UltiKits/UltiMail#137)")
+        void shouldStoreNoSenderUuid() throws Exception {
             @SuppressWarnings("unchecked")
             DataOperator<MailData> mailDataOperator = mock(DataOperator.class);
             when(mockPlugin.getDataOperator(MailData.class)).thenReturn(mailDataOperator);
@@ -436,7 +436,7 @@ class RecallCommandTest {
 
             verify(mailDataOperator).insert(argThat(mail -> {
                 MailData m = (MailData) mail;
-                return "SYSTEM".equals(m.getSenderUuid());
+                return m.getSenderUuid() == null;
             }));
         }
 

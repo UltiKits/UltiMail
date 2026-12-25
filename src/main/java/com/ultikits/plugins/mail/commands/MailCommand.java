@@ -371,7 +371,8 @@ public class MailCommand extends BaseCommandExecutor {
                     mailService.sendToAll(player, content, null);
                 }
             },
-            () -> messages.send(player, messages.key("mail.send.cancelled"))
+            () -> messages.send(player, messages.key("mail.send.cancelled")),
+            mailService::giveBack
         ).open();
     }
 

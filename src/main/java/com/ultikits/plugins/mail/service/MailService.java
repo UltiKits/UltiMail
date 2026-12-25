@@ -19,12 +19,16 @@ import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.ui.Delivery;
+import com.ultikits.ultitools.ui.UiService;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.conversations.Conversation;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
@@ -37,7 +41,9 @@ import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.*;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -71,6 +77,9 @@ public class MailService {
     @Autowired
     private Clock clock;
 
+    @Autowired
+    private UiService ui;
+
     private DataOperator<MailData> dataOperator;
 
     // Only the global task and Paper's synchronous tick-end event access this queue.
@@ -80,6 +89,14 @@ public class MailService {
     private final Map<String, WaitingCommands> waitingCommands = new ConcurrentHashMap<>();
 
     private record WaitingCommands(Player player, MailData mail, List<String> commands) {}
+
+    /** Sends whose receiver is being looked up, oldest first, per connection. Used on the server thread only. */
+    private final Map<Player, Deque<ReceiverLookup>> receiverLookups = new IdentityHashMap<>();
+
+    private record ReceiverLookup(String name, Consumer<UUID> next) {}
+
+    /** Sends whose sender is asked for the mail's text; they can hold an attachment. Server thread only. */
+    private final Set<Conversation> openSends = new LinkedHashSet<>();
 
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
@@ -91,6 +108,12 @@ public class MailService {
     private static final int MYSQL_TEXT_BYTES = 65_535;
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>(){}.getType();
+
+    /** The sender UUID that recall mails were stored with up to 4.0.0. Players are stored by UUID, never by name. */
+    private static final String LEGACY_SYSTEM_SENDER = "SYSTEM";
+
+    /** The slots an attachment can be claimed into: a claim asks for one empty slot per stack. */
+    private static final int CLAIM_SLOTS = 36;
 
     /** The config path of the received-mail notice, for the built-in/operator split. */
     static final String MAIL_RECEIVED_PATH = "messages.mail-received";
@@ -139,6 +162,9 @@ public class MailService {
      * Oversize input returns false before insertion. False always means the mail was not stored, so
      * callers may return any items they removed. A {@link DataAccessException} means delivery could not
      * be confirmed: callers must neither refund nor retry before checking the mail named in the server log.
+     * <p>
+     * A receiver who is neither online nor cached by the server is looked up on the calling thread, which can wait
+     * for the network. Use {@link #resolveReceiver} and the overload with a receiver UUID on the server thread.
      *
      * @param sender Sender player
      * @param receiverName Receiver name
@@ -151,6 +177,29 @@ public class MailService {
      */
     public boolean sendMail(Player sender, String receiverName, String subject, String content,
                            ItemStack[] items, List<String> commands) {
+        return send(sender, null, receiverName, subject, content, items, commands);
+    }
+
+    /**
+     * {@link #sendMail(Player, String, String, String, ItemStack[], List)} for a receiver whose UUID is known,
+     * for example from {@link #resolveReceiver}. It never looks the name up.
+     *
+     * @param sender Sender player
+     * @param receiver Receiver UUID
+     * @param receiverName Receiver name, as shown in the mail
+     * @param subject Mail subject
+     * @param content Mail content
+     * @param items Attached items (can be null)
+     * @return true if the mail is stored, false if it is not
+     * @throws DataAccessException if storage could not confirm whether the mail was stored
+     */
+    public boolean sendMail(Player sender, UUID receiver, String receiverName, String subject, String content,
+                           ItemStack[] items) {
+        return send(sender, receiver.toString(), receiverName, subject, content, items, null);
+    }
+
+    private boolean send(Player sender, String knownReceiver, String receiverName, String subject, String content,
+                         ItemStack[] items, List<String> commands) {
         // Every refusal below uses sendRawMessage rather than Messages#send: this method is called
         // from SendMailCommand.ContentPrompt.acceptInput while sender is still inside a modal
         // Bukkit conversation, and Player#sendMessage is a documented no-op in that state (only
@@ -174,7 +223,7 @@ public class MailService {
         }
 
         // Get receiver UUID (may be offline)
-        String receiverUuid = getPlayerUuid(receiverName);
+        String receiverUuid = knownReceiver != null ? knownReceiver : getPlayerUuid(receiverName);
         if (receiverUuid == null) {
             sendRaw(sender, "mail.send.player_not_found", Arg.string("player", receiverName));
             return false;
@@ -388,7 +437,7 @@ public class MailService {
             // decision point that refuses the send owns the refund -- a caller-side else was
             // dropped once already and can be dropped again (P1-1, UltiKits/UltiMail#75 review).
             if (refundable != null) {
-                ItemReturns.giveOrDrop(sender, refundable);
+                giveBack(sender, refundable);
             }
             return false;
         }
@@ -481,10 +530,129 @@ public class MailService {
                 return;
             }
             if (refund) {
-                ItemReturns.giveOrDrop(sender, returned);
+                giveBack(sender, returned);
             }
             messages.send(sender, messages.key(noticeKey), args);
         });
+    }
+
+    /**
+     * Gives items to a player: into the inventory, else on the ground. Items that reach neither, because another
+     * plugin refuses the drop or the player has left, are sent to the player as a mail (UltiKits/UltiMail#135).
+     * Call it on the server thread.
+     */
+    public void giveBack(Player player, ItemStack... items) {
+        List<ItemStack> rest = ItemReturns.addToInventory(player, items);
+        if (rest.isEmpty()) {
+            return;
+        }
+        CompletionStage<Delivery> delivery;
+        try {
+            delivery = ui.deliver(player, rest);
+        } catch (RuntimeException | LinkageError failure) {
+            plugin.getLogger().error(failure, "The framework could not deliver items to " + player.getName());
+            keepInMailbox(player, rest);
+            return;
+        }
+        delivery.thenAccept(result -> {
+            if (!result.undelivered().isEmpty()) {
+                keepInMailbox(player, result.undelivered());
+            }
+        });
+    }
+
+    /**
+     * Stores the items as mail to their owner, in halves if they are too many or too large for one mail. Drops
+     * them if no mail can be made, for example because the server is stopping and has closed the framework.
+     */
+    private void keepInMailbox(Player player, List<ItemStack> items) {
+        MailData mail = null;
+        if (items.size() <= CLAIM_SLOTS) {
+            try {
+                mail = createMailData(null, "System", player.getUniqueId().toString(), player.getName(),
+                    plain(messages.render(messages.key("mail.returned.subject"), player)),
+                    plain(messages.render(messages.key("mail.returned.content"), player)),
+                    items.toArray(new ItemStack[0]), null);
+            } catch (AttachmentPreparationFailure failure) {
+                plugin.getLogger().warn(items.size() + " returned stacks of " + player.getName()
+                    + " do not fit in one mail: " + failure.getMessage());
+            } catch (RuntimeException | LinkageError failure) {
+                plugin.getLogger().error(failure, "No mail could be made for returned items of " + player.getName());
+                dropOrLog(player, items, "none");
+                return;
+            }
+        }
+        if (mail == null) {
+            if (items.size() > 1) {
+                int half = items.size() / 2;
+                keepInMailbox(player, items.subList(0, half));
+                keepInMailbox(player, items.subList(half, items.size()));
+            } else {
+                dropOrLog(player, items, "none");
+            }
+            return;
+        }
+
+        mail.setId(UUID.randomUUID().toString());
+        try {
+            storeReturned(player, items, mail);
+        } catch (RuntimeException | Error failure) {
+            // The mail may be stored or the items may be on the ground, so neither is tried again.
+            plugin.getLogger().error(failure, "Returning items as mail " + routeOf(mail, player) + " failed. Check "
+                + "the player's mailbox and the ground before restoring any by hand: itemsBase64="
+                + encodedItems(mail));
+        }
+    }
+
+    private void storeReturned(Player player, List<ItemStack> items, MailData mail) {
+        String route = routeOf(mail, player);
+        WriteResult result = insertMail(mail, "Mail write failed for returned items, mail " + route);
+        if (result == WriteResult.UNKNOWN) {
+            logUnconfirmed(mail, "Mail " + route + " with returned items may or may not be stored; checking now.",
+                "If no result is logged below, do not restore the items yet.", "it is still missing");
+            result = lookUp(mail, route, stored -> true);
+            plugin.getLogger().error("Mail " + route + switch (result) {
+                case STORED -> " was found in storage. Do not restore its items.";
+                case NOT_STORED -> " is not in storage. The next line says where its items went.";
+                default -> " could not be confirmed. Its items are logged above.";
+            });
+        }
+        if (result == WriteResult.NOT_STORED) {
+            dropOrLog(player, items, mail.getId());
+        } else if (result != WriteResult.STORED) {
+            tellReturnFailed(player, mail.getId());
+        } else if (player.isOnline()) {
+            sendRaw(player, "mail.returned.kept", Arg.number("count", items.size()));
+        }
+    }
+
+    /** The last resort for items no mail could hold: the ground, else the server log. */
+    private void dropOrLog(Player player, List<ItemStack> items, String mailId) {
+        List<ItemStack> refused = ItemReturns.dropNow(player, items);
+        String status = "Returned items of " + player.getName() + " (" + player.getUniqueId()
+            + ") could not be stored as mail " + mailId + ". ";
+        if (refused.isEmpty()) {
+            plugin.getLogger().error(status + "They were dropped at the player's location; do not restore them.");
+            return;
+        }
+        String details;
+        try {
+            details = "itemsBase64=" + serializeItems(refused.toArray(new ItemStack[0])).replaceAll("\\s", "");
+        } catch (RuntimeException | LinkageError failure) {
+            details = "items=" + refused;
+        }
+        plugin.getLogger().error(status + "The player does not have these; restore them by hand: " + details);
+        tellReturnFailed(player, mailId);
+    }
+
+    private void tellReturnFailed(Player player, String mailId) {
+        if (player.isOnline()) {
+            sendRaw(player, "mail.returned.failed", Arg.string("mail", mailId));
+        }
+    }
+
+    private static String plain(Component text) {
+        return PlainTextComponentSerializer.plainText().serialize(text);
     }
 
     private static String attachmentFailureKey(AttachmentPreparationFailure failure) {
@@ -753,7 +921,7 @@ public class MailService {
      * longer stored is a failure too (UltiKits/UltiMail#44).
      * <p>
      * Does NOT check for inventory space - caller should check first; anything that does not fit is
-     * dropped at the player's feet by {@link ItemReturns#giveOrDrop}.
+     * handed over by {@link #giveBack}.
      * <p>
      * 先写入「已领取」记录，写入成功后才发放附件；写入失败时拒绝领取，不发放任何物品。
      *
@@ -790,12 +958,12 @@ public class MailService {
         }
 
         // Hand the attachment over through the module's one return helper rather than repeating its
-        // addItem/dropItemNaturally pair here: ItemReturns#giveOrDrop declares itself the single
+        // addItem/dropItemNaturally pair here: ItemReturns declares itself the single
         // place this module hands items back, and it also skips the null and air entries a stored
         // Base64 payload round-trips faithfully -- passing those straight to Inventory#addItem threw
         // out of this method and aborted the whole claim.
         try {
-            ItemReturns.giveOrDrop(player, items);
+            giveBack(player, items);
         } catch (RuntimeException failure) {
             // Some items may have arrived, so the claim must not become repeatable.
             plugin.getLogger().error("The claim of mail " + route + " was recorded, but handing over its items "
@@ -805,7 +973,7 @@ public class MailService {
         }
         // Tells an earlier unconfirmed claim that was retried from one whose items are still owed.
         plugin.getLogger().info("The claim of mail " + route + " was recorded and its items were handed over. "
-            + "Do not restore them.");
+            + "Do not restore them, unless a line about returned items of this player says so.");
         return ClaimResult.claimed(items);
     }
 
@@ -1211,12 +1379,17 @@ public class MailService {
     /** Whether {@code player}'s deletion would lose items: a sender's own mailbox does not show them. */
     private static boolean holdsUnclaimedItems(MailData mail, String player) {
         return mail.hasItems() && !mail.isClaimed()
-            && (mail.getSenderUuid() == null || player.equals(mail.getReceiverUuid()));
+            && (isSystemMail(mail) || player.equals(mail.getReceiverUuid()));
     }
 
     /** Whether no mailbox shows the mail any more, so that its row can go. */
     private static boolean isUnneeded(MailData mail) {
-        return (mail.getSenderUuid() == null || mail.isDeletedBySender()) && mail.isDeletedByReceiver();
+        return (isSystemMail(mail) || mail.isDeletedBySender()) && mail.isDeletedByReceiver();
+    }
+
+    /** Whether no player sent the mail, so that no sender has to delete it (UltiKits/UltiMail#137). */
+    private static boolean isSystemMail(MailData mail) {
+        return mail.getSenderUuid() == null || LEGACY_SYSTEM_SENDER.equals(mail.getSenderUuid());
     }
 
     /**
@@ -1325,6 +1498,9 @@ public class MailService {
     /**
      * Internal method for sending mail programmatically without player sender.
      * Used by GameMailService integration for cross-module mail.
+     * <p>
+     * A receiver who is neither online nor cached by the server is looked up on the calling thread, which can wait
+     * for the network.
      *
      * @param senderUuid Sender UUID (can be null for system mail)
      * @param senderName Sender name
@@ -1377,7 +1553,110 @@ public class MailService {
     }
 
     /**
-     * Get player UUID by name (handles offline players).
+     * Finds the player a mail is addressed to and continues with their UUID on the server thread. Call it there.
+     * <p>
+     * An online or cached name is handled before this method returns. Any other name can need a network request, so
+     * a worker looks it up (UltiKits/UltiMail#136). Later calls for the same sender wait for it: the sends of one
+     * player continue in the order they were made. If the name is not found, or the module stops first, the sender
+     * is told and {@code next} is not called. If the sender leaves first, it is not called either.
+     *
+     * @param sender the player who sends the mail
+     * @param name   the receiver's name
+     * @param next   continues the send; nothing may be taken from the sender before it runs
+     */
+    public void resolveReceiver(Player sender, String name, Consumer<UUID> next) {
+        ReceiverLookup lookup = new ReceiverLookup(name, next);
+        Deque<ReceiverLookup> earlier = receiverLookups.get(sender);
+        if (earlier != null) {
+            earlier.add(lookup);
+            return;
+        }
+        Player online = Bukkit.getPlayerExact(name);
+        OfflinePlayer known = online != null ? online : Bukkit.getOfflinePlayerIfCached(name);
+        if (known != null) {
+            continueSend(sender, lookup, knownUuid(known));
+            return;
+        }
+        receiverLookups.put(sender, new ArrayDeque<>(List.of(lookup)));
+        startLookup(sender, lookup);
+    }
+
+    private void startLookup(Player sender, ReceiverLookup lookup) {
+        messages.send(sender, messages.key("mail.send.looking_up"), Arg.string("player", lookup.name()));
+        scheduler.async().run(() -> {
+            Runnable answer;
+            try {
+                String uuid = getPlayerUuid(lookup.name());
+                answer = () -> continueSend(sender, lookup, uuid);
+            } catch (RuntimeException failure) {
+                plugin.getLogger().error(failure, "Looking up the player " + lookup.name() + " failed");
+                answer = () -> messages.send(sender, messages.key("mail.send.lookup_failed"),
+                    Arg.string("player", lookup.name()));
+            }
+            Runnable next = answer;
+            try {
+                scheduler.global().run(() -> finishLookup(sender, lookup, next));
+            } catch (RejectedExecutionException stopped) {
+                // The module stopped, and cancelReceiverLookups has told the sender.
+                return;
+            }
+        });
+    }
+
+    private void finishLookup(Player sender, ReceiverLookup lookup, Runnable answer) {
+        Deque<ReceiverLookup> waiting = receiverLookups.get(sender);
+        if (waiting == null || waiting.peek() != lookup) {
+            return;
+        }
+        if (Bukkit.getPlayer(sender.getUniqueId()) != sender) {
+            receiverLookups.remove(sender);
+            return;
+        }
+        waiting.remove();
+        try {
+            answer.run();
+        } finally {
+            if (waiting.isEmpty()) {
+                receiverLookups.remove(sender);
+            } else {
+                startLookup(sender, waiting.peek());
+            }
+        }
+    }
+
+    private void continueSend(Player sender, ReceiverLookup lookup, String uuid) {
+        if (uuid == null) {
+            messages.send(sender, messages.key("mail.send.player_not_found"), Arg.string("player", lookup.name()));
+        } else {
+            lookup.next().accept(UUID.fromString(uuid));
+        }
+    }
+
+    /** Ends every send that waits for its receiver, and tells its sender. The module calls this when it stops. */
+    public void cancelReceiverLookups() {
+        Map<Player, Deque<ReceiverLookup>> cancelled = new IdentityHashMap<>(receiverLookups);
+        receiverLookups.clear();
+        cancelled.forEach((sender, waiting) ->
+            waiting.forEach(lookup -> messages.send(sender, messages.key("mail.send.cancelled"))));
+    }
+
+    /** Begins a send that asks for the mail's text, so that {@link #cancelOpenSends()} can end it. */
+    public void beginSend(Conversation send) {
+        openSends.add(send);
+        send.addConversationAbandonedListener(ended -> openSends.remove(send));
+        send.begin();
+    }
+
+    /**
+     * Ends every send that still waits for its text, which returns its attachment. The module calls this when it
+     * stops: a server stop disconnects the players only after the framework and the storage are closed.
+     */
+    public void cancelOpenSends() {
+        List.copyOf(openSends).forEach(Conversation::abandon);
+    }
+
+    /**
+     * Get player UUID by name (handles offline players). For a name that is not cached this can wait for the network.
      */
     private String getPlayerUuid(String name) {
         // Check online first
@@ -1389,11 +1668,11 @@ public class MailService {
         // Check offline
         @SuppressWarnings("deprecation")
         OfflinePlayer offline = Bukkit.getOfflinePlayer(name);
-        if (offline.hasPlayedBefore() || offline.isOnline()) {
-            return offline.getUniqueId().toString();
-        }
+        return knownUuid(offline);
+    }
 
-        return null;
+    private static String knownUuid(OfflinePlayer player) {
+        return player.hasPlayedBefore() || player.isOnline() ? player.getUniqueId().toString() : null;
     }
 
     /**

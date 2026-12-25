@@ -1,6 +1,7 @@
 package com.ultikits.plugins.mail.gui;
 
 import com.ultikits.plugins.mail.UltiMail;
+import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.testkit.UltiToolsTest;
@@ -43,6 +44,9 @@ class AttachmentSelectorQuitTest {
     @Autowired
     private Messages messages;
 
+    @Autowired
+    private MailService service;
+
     @Test
     @DisplayName("items are back in the inventory while the quit event is still dispatching")
     void quitReturnsItemsInsideTheQuitEvent(ServerMock server) {
@@ -50,7 +54,7 @@ class AttachmentSelectorQuitTest {
         PlayerMock player = server.addPlayer("quitting-sender");
 
         AttachmentSelectorPage page = new AttachmentSelectorPage(ui, scheduler, messages,
-                player, 27, items -> { }, () -> { });
+                player, 27, items -> { }, () -> { }, service::giveBack);
         page.open();
         time.advanceTicks(1);
 
