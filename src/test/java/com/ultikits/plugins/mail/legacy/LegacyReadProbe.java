@@ -91,7 +91,43 @@ public final class LegacyReadProbe extends JavaPlugin implements CommandExecutor
         } catch (ReflectiveOperationException failure) {
             getLogger().log(java.util.logging.Level.SEVERE, "LEGACY_MAIL_QUEUE_THREW", failure);
         }
+        startBroadcast();
         Bukkit.shutdown();
+    }
+
+    /** Sends an item to every known player; the test made these writes too slow to finish before the stop. */
+    private void startBroadcast() {
+        try {
+            java.io.File data = new java.io.File(Bukkit.getWorlds().getFirst().getWorldFolder(), "players/data");
+            for (java.io.File parent = Bukkit.getWorlds().getFirst().getWorldFolder(); !data.isDirectory();
+                    parent = parent.getParentFile()) {
+                data = new java.io.File(Objects.requireNonNull(parent, "no player data folder"), "players/data");
+            }
+            for (int player = 0; player < 1000; player++) {
+                try (var file = new java.util.zip.GZIPOutputStream(new java.io.FileOutputStream(
+                        new java.io.File(data, UUID.randomUUID() + ".dat")))) {
+                    file.write(new byte[]{10, 0, 0, 0}); // An empty compound: a known player without data.
+                }
+            }
+            Object retired = Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{io.papermc.paper.threadedregions.scheduler.EntityScheduler.class},
+                    (proxy, method, arguments) -> null);
+            Player admin = (Player) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Player.class},
+                    (proxy, method, arguments) -> switch (method.getName()) {
+                        case "getName" -> "BroadcastAdmin";
+                        case "getUniqueId" -> UUID.nameUUIDFromBytes("BroadcastAdmin".getBytes());
+                        case "locale" -> java.util.Locale.US;
+                        case "pointers" -> net.kyori.adventure.pointer.Pointers.empty();
+                        case "getScheduler" -> retired;
+                        default -> throw new UnsupportedOperationException(method.toString());
+                    });
+            Object service = mailService();
+            Object taken = service.getClass().getMethod("trySendToAll", Player.class, String.class, ItemStack[].class)
+                    .invoke(service, admin, "Slow", new ItemStack[]{new ItemStack(Material.DIAMOND, 5)});
+            getLogger().info("BROADCAST_STARTED taken=" + taken);
+        } catch (ReflectiveOperationException | java.io.IOException | RuntimeException failure) {
+            getLogger().log(java.util.logging.Level.SEVERE, "BROADCAST_THREW", failure);
+        }
     }
 
     private Object mailService() throws ReflectiveOperationException {

@@ -164,14 +164,23 @@ whether items were handed over or commands ran, check the server logs before you
 （UltiKits/UltiMail#130）。
 
 **A stop can take longer when MySQL accepts connections but does not answer writes.** For each mail whose attached
-commands were about to run when the server stops, UltiMail waits for one write: up to about 60 seconds with the
-default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
+commands were about to run when the server stops, and for each broadcast that is still storing its mails, UltiMail
+waits for one write: up to about 60 seconds with the default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
 it is about 30 seconds. The driver uses TLS when MySQL offers it. Usually this is no mail or one
 (UltiKits/UltiMail#131).
 
-**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，UltiMail 就要等待一次写入。`mysql.socketTimeout`
+**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，或一次仍在存入邮件的群发，UltiMail 就要等待一次写入。`mysql.socketTimeout`
 默认为 30 秒，而关闭 TLS 连接可能再等同样长的时间，因此最长约 60 秒；不使用 TLS 时约 30 秒。只要 MySQL 支持，驱动就会使用 TLS。
 通常没有或只有一封（UltiKits/UltiMail#131）。
+
+**A broadcast does not continue after a restart.** If the server stops while `/mail sendall` is still storing its
+mails, the mails that are stored stay valid and the others are not sent. The server log then has a WARNING that starts
+with `The broadcast of <player>`: it says how many mails are stored and lists the UUIDs of the players who did not
+get one. Attached items are not returned, because the stored mails hold them (UltiKits/UltiMail#143).
+
+**群发不会在重启后继续。** `/mail sendall` 仍在存入邮件时服务器停止，已存入的邮件有效，其余的不会发送。服务器日志会有一条以
+`The broadcast of <玩家>` 开头的 WARNING，写明已存入多少封，并列出没有收到邮件的玩家 UUID。附带的物品不会退还，因为它们
+在已存入的邮件中（UltiKits/UltiMail#143）。
 
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
