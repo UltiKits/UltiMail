@@ -41,13 +41,15 @@ sections that is newer than your version, in this order:
 ### Fixed
 
 - The items of `/mail sendall <content> items` are no longer lost when the server stops before the first mail is
-  stored, or right after storage rejected it: they are either in a stored mail or back with the sender
-  (UltiKits/UltiMail#143).
+  stored, or right after storage rejected it: they are either in a stored mail or back with the sender.
+  If storage cannot confirm whether the first mail was stored, the items are still not returned; the server log
+  contains them (UltiKits/UltiMail#143).
 - When the server stops or storage fails while a broadcast is still being stored, the server log now says how many
   mails are stored and lists the UUIDs of the players who did not get one. The rest is not sent
   after a restart (UltiKits/UltiMail#143).
 - 服务器在第一封邮件存入之前，或存储刚拒绝它之后停止时，`/mail sendall <内容> items` 的物品不再丢失：物品要么在已存入的
-  邮件中，要么已退还给发送者（UltiKits/UltiMail#143）。
+  邮件中，要么已退还给发送者。如果存储无法确认第一封邮件是否已存入，物品仍不会退还，而是记录在服务器日志中
+  （UltiKits/UltiMail#143）。
 - 群发尚未全部存入时服务器停止或存储失败，服务器日志现在会写明已存入多少封，并列出没有收到邮件的玩家 UUID。
   重启后不会继续发送其余邮件（UltiKits/UltiMail#143）。
 

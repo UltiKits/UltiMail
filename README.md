@@ -167,11 +167,13 @@ whether items were handed over or commands ran, check the server logs before you
 commands were about to run when the server stops, and for each broadcast that is still storing its mails, UltiMail
 waits for one write: up to about 60 seconds with the default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
 it is about 30 seconds. The driver uses TLS when MySQL offers it. Usually this is no mail or one
-(UltiKits/UltiMail#131).
+(UltiKits/UltiMail#131). A running server can pause in the same way, for example while it stores a `/sendmail` mail
+or the first mail of `/mail sendall <content> items` (UltiKits/UltiMail#143).
 
 **MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，或一次仍在存入邮件的群发，UltiMail 就要等待一次写入。`mysql.socketTimeout`
 默认为 30 秒，而关闭 TLS 连接可能再等同样长的时间，因此最长约 60 秒；不使用 TLS 时约 30 秒。只要 MySQL 支持，驱动就会使用 TLS。
-通常没有或只有一封（UltiKits/UltiMail#131）。
+通常没有或只有一封（UltiKits/UltiMail#131）。服务器运行期间也可能这样停顿，例如存入 `/sendmail` 的邮件
+或 `/mail sendall <内容> items` 的第一封邮件时（UltiKits/UltiMail#143）。
 
 **A broadcast does not continue after a restart.** If the server stops while `/mail sendall` is still storing its
 mails, the mails that are stored stay valid and the others are not sent. The server log then has a WARNING that starts
