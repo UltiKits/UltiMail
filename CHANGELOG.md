@@ -5,6 +5,39 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed
+
+- `/sendmail` now looks the receiver up before it asks for the mail's text, so an unknown player is refused at
+  once and an attachment is taken only after the receiver is found (#136).
+- For plugins that use `MailService`: `resolveReceiver` finds a receiver without blocking the server, and a new
+  `sendMail` overload takes the receiver's UUID. Sending by name still looks an uncached name up on the calling
+  thread (#136).
+- Recall mail is now stored without a sender UUID, like other system mail, instead of with `SYSTEM` (#137).
+- `/sendmail` 现在先查找接收者，再询问邮件内容：找不到的玩家会立即提示，找到接收者之后才取走附件（#136）。
+- 对使用 `MailService` 的插件：`resolveReceiver` 可以查找接收者而不阻塞服务器，新的 `sendMail` 重载接受接收者
+  UUID。按名称发送时，未缓存的名称仍在当前线程查询（#136）。
+- 召回邮件现在与其他系统邮件一样不存发送者 UUID，不再存为 `SYSTEM`（#137）。
+
+### Fixed
+
+- Items that do not fit in a full inventory are no longer lost when another plugin cancels the drop. They are
+  kept as a mail in the player's own mailbox, and the player is told (#135).
+- The server no longer freezes while `/sendmail` looks up a player whose name is not cached (#136).
+- Deleting a recall mail now removes it from storage, including recall mail stored by earlier versions. Recall
+  mail that a player deleted before this update stays in storage and is not shown (#137).
+- The migration guide, the README and this change log now name the folder that UltiMail uses,
+  `plugins/UltiTools/pluginConfig/UltiMail/` (#138).
+- The README now describes the inbox icons as they are: a book and quill for unread mail, a book for read mail
+  (#139).
+- 背包已满时放不下的物品，如果掉落被其他插件取消，不再丢失，而是作为邮件保存在玩家自己的邮箱中，并提示玩家（#135）。
+- `/sendmail` 查询未缓存的玩家名时，服务器不再卡住（#136）。
+- 删除召回邮件现在会从存储中移除该邮件，包括旧版本存入的召回邮件。更新前已被玩家删除的召回邮件仍留在存储中，但不会
+  显示（#137）。
+- 迁移指南、README 和本更新日志现在写明 UltiMail 实际使用的目录 `plugins/UltiTools/pluginConfig/UltiMail/`（#138）。
+- README 中的收件箱图标说明已改正：未读邮件是书与笔，已读邮件是书（#139）。
+
 ## [4.0.0] - 2026-12-24
 
 ### Upgrade notes
@@ -144,7 +177,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   All player-facing text now goes through the framework's message catalogues: text is MiniMessage
   with named arguments, shipped in `messages/en.yml` / `messages/zh.yml` inside the jar, and
   overridable in `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`. The old
-  `plugins/UltiMail/lang/` folder and its `language` handling are gone; text settings that were
+  `plugins/UltiTools/pluginConfig/UltiMail/lang/` folder and its `language` handling are gone; text settings that were
   never edited follow the catalogue in each viewer's language, while operator-edited values
   (`&`-codes, `{SERVER}`/`{SENDER}`/`{PLAYER}`) still win verbatim. Mailbox and sentbox GUIs and the
   attachment selector are framework declarative pages; scheduling goes through the framework
@@ -153,7 +186,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - UltiMail 3.0.0 运行在 UltiTools-API 7.1（`api-version: 710`）、Paper 26.3 与 Java 25 上。
   所有面向玩家的文本改由框架的消息目录渲染：MiniMessage + 具名参数，目录随 jar 内
   `messages/en.yml` / `messages/zh.yml` 发布，可在 `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml`
-  覆盖。旧的 `plugins/UltiMail/lang/` 目录及其语言处理已删除；未编辑过的文本设置按查看者语言自动跟随目录，
+  覆盖。旧的 `plugins/UltiTools/pluginConfig/UltiMail/lang/` 目录及其语言处理已删除；未编辑过的文本设置按查看者语言自动跟随目录，
   编辑过的设置（`&` 颜色码与 `{SERVER}`/`{SENDER}`/`{PLAYER}`）仍然原样生效。收件箱/发件箱/附件选择 GUI
   改用框架声明式页面；任务调度改用框架调度器；启动检查只要求 UltiTools >= 7.1（Minecraft 版本下限由
   `plugin.yml` 的 `api-version` 承担）。完整键映射见 `docs/migration-6x-to-7x.md`。

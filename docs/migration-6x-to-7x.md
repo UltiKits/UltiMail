@@ -1,6 +1,6 @@
 # Migrating UltiMail text from 6.x to 7.x
 
-Back up the server and its `plugins/UltiMail/` files before upgrading. Mail storage, mailbox data and
+Back up the server and its `plugins/UltiTools/pluginConfig/UltiMail/` files before upgrading. Mail storage, mailbox data and
 attachment serialisation are unchanged; this is a TEXT-migration note only.
 
 ## Recall changes in 4.0.0
@@ -17,7 +17,7 @@ only in-game mail to offline players. The summary omits the email count. UltiMai
 
 ## Migrating to the current build
 
-- The old `plugins/UltiMail/lang/en.yml` / `zh.yml` overrides are **no longer read**. The framework
+- The old `plugins/UltiTools/pluginConfig/UltiMail/lang/en.yml` / `zh.yml` overrides are **no longer read**. The framework
   now loads this module's message catalogues from
   `plugins/UltiTools/pluginConfig/UltiMail/messages/<locale>.yml` (create it, copy the shipped
   catalogue from inside the jar as a starting point, then edit).
