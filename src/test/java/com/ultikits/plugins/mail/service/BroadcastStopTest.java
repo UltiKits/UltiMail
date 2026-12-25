@@ -38,11 +38,13 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -282,6 +284,25 @@ class BroadcastStopTest {
         assertThat(real.getAll()).isEmpty();
         verify(log).warn(argThat((String line) -> line.contains("ended early: 0 of " + known().size() + " mails")
             && !line.contains("items")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("sendToAll leaves the caller's items alone when nothing can be sent")
+    void refusedSendToAllReturnsNothing(boolean tooManyItems) throws Exception {
+        TestHelper.injectField(service, "dataOperator", failingInserts(0));
+        ItemStack[] items = tooManyItems
+            ? Stream.generate(() -> new ItemStack(Material.DIAMOND, 5)).limit(28).toArray(ItemStack[]::new) : diamonds();
+
+        service.sendToAll(sender, "Gifts", items);
+        async.get(0).run();
+        ticks.forEach(Runnable::run);
+        plugin.unregisterSelf();
+
+        assertThat(mailedTo()).isEmpty();
+        assertThat(held()).isZero();
+        assertThat(told()).singleElement().asString().contains(tooManyItems ? "oo many" : "storage failed");
+        verify(log, tooManyItems ? never() : times(1)).warn(anyString());
     }
 
     @FunctionalInterface
