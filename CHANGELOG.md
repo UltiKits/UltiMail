@@ -5,42 +5,82 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased]
+## [4.0.1] - 2026-12-25
+
+Requires UltiTools-API 7.8.0 or later. When updating from 4.0.0, replace the JAR and restart the server; settings and
+stored mail do not change. When updating from a version before 4.0.0, first read each of these changelog
+sections that is newer than your version, in this order:
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#400---2026-12-24)
+
+需要 UltiTools-API 7.8.0 或更高版本。从 4.0.0 升级时，更换 JAR 并重启服务器即可，设置和已存的邮件不变。从 4.0.0 以前的版本升级时，请先按顺序阅读下列更新日志中比你当前版本新的各节：
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.1/CHANGELOG.md#400---2026-12-24)
+
+What server owners will notice after updating:
+
+- `/sendmail` finds the receiver first. Only then does it ask for the text and take the attachment. An unknown player
+  name is refused at once.
+- Items that UltiMail hands back but that do not fit in the player's inventory are still dropped at their feet. If they
+  cannot be dropped, they are now kept in the player's own mailbox as a mail named `Returned items`, to be claimed there.
+- UltiMail's settings and message overrides are in `plugins/UltiTools/pluginConfig/UltiMail/`. The migration guide of
+  3.0.0 and 4.0.0 told you to back up `plugins/UltiMail/`, a folder that UltiMail does not use. If you followed it, your
+  backup does not contain these files, so back up the right folder before you update. Mail is stored separately, with
+  SQLite in `plugins/UltiTools/sqliteDB/UltiMail.db`. Stop the server before you copy these files: while it runs, the
+  newest mail may not be in `UltiMail.db` yet.
+
+升级后服主会看到的变化：
+
+- `/sendmail` 先查找接收者，找到之后才询问邮件内容、取走附件；找不到的玩家名会立即提示。
+- UltiMail 退还给玩家的物品，背包放不下时仍掉落在玩家脚下；无法掉落时，现在会作为一封名为「退还的物品」的邮件保存在
+  玩家自己的邮箱中，由玩家领取。
+- UltiMail 的设置和自定义文案在 `plugins/UltiTools/pluginConfig/UltiMail/`。3.0.0 和 4.0.0 的迁移指南曾写成备份
+  `plugins/UltiMail/`，而 UltiMail 并不使用这个目录。如果你照做过，备份里没有这些文件，升级前请备份正确的目录。
+  邮件另外存放，使用 SQLite 时在 `plugins/UltiTools/sqliteDB/UltiMail.db`。请先停服再复制这些文件：服务器运行时，
+  最新的邮件可能还没有写进 `UltiMail.db`。
 
 ### Changed
 
 - `/sendmail` now looks the receiver up before it asks for the mail's text, so an unknown player is refused at
   once and an attachment is taken only after the receiver is found. A short message appears if
-  that takes time (#136).
+  that takes time. A sender without `ultimail.admin.multiattach` attaches the item in their main hand: it stays there
+  until the receiver is found, and if it changes meanwhile, the mail is not sent (UltiKits/UltiMail#136).
 - For plugins that use `MailService`: `resolveReceiver` finds a receiver without blocking the server, and a new
   `sendMail` overload takes the receiver's UUID. Sending by name still looks an uncached name up on the calling
-  thread (#136).
-- Recall mail is now stored without a sender UUID, like other system mail, instead of with `SYSTEM` (#137).
+  thread (UltiKits/UltiMail#136).
+- Recall mail is now stored without a sender UUID, like other system mail, instead of with `SYSTEM` (UltiKits/UltiMail#137).
 - `/sendmail` 现在先查找接收者，再询问邮件内容：找不到的玩家会立即提示，找到接收者之后才取走附件；需要时间时会
-  显示提示（#136）。
+  显示提示。没有 `ultimail.admin.multiattach` 权限的发送者附加的是主手物品：找到接收者之前物品留在主手中，
+  如果期间主手物品变了，邮件不会发送（UltiKits/UltiMail#136）。
 - 对使用 `MailService` 的插件：`resolveReceiver` 可以查找接收者而不阻塞服务器，新的 `sendMail` 重载接受接收者
-  UUID。按名称发送时，未缓存的名称仍在当前线程查询（#136）。
-- 召回邮件现在与其他系统邮件一样不存发送者 UUID，不再存为 `SYSTEM`（#137）。
+  UUID。按名称发送时，未缓存的名称仍在当前线程查询（UltiKits/UltiMail#136）。
+- 召回邮件现在与其他系统邮件一样不存发送者 UUID，不再存为 `SYSTEM`（UltiKits/UltiMail#137）。
 
 ### Fixed
 
 - Items that do not fit in a full inventory are no longer lost when another plugin cancels the drop. They are
   kept as a mail in the player's own mailbox, and the player is told. If a player leaves, or
-  the server stops while they type a mail, an attachment that does not fit is kept the same way (#135).
-- The server no longer freezes while `/sendmail` looks up a player whose name is not cached (#136).
+  the server stops while they type a mail, an attachment that does not fit is kept the same way (UltiKits/UltiMail#135).
+- The server no longer freezes while `/sendmail` looks up a player whose name is not cached (UltiKits/UltiMail#136).
 - Deleting a recall mail now removes it from storage, including recall mail stored by earlier versions. Recall
-  mail that a player deleted before this update stays in storage and is not shown (#137).
-- The migration guide, the README and this change log now name the folder that UltiMail uses,
-  `plugins/UltiTools/pluginConfig/UltiMail/` (#138).
+  mail that a player deleted before this update stays in storage and is not shown (UltiKits/UltiMail#137).
+- The migration guide, the README and the change log now name the folder that UltiMail uses,
+  `plugins/UltiTools/pluginConfig/UltiMail/` (UltiKits/UltiMail#138).
 - The README now describes the inbox icons as they are: a book and quill for unread mail, a book for read mail
-  (#139).
+  (UltiKits/UltiMail#139).
 - 背包已满时放不下的物品，如果掉落被其他插件取消，不再丢失，而是作为邮件保存在玩家自己的邮箱中，并提示玩家。
-  玩家离开，或在输入邮件内容时服务器停止，放不下的附件也会这样保存（#135）。
-- `/sendmail` 查询未缓存的玩家名时，服务器不再卡住（#136）。
+  玩家离开，或在输入邮件内容时服务器停止，放不下的附件也会这样保存（UltiKits/UltiMail#135）。
+- `/sendmail` 查询未缓存的玩家名时，服务器不再卡住（UltiKits/UltiMail#136）。
 - 删除召回邮件现在会从存储中移除该邮件，包括旧版本存入的召回邮件。更新前已被玩家删除的召回邮件仍留在存储中，但不会
-  显示（#137）。
-- 迁移指南、README 和本更新日志现在写明 UltiMail 实际使用的目录 `plugins/UltiTools/pluginConfig/UltiMail/`（#138）。
-- README 中的收件箱图标说明已改正：未读邮件是书与笔，已读邮件是书（#139）。
+  显示（UltiKits/UltiMail#137）。
+- 迁移指南、README 和更新日志现在写明 UltiMail 实际使用的目录 `plugins/UltiTools/pluginConfig/UltiMail/`（UltiKits/UltiMail#138）。
+- README 中的收件箱图标说明已改正：未读邮件是书与笔，已读邮件是书（UltiKits/UltiMail#139）。
 
 ## [4.0.0] - 2026-12-24
 

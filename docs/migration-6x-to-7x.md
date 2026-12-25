@@ -1,6 +1,7 @@
 # Migrating UltiMail text from 6.x to 7.x
 
-Back up the server and its `plugins/UltiTools/pluginConfig/UltiMail/` files before upgrading. Mail storage, mailbox data and
+Stop the server, then back it up, including its `plugins/UltiTools/pluginConfig/UltiMail/` files, before upgrading.
+A file copied while the server runs can lack the newest mail. Mail storage, mailbox data and
 attachment serialisation are unchanged; this is a TEXT-migration note only.
 
 ## Recall changes in 4.0.0

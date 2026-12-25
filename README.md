@@ -116,7 +116,8 @@ Mail stays visible until the pass removes it. This is an asynchronous full-table
 batch; very large tables still require storage capacity planning. With JSON storage, deletions follow
 the framework's normal cache-flush durability contract.
 
-Back up mail storage before opting in: enabling applies to existing mail as well as new mail, using
+Stop the server and back up mail storage before opting in (while the server runs, a copied file can lack the
+newest mail): enabling applies to existing mail as well as new mail, using
 its original sending time. Setting `0` and reloading stops future passes from deleting mail; it does
 not recover rows already removed, and a pass already running finishes with its previous setting.
 The old `mail-expire-days` key is **still ignored** (and warned about). An old `mail-expire-days: 30`
@@ -128,7 +129,8 @@ claim pending value from expiry because such mail is never eligible for deletion
 邮件过期默认关闭。主动设置新键 `expiry.retention-days` 为 `1-365` 并执行 `/ul reload UltiMail` 后，
 后台每 1200 tick 检查一次，只永久删除自发送起达到天数、已读且没有待领取物品或待执行命令的邮件，
 收件箱和发件箱共用的记录会一起删除。未读邮件和仍有待领取附件或待执行命令的邮件始终保留。
-旧的 `mail-expire-days: 30` 仍无效，不会自动启用或迁移。启用前请备份；改回 `0` 只停止后续清理，
+旧的 `mail-expire-days: 30` 仍无效，不会自动启用或迁移。启用前请先停服再备份
+（服务器运行时复制的文件可能缺少最新的邮件）；改回 `0` 只停止后续清理，
 不能恢复已删邮件，正在运行的一轮仍按原设置完成。这里的天数从发送时间计算，每天为 24 小时。
 
 ## ⚠️ Known limitations / 已知限制
@@ -452,6 +454,19 @@ behaviour behind unchanged signatures are outside such an audit.
 UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模块引用的 19 个 UltiTools 类在 6.3.0 中都存在；
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
+
+**4.0.1 reference audit.** The audited JAR (`UltiMail-4.0.1.jar` from a clean build of commit `8af4b21`) has
+SHA-256 `ac4c13dc4f136c37262eef927b148f64c270883cf5dc2a114c2e7e49181f023b`. The released JAR is rebuilt from the
+merge commit, so its hash differs. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
+(SHA-256 `7589ec18f6de94c1d190ee14e3b7bad18e0e4d9d160dd4a21e81fa921c9bbe8c`) in the same way as 4.0.0: 71 classes and
+96 members (3 field, 59 method and 34 interface-method references) of `com.ultikits.ultitools`. Unresolved symbols:
+**0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 80 unresolved symbols. Reflection and
+behaviour behind unchanged signatures are outside such an audit.
+
+**4.0.1 引用核查。** 核查对象 JAR（提交 `8af4b21` 的 clean build 产出的 `UltiMail-4.0.1.jar`）的 SHA-256 见上；发布的 JAR 由合并提交
+重新构建，因此哈希不同。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），核查方法与 4.0.0 相同：
+`com.ultikits.ultitools` 的 71 个类和 96 个成员（字段 3、方法 59、接口方法 34）。未解析符号：**0**。作为对照，同一 JAR 对照
+UltiTools-API 6.4.0 会报 80 个未解析符号。反射以及签名不变的行为变化不在这类核查范围内。
 
 **4.0.0 reference audit.** The audited JAR (`UltiMail-4.0.0.jar` from a clean build of commit `c810bca`) has
 SHA-256 `b392a35e8f97165a30b45a9643b46a342f4469d9cef5a0db5b108f7ef1494253`. The released JAR is rebuilt from the
