@@ -123,11 +123,16 @@ class UltiMailLanguageCatalogueTest {
                     "mail.log.expiry_scan_failed", "mail.log.expiry_delete_failed"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "noticeKey",
-                    "MailService#scheduleBroadcastFailure tells the sender why a broadcast stopped: the "
-                            + "storage refusals plus the attachment-preparation keys routed through "
-                            + "attachmentFailureKey",
+                    "MailService#tell tells the sender how a broadcast goes on or why it stopped: progress, "
+                            + "the result, the storage refusals plus the attachment-preparation keys routed "
+                            + "through attachmentFailureKey",
+                    "mail.sendall.progress", "mail.sendall.sent",
                     "mail.sendall.storage_unknown", "mail.sendall.storage_partial",
                     "mail.sendall.storage_failed", "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large"),
+            new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
+                    "attachmentFailureKey(failure)",
+                    "MailService#trySendToAll tells the sender why the items were given back",
+                    "mail.send.items_too_many", "mail.send.attachment_failed", "mail.send.attachments_too_large"),
             new DynamicSite("src/main/java/com/ultikits/plugins/mail/service/MailService.java",
                     "BuiltInTexts.catalogueKey(MAIL_RECEIVED_PATH)",
                     "a receiver notified of new mail gets the catalogue entry for the received notice",

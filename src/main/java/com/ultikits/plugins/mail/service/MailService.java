@@ -616,9 +616,9 @@ public class MailService {
     }
 
     /** Sends a message on the player's next tick. After the module has stopped there is none, and none is sent. */
-    private void tell(Player player, String key, Arg... args) {
+    private void tell(Player player, String noticeKey, Arg... args) {
         try {
-            scheduler.entity(player).run(() -> messages.send(player, messages.key(key), args));
+            scheduler.entity(player).run(() -> messages.send(player, messages.key(noticeKey), args));
         } catch (RejectedExecutionException | IllegalPluginAccessException stopped) {
             // The stop must not end the worker before the broadcast is settled.
         }
