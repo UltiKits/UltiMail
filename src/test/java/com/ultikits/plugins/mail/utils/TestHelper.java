@@ -1,13 +1,24 @@
 package com.ultikits.plugins.mail.utils;
 
 import com.ultikits.plugins.mail.config.MailConfig;
+import com.ultikits.plugins.mail.service.MailService;
+import com.ultikits.plugins.mail.util.ItemReturns;
 import com.ultikits.ultitools.UltiTools;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
+import com.ultikits.ultitools.ui.Delivery;
+import com.ultikits.ultitools.ui.UiService;
+
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 import java.lang.reflect.Field;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
@@ -111,6 +122,35 @@ public final class TestHelper {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * A UI service that drops whatever it is asked to deliver where the player is, as the framework does for a
+     * player with a full inventory, and reports refused drops as undelivered.
+     */
+    public static UiService droppingUi() {
+        UiService ui = mock(UiService.class);
+        lenient().when(ui.deliver(any(), any())).thenAnswer(call -> {
+            Player player = call.getArgument(0);
+            List<ItemStack> items = call.getArgument(1);
+            List<ItemStack> refused = ItemReturns.dropNow(player, items);
+            List<ItemStack> dropped = items.stream().filter(item -> !refused.contains(item)).toList();
+            return CompletableFuture.completedStage(new Delivery(List.of(), dropped, refused));
+        });
+        return ui;
+    }
+
+    /** Makes a mocked service find every receiver at once and give items back to the player for real. */
+    public static void answerSends(MailService service) {
+        UiService ui = droppingUi();
+        lenient().doAnswer(call -> {
+            call.<Consumer<UUID>>getArgument(2).accept(UUID.randomUUID());
+            return null;
+        }).when(service).resolveReceiver(any(), any(), any());
+        lenient().doAnswer(call -> {
+            ItemReturns.give(ui, call.getArgument(0), lost -> { }, (ItemStack[]) call.getRawArguments()[1]);
+            return null;
+        }).when(service).giveBack(any(), any(ItemStack[].class));
     }
 
     /**

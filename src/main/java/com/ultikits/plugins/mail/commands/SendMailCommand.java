@@ -20,6 +20,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
 import java.util.Arrays;
+import java.util.UUID;
 
 /**
  * Send mail command executor.
@@ -109,56 +110,64 @@ public class SendMailCommand extends BaseCommandExecutor {
         // Exactly the same conversation as the attachment path, carrying no attachment. Building
         // it here a second time was how the two paths came to differ (UltiKits/UltiMail#27:
         // only one of the two ever returned items).
-        startContentConversation(sender, receiver, subject, null);
+        mailService.resolveReceiver(sender, receiver,
+            receiverUuid -> startContentConversation(sender, receiverUuid, receiver, subject, null));
     }
 
     /** A mail with attachments; reached through {@link #sendMailFreeText}. */
     public void sendMailWithItems(Player sender, String receiver, String subject) {
         // Check if admin has multi-attach permission
         if (sender.hasPermission(ADMIN_PERMISSION)) {
-            // Open multi-attachment GUI for admins
-            messages.send(sender, messages.key("mail.gui.selector.hint"));
+            mailService.resolveReceiver(sender, receiver,
+                receiverUuid -> openAttachmentSelector(sender, receiverUuid, receiver, subject));
+            return;
+        }
 
-            // The configured limit, which the send is checked against, so the selector's own
-            // confirm-time cap refuses exactly what the send would (UltiKits/UltiMail#32).
-            int maxItems = mailService.getConfig().getMaxItems();
-            AttachmentSelectorPage gui = new AttachmentSelectorPage(ui, scheduler, messages,
-                sender, maxItems,
-                items -> {
-                    // Filter out null items
-                    if (items == null) {
-                        startContentConversation(sender, receiver, subject, null);
-                        return;
-                    }
-                    ItemStack[] validItems = Arrays.stream(items)
-                        .filter(item -> item != null && !item.getType().isAir())
-                        .toArray(ItemStack[]::new);
-
-                    if (validItems.length == 0) {
-                        // No items selected, send without attachment
-                        startContentConversation(sender, receiver, subject, null);
-                    } else {
-                        startContentConversation(sender, receiver, subject, validItems);
-                    }
-                },
-                () -> {
-                    messages.send(sender, messages.key("mail.send.cancelled"));
-                });
-            gui.open();
-        } else {
-            // Regular players: use main hand item only
-            ItemStack item = sender.getInventory().getItemInMainHand();
-            if (item == null || item.getType().isAir()) {
-                messages.send(sender, messages.key("mail.send.no_item_in_hand"));
+        // Regular players: use main hand item only
+        ItemStack held = sender.getInventory().getItemInMainHand();
+        if (held == null || held.getType().isAir()) {
+            messages.send(sender, messages.key("mail.send.no_item_in_hand"));
+            return;
+        }
+        // The lookup can take several ticks. The item stays in the sender's hand until it is over, and only the
+        // item they held when they ran the command is taken (UltiKits/UltiMail#136).
+        ItemStack attachment = held.clone();
+        mailService.resolveReceiver(sender, receiver, receiverUuid -> {
+            if (!attachment.equals(sender.getInventory().getItemInMainHand())) {
+                messages.send(sender, messages.key("mail.send.item_changed"));
                 return;
             }
-
-            // Start conversation with single attachment
-            ItemStack[] items = new ItemStack[]{item.clone()};
             sender.getInventory().setItemInMainHand(null);
+            startContentConversation(sender, receiverUuid, receiver, subject, new ItemStack[]{attachment});
+        });
+    }
 
-            startContentConversation(sender, receiver, subject, items);
-        }
+    /** Opens the multi-attachment GUI for admins. */
+    private void openAttachmentSelector(Player sender, UUID receiverUuid, String receiver, String subject) {
+        messages.send(sender, messages.key("mail.gui.selector.hint"));
+
+        // The configured limit, which the send is checked against, so the selector's own
+        // confirm-time cap refuses exactly what the send would (UltiKits/UltiMail#32).
+        int maxItems = mailService.getConfig().getMaxItems();
+        AttachmentSelectorPage gui = new AttachmentSelectorPage(ui, scheduler, messages,
+            sender, maxItems,
+            items -> {
+                // Filter out null items
+                if (items == null) {
+                    startContentConversation(sender, receiverUuid, receiver, subject, null);
+                    return;
+                }
+                ItemStack[] validItems = Arrays.stream(items)
+                    .filter(item -> item != null && !item.getType().isAir())
+                    .toArray(ItemStack[]::new);
+
+                // Without a selected item, send without attachment
+                startContentConversation(sender, receiverUuid, receiver, subject,
+                    validItems.length == 0 ? null : validItems);
+            },
+            () -> messages.send(sender, messages.key("mail.send.cancelled")),
+            mailService::giveBack);
+        gui.open();
     }
 
     /**
@@ -167,13 +176,15 @@ public class SendMailCommand extends BaseCommandExecutor {
      * the conversation ends.
      *
      * @param sender   the player sending the mail
+     * @param receiverUuid the receiver's UUID, so that the send does not look the name up again
      * @param receiver the receiver's name, as typed
      * @param subject  the mail's subject, as typed
      * @param items    the attachment this send is carrying, or {@code null} for none
      */
-    private void startContentConversation(Player sender, String receiver, String subject, ItemStack[] items) {
+    private void startContentConversation(Player sender, UUID receiverUuid, String receiver, String subject,
+                                          ItemStack[] items) {
         ConversationFactory factory = new ConversationFactory(plugin)
-            .withFirstPrompt(new ContentPrompt(receiver, subject))
+            .withFirstPrompt(new ContentPrompt(receiverUuid, receiver, subject))
             .withEscapeSequence(CANCEL_WORD)
             .withTimeout(120)
             .thatExcludesNonPlayersWithMessage(PlainTextComponentSerializer.plainText().serialize(
@@ -213,8 +224,8 @@ public class SendMailCommand extends BaseCommandExecutor {
      * thing that clears it is the mail actually accepting the items.
      * <p>
      * Anything the sender's inventory can no longer hold -- they may well have filled it while
-     * typing -- is dropped at their feet rather than discarded, see
-     * {@link com.ultikits.plugins.mail.util.ItemReturns#giveOrDrop}.
+     * typing -- is dropped at their feet, or kept in their mailbox if it cannot be dropped, see
+     * {@link MailService#giveBack}.
      *
      * @param event the abandonment event Bukkit raised for the ended conversation
      */
@@ -223,7 +234,7 @@ public class SendMailCommand extends BaseCommandExecutor {
         ItemStack[] held = (ItemStack[]) context.getSessionData(SESSION_ATTACHMENT);
         context.setSessionData(SESSION_ATTACHMENT, null);
         if (held != null && context.getForWhom() instanceof Player player) {
-            com.ultikits.plugins.mail.util.ItemReturns.giveOrDrop(player, held);
+            ((MailService) context.getSessionData(SESSION_MAIL_SERVICE)).giveBack(player, held);
         }
         if (context.getSessionData(SESSION_OUTCOME_REPORTED) == null) {
             // sendRawMessage, not sendMessage: see ContentPrompt.acceptInput's own note. A
@@ -257,10 +268,12 @@ public class SendMailCommand extends BaseCommandExecutor {
      * Content input prompt.
      */
     private static class ContentPrompt extends StringPrompt {
+        private final UUID receiverUuid;
         private final String receiver;
         private final String subject;
 
-        public ContentPrompt(String receiver, String subject) {
+        public ContentPrompt(UUID receiverUuid, String receiver, String subject) {
+            this.receiverUuid = receiverUuid;
             this.receiver = receiver;
             this.subject = subject;
         }
@@ -293,7 +306,7 @@ public class SendMailCommand extends BaseCommandExecutor {
 
             boolean success;
             try {
-                success = service.sendMail(sender, receiver, subject, input, items);
+                success = service.sendMail(sender, receiverUuid, receiver, subject, input, items);
             } catch (DataAccessException unconfirmed) {
                 // The mail may hold the items, or may still get them, so returning them could duplicate
                 // them (UltiKits/UltiMail#124). sendMail already told the sender and logged the items.
@@ -311,7 +324,7 @@ public class SendMailCommand extends BaseCommandExecutor {
                 // The mail owns the attachment now, so drop the conversation's custody of it --
                 // this is what stops settleEndedConversation handing a second copy back when
                 // this conversation ends a moment later. None of MailService.sendMail's refusal
-                // branches (cooldown, subject/content too long, unknown receiver, too many items,
+                // branches (cooldown, subject/content too long, too many items,
                 // unserializable attachment, storage failure) touches `items`, which is why custody is
                 // kept on a false return: the settlement returns them, dropping whatever no longer fits.
                 // The GUI attachment path offers 45 slots while MailConfig.maxItems defaults to 27,

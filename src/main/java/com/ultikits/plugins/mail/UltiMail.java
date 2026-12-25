@@ -118,7 +118,8 @@ public class UltiMail extends UltiToolsPlugin {
     }
 
     /**
-     * Settles attached commands that are recorded as executed but have not run (UltiKits/UltiMail#131).
+     * Settles attached commands that are recorded as executed but have not run (UltiKits/UltiMail#131), and
+     * ends the sends that still wait for their receiver's name to be looked up (UltiKits/UltiMail#136).
      * <p>
      * Open attachment selectors need no sweep: on 7.x the framework ends this module's UI
      * sessions BEFORE {@code onUnregister()} runs, and the attachment selector's container commits
@@ -128,6 +129,7 @@ public class UltiMail extends UltiToolsPlugin {
     protected void onUnregister() {
         if (mailService != null) {
             mailService.cancelWaitingCommands();
+            mailService.cancelReceiverLookups();
         }
     }
 

@@ -93,7 +93,8 @@ class AttachmentSelectorPageTest {
     }
 
     private AttachmentSelectorPage page(int maxItems, Consumer<ItemStack[]> onConfirm, Runnable onCancel) {
-        return new AttachmentSelectorPage(ui, scheduler, messages, player, maxItems, onConfirm, onCancel);
+        return new AttachmentSelectorPage(ui, scheduler, messages, player, maxItems, onConfirm, onCancel,
+                (owner, items) -> owner.getInventory().addItem(items));
     }
 
     private static List<ItemStack> contentsWith(ItemStack... items) {

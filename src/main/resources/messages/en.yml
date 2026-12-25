@@ -44,6 +44,8 @@ mail.send.cooldown: "<red>Sending mail too frequently, please wait!"
 mail.send.subject_too_long: "<red>Subject too long! Maximum <max> characters"
 mail.send.content_too_long: "<red>Content too long! Maximum <max> characters"
 mail.send.player_not_found: "<red>Player <player> not found!"
+mail.send.lookup_failed: "<red>Mail was not sent: player <player> could not be looked up. Please try again later."
+mail.send.item_changed: "<red>Mail was not sent: the item in your main hand changed while the player was looked up."
 mail.send.items_too_many: "<red>Too many attachments! Maximum <max> items"
 mail.send.attachment_failed: "<red>Mail was not sent: the attachments could not be prepared."
 mail.send.attachments_too_large: "<red>Mail was not sent: attachments exceed the storage limit. Send fewer or smaller items."
@@ -72,6 +74,12 @@ mail.claim.no_items: "<red>This mail has no attachments!"
 mail.claim.inventory_full: "<red>Inventory full! Need <slots> empty slots"
 mail.claim.not_recorded: "<red>Your claim could not be recorded, so nothing was given. Please try again."
 mail.commands.not_recorded: "<red>This mail's attached commands could not be recorded as run, so none of them ran. Read the mail again to retry."
+
+# === Returned items ===
+mail.returned.subject: "Returned items"
+mail.returned.content: "These items could not be put in your inventory or dropped on the ground. Claim them here."
+mail.returned.kept: "<yellow><count> item stack(s) did not fit and could not be dropped. They are kept in your mailbox: /mail inbox"
+mail.returned.failed: "<red>Some of your items could not be returned. Ask an administrator to check the server log (mail <mail>)."
 
 # === Delete Mail ===
 mail.delete.success: "<green>Mail deleted!"

@@ -44,6 +44,9 @@ public final class TestScheduler implements Scheduler {
      */
     public java.util.function.Consumer<Runnable> globalOverride;
 
+    /** When set, tasks submitted through {@link #async} are handed here, so a test decides when the worker runs. */
+    public java.util.function.Consumer<Runnable> asyncOverride;
+
     private final TaskContext inline = new TaskContext() {
         @Override
         public TaskHandle run(Runnable task) {
@@ -191,7 +194,7 @@ public final class TestScheduler implements Scheduler {
 
     @Override
     public TaskContext async() {
-        return inline;
+        return asyncOverride == null ? inline : wrapping(asyncOverride);
     }
 
     private static TaskHandle done() {

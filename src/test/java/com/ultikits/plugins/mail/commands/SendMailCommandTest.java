@@ -50,6 +50,8 @@ import static org.mockito.Mockito.*;
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class SendMailCommandTest {
 
+    private static final UUID RECEIVER = UUID.randomUUID();
+
     private SendMailCommand command;
 
     @Mock
@@ -99,6 +101,7 @@ class SendMailCommandTest {
             .thenReturn(mockTask);
 
         // Create command and inject dependencies
+        TestHelper.answerSends(mockMailService);
         command = new SendMailCommand(mockMailService, mockPlugin);
         TestHelper.injectField(command, "messages",
                 com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
@@ -137,7 +140,8 @@ class SendMailCommandTest {
             when(sender.hasPermission("ultimail.admin.multiattach")).thenReturn(false);
             ItemStack diamond = mock(ItemStack.class);
             when(diamond.getType()).thenReturn(Material.DIAMOND);
-            ItemStack clonedDiamond = mock(ItemStack.class);
+            // The command compares the item in the hand with the one it copied; a mock equals only itself.
+            ItemStack clonedDiamond = diamond;
             when(diamond.clone()).thenReturn(clonedDiamond);
             when(senderInventory.getItemInMainHand()).thenReturn(diamond);
 
@@ -403,7 +407,7 @@ class SendMailCommandTest {
             Class<?> contentPromptClass = Class.forName(
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
-            contentPromptClass.getDeclaredConstructor(String.class, String.class);
+            contentPromptClass.getDeclaredConstructor(UUID.class, String.class, String.class);
         }
 
         @Test
@@ -630,7 +634,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("TestReceiver", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "TestReceiver", "TestSubject");
 
             java.lang.reflect.Field receiverField = contentPromptClass.getDeclaredField("receiver");
             receiverField.setAccessible(true);
@@ -648,7 +652,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("TestReceiver", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "TestReceiver", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
 
@@ -667,7 +671,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("TestReceiver", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "TestReceiver", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
 
@@ -686,7 +690,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
             when(ctx.getForWhom()).thenReturn(sender);
@@ -696,7 +700,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -704,7 +708,7 @@ class SendMailCommandTest {
 
             Object result = acceptInput.invoke(prompt, ctx, "这是邮件内容");
 
-            verify(mockMailService).sendMail(sender, "ReceiverName", "TestSubject", "这是邮件内容", null);
+            verify(mockMailService).sendMail(sender, RECEIVER, "ReceiverName", "TestSubject", "这是邮件内容", null);
             assertThat(result).isEqualTo(org.bukkit.conversations.Prompt.END_OF_CONVERSATION);
         }
 
@@ -715,7 +719,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
             when(ctx.getForWhom()).thenReturn(sender);
@@ -725,7 +729,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -752,7 +756,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
             when(ctx.getForWhom()).thenReturn(sender);
@@ -762,7 +766,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(false);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -785,7 +789,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             ItemStack diamond = mock(ItemStack.class);
             ItemStack goldIngot = mock(ItemStack.class);
@@ -799,7 +803,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), eq(attachItems)))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), eq(attachItems)))
                 .thenReturn(false);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -831,7 +835,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             ItemStack diamond = mock(ItemStack.class);
             ItemStack[] attachItems = new ItemStack[]{diamond};
@@ -844,7 +848,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), eq(attachItems)))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), eq(attachItems)))
                 .thenReturn(true);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -866,7 +870,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("Receiver", "Subject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "Receiver", "Subject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
             when(ctx.getSessionData("messages")).thenReturn(
@@ -887,7 +891,7 @@ class SendMailCommandTest {
                 "com.ultikits.plugins.mail.commands.SendMailCommand$ContentPrompt"
             );
             Object prompt = contentPromptClass.getDeclaredConstructor(
-                String.class, String.class).newInstance("ReceiverName", "TestSubject");
+                UUID.class, String.class, String.class).newInstance(RECEIVER, "ReceiverName", "TestSubject");
 
             org.bukkit.conversations.ConversationContext ctx = mock(org.bukkit.conversations.ConversationContext.class);
             when(ctx.getForWhom()).thenReturn(sender);
@@ -900,7 +904,7 @@ class SendMailCommandTest {
             when(ctx.getSessionData("messages")).thenReturn(
                     com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
 
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
 
             Method acceptInput = contentPromptClass.getDeclaredMethod("acceptInput",
@@ -908,7 +912,7 @@ class SendMailCommandTest {
 
             acceptInput.invoke(prompt, ctx, "邮件内容");
 
-            verify(mockMailService).sendMail(sender, "ReceiverName", "TestSubject", "邮件内容", attachItems);
+            verify(mockMailService).sendMail(sender, RECEIVER, "ReceiverName", "TestSubject", "邮件内容", attachItems);
         }
     }
 
@@ -922,7 +926,7 @@ class SendMailCommandTest {
         @DisplayName("startContentConversation 方法应存在")
         void shouldHaveStartContentConversationMethod() throws Exception {
             Method method = SendMailCommand.class.getDeclaredMethod(
-                "startContentConversation", Player.class, String.class, String.class, ItemStack[].class);
+                "startContentConversation", Player.class, UUID.class, String.class, String.class, ItemStack[].class);
             assertThat(method).isNotNull();
         }
 
@@ -932,7 +936,8 @@ class SendMailCommandTest {
             when(sender.hasPermission("ultimail.admin.multiattach")).thenReturn(false);
             ItemStack diamond = mock(ItemStack.class);
             when(diamond.getType()).thenReturn(Material.DIAMOND);
-            ItemStack clonedDiamond = mock(ItemStack.class);
+            // The command compares the item in the hand with the one it copied; a mock equals only itself.
+            ItemStack clonedDiamond = diamond;
             when(diamond.clone()).thenReturn(clonedDiamond);
             when(senderInventory.getItemInMainHand()).thenReturn(diamond);
 
@@ -953,8 +958,8 @@ class SendMailCommandTest {
             when(sender.hasPermission("ultimail.admin.multiattach")).thenReturn(false);
             ItemStack diamond = mock(ItemStack.class);
             when(diamond.getType()).thenReturn(Material.DIAMOND);
-            ItemStack clonedDiamond = mock(ItemStack.class);
-            when(diamond.getType()).thenReturn(Material.DIAMOND);
+            // The command compares the item in the hand with the one it copied; a mock equals only itself.
+            ItemStack clonedDiamond = diamond;
             when(diamond.clone()).thenReturn(clonedDiamond);
             when(clonedDiamond.getType()).thenReturn(Material.DIAMOND);
             when(senderInventory.getItemInMainHand()).thenReturn(diamond);
@@ -979,7 +984,8 @@ class SendMailCommandTest {
             when(sender.hasPermission("ultimail.admin.multiattach")).thenReturn(false);
             ItemStack diamond = mock(ItemStack.class);
             when(diamond.getType()).thenReturn(Material.DIAMOND);
-            ItemStack clonedDiamond = mock(ItemStack.class);
+            // The command compares the item in the hand with the one it copied; a mock equals only itself.
+            ItemStack clonedDiamond = diamond;
             when(diamond.clone()).thenReturn(clonedDiamond);
             when(clonedDiamond.getType()).thenReturn(Material.DIAMOND);
             when(senderInventory.getItemInMainHand()).thenReturn(diamond);
@@ -1007,7 +1013,8 @@ class SendMailCommandTest {
             when(sender.hasPermission("ultimail.admin.multiattach")).thenReturn(false);
             ItemStack diamond = mock(ItemStack.class);
             when(diamond.getType()).thenReturn(Material.DIAMOND);
-            ItemStack clonedDiamond = mock(ItemStack.class);
+            // The command compares the item in the hand with the one it copied; a mock equals only itself.
+            ItemStack clonedDiamond = diamond;
             when(diamond.clone()).thenReturn(clonedDiamond);
             when(senderInventory.getItemInMainHand()).thenReturn(diamond);
 

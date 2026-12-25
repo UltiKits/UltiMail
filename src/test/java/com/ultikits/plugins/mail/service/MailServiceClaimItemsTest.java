@@ -12,6 +12,8 @@ import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.interfaces.impl.logger.PluginLogger;
 
+import com.ultikits.ultitools.ui.Delivery;
+import com.ultikits.ultitools.ui.UiService;
 import org.bukkit.Material;
 import org.bukkit.entity.Item;
 import org.bukkit.inventory.ItemStack;
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -31,9 +34,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -58,7 +63,7 @@ import static org.mockito.Mockito.when;
  * be asserted against a real inventory and real dropped entities.
  * <p>
  * What was wrong: {@code claimItems} performed the {@code addItem} then {@code
- * dropItemNaturally(overflow)} sequence by hand, duplicating {@code ItemReturns#giveOrDrop} --
+ * dropItemNaturally(overflow)} sequence by hand, duplicating {@code ItemReturns#give} --
  * whose own javadoc claims to be "the single place this module hands items back to a player".
  * The declaration and the code disagreed; these tests keep them in agreement.
  */
@@ -112,6 +117,7 @@ class MailServiceClaimItemsTest {
         TestHelper.injectField(mailService, "scheduler",
                 new com.ultikits.plugins.mail.utils.TestScheduler());
         TestHelper.injectField(mailService, "clock", java.time.Clock.systemUTC());
+        TestHelper.injectField(mailService, "ui", TestHelper.droppingUi());
         mailService.init();
     }
 
@@ -208,7 +214,7 @@ class MailServiceClaimItemsTest {
     }
 
     /**
-     * The property routing through {@link com.ultikits.plugins.mail.util.ItemReturns#giveOrDrop}
+     * The property routing through {@link com.ultikits.plugins.mail.util.ItemReturns#give}
      * adds, and the reason this is not merely a cosmetic de-duplication: a mail whose stored
      * attachment array contains a {@code null} -- which the Base64 payload round-trips faithfully,
      * and which any mail written before the send path started filtering air can hold -- is now
@@ -518,16 +524,144 @@ class MailServiceClaimItemsTest {
     void aFailedHandOverLogsTheItems() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
         fillInventory();
-        worldFails = true;
+        UiService failing = mock(UiService.class);
+        when(failing.deliver(any(), any())).thenThrow(new IllegalStateException("no delivery"));
+        TestHelper.injectField(mailService, "ui", failing);
 
         assertThatThrownBy(() -> mailService.claimAttachment(mail, receiver))
-                .isInstanceOf(IllegalStateException.class).hasMessage("world unavailable");
+                .isInstanceOf(IllegalStateException.class).hasMessage("no delivery");
 
-        worldFails = false;
         verifyItemsLogged(mail, 1);
         verifyHandOverLogged(mail, 0);
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
                 .isEqualTo(MailService.ClaimResult.Status.NOTHING_TO_CLAIM);
+    }
+
+    // ==================== items that could not be delivered (UltiKits/UltiMail#135) ====================
+
+    /** Claims two diamonds with a full inventory while the framework reports the drop as refused. */
+    private void claimWithRefusedDelivery() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
+        fillInventory();
+        UiService refusing = mock(UiService.class);
+        when(refusing.deliver(any(), any())).thenAnswer(call -> CompletableFuture.completedStage(
+                new Delivery(List.of(), List.of(), call.getArgument(1))));
+        TestHelper.injectField(mailService, "ui", refusing);
+
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
+    }
+
+    private List<String> messagesToReceiver() {
+        List<String> lines = new ArrayList<>();
+        for (String line = receiver.nextMessage(); line != null; line = receiver.nextMessage()) {
+            lines.add(line);
+        }
+        return lines;
+    }
+
+    private String loggedErrors() {
+        ArgumentCaptor<String> errors = ArgumentCaptor.forClass(String.class);
+        verify(TestHelper.getMockPlugin().getLogger(), org.mockito.Mockito.atLeast(0)).error(errors.capture());
+        return String.join("\n", errors.getAllValues());
+    }
+
+    @Test
+    @DisplayName("undelivered items are stored as an unclaimed mail without a sender, and the player is told")
+    void undeliveredItemsAreStoredAsMail() throws Exception {
+        claimWithRefusedDelivery();
+
+        ArgumentCaptor<MailData> kept = ArgumentCaptor.forClass(MailData.class);
+        verify(dataOperator).insert(kept.capture());
+        assertThat(kept.getValue().getSenderUuid()).isNull();
+        assertThat(kept.getValue().getReceiverUuid()).isEqualTo(receiver.getUniqueId().toString());
+        assertThat(kept.getValue().isClaimed()).isFalse();
+        assertThat(mailService.getItemCount(kept.getValue())).isOne();
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+        assertThat(messagesToReceiver()).containsExactly("[mail.returned.kept] count=1");
+    }
+
+    @Test
+    @DisplayName("undelivered items the storage refuses are dropped rather than lost")
+    void undeliveredItemsTheStorageRefusesAreDropped() throws Exception {
+        doThrow(new DataAccessException("disk full")).when(dataOperator).insert(any(MailData.class));
+
+        claimWithRefusedDelivery();
+
+        assertThat(countDropped(Material.DIAMOND)).isEqualTo(2);
+        assertThat(loggedErrors()).contains("They were dropped").doesNotContain("itemsBase64=");
+        assertThat(messagesToReceiver()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("items that can be neither stored nor dropped are logged once, and the player is told")
+    void itemsThatCannotBeStoredOrDroppedAreLogged() throws Exception {
+        doThrow(new DataAccessException("disk full")).when(dataOperator).insert(any(MailData.class));
+        worldFails = true;
+
+        claimWithRefusedDelivery();
+
+        worldFails = false;
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+        assertThat(loggedErrors()).containsOnlyOnce("itemsBase64=").contains("restore them by hand");
+        assertThat(messagesToReceiver()).singleElement().asString().startsWith("[mail.returned.failed] mail=");
+    }
+
+    @Test
+    @DisplayName("a commit that reports an error is looked up: a stored mail is not dropped as well")
+    void anUnconfirmedReturnMailIsNotDroppedAsWell() throws Exception {
+        List<MailData> inserted = new ArrayList<>();
+        doAnswer(call -> inserted.add(call.getArgument(0))).when(dataOperator).insert(any(MailData.class));
+        claimWithFailingCommit(inserted, true);
+
+        assertThat(inserted).hasSize(1);
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+        assertThat(loggedErrors()).contains("was found in storage. Do not restore its items.");
+        assertThat(messagesToReceiver()).containsExactly("[mail.returned.kept] count=1");
+    }
+
+    @Test
+    @DisplayName("a commit that failed before storing the mail drops the items")
+    void aReturnMailThatIsNotStoredIsDropped() throws Exception {
+        claimWithFailingCommit(new ArrayList<>(), false);
+
+        assertThat(countDropped(Material.DIAMOND)).isEqualTo(2);
+        assertThat(loggedErrors()).contains("is not in storage");
+    }
+
+    /** The claim commits, and the commit of the returned items' mail reports an error. */
+    private void claimWithFailingCommit(List<MailData> inserted, boolean found) throws Exception {
+        java.util.concurrent.atomic.AtomicInteger commits = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(call -> {
+            Object result = call.<java.util.concurrent.Callable<Object>>getArgument(0).call();
+            if (commits.incrementAndGet() > 1) {
+                throw new DataAccessException("Read timed out");
+            }
+            return result;
+        }).when(dataOperator).transaction(any(java.util.concurrent.Callable.class));
+        doAnswer(call -> {
+            Object row = rows.getById(call);
+            return row != null || !found || inserted.isEmpty() ? row : inserted.get(0);
+        }).when(dataOperator).getById(any());
+        claimWithRefusedDelivery();
+    }
+
+    @Test
+    @DisplayName("more stacks than one mail can hold are split over several mails")
+    void manyStacksAreSplitOverSeveralMails() {
+        ItemStack[] stacks = new ItemStack[45];
+        java.util.Arrays.setAll(stacks, i -> new ItemStack(Material.DIAMOND_SWORD));
+        fillInventory();
+        UiService refusing = mock(UiService.class);
+        when(refusing.deliver(any(), any())).thenAnswer(call -> CompletableFuture.completedStage(
+                new Delivery(List.of(), List.of(), call.getArgument(1))));
+        assertThatCode(() -> TestHelper.injectField(mailService, "ui", refusing)).doesNotThrowAnyException();
+
+        mailService.giveBack(receiver, stacks);
+
+        ArgumentCaptor<MailData> kept = ArgumentCaptor.forClass(MailData.class);
+        verify(dataOperator, org.mockito.Mockito.times(2)).insert(kept.capture());
+        assertThat(kept.getAllValues()).extracting(mailService::getItemCount).containsExactly(22, 23);
     }
 
     // ==================== the pre-existing claimItems descriptor ====================

@@ -35,6 +35,7 @@ import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,6 +87,7 @@ class SendMailCommandConversationIntegrationTest {
         mockMailService = mock(MailService.class);
         UltiToolsPlugin ultiPlugin = TestHelper.mockUltiToolsPlugin();
 
+        TestHelper.answerSends(mockMailService);
         command = new SendMailCommand(mockMailService, plugin);
         TestHelper.injectField(command, "messages",
                 com.ultikits.plugins.mail.utils.TestMessages.keysOnly());
@@ -113,7 +115,7 @@ class SendMailCommandConversationIntegrationTest {
     @Test
     @DisplayName("发送成功的确认消息应在对话进行中真正送达玩家")
     void successMessageReachesThePlayerWhileConversing() {
-        when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+        when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
             .thenReturn(true);
 
         command.sendMail(sender, "ReceiverName", "TestSubject");
@@ -145,7 +147,7 @@ class SendMailCommandConversationIntegrationTest {
     @Test
     @DisplayName("发送失败时不应在 acceptInput 中额外送达任何消息")
     void noExtraMessageReachesThePlayerOnFailure() {
-        when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+        when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
             .thenReturn(false);
 
         command.sendMail(sender, "ReceiverName", "TestSubject");
@@ -216,6 +218,7 @@ class SendMailCommandConversationIntegrationTest {
                 new com.ultikits.plugins.mail.utils.TestScheduler());
         TestHelper.injectField(service, "clock", java.time.Clock.systemUTC());
         TestHelper.injectField(service, "config", new MailConfig());
+        TestHelper.injectField(service, "ui", TestHelper.droppingUi());
         service.init();
         command = new SendMailCommand(service, MockBukkit.createMockPlugin());
         TestHelper.injectField(command, "messages",
@@ -285,7 +288,7 @@ class SendMailCommandConversationIntegrationTest {
     @Test
     @DisplayName("发送被拒绝且背包已满时附件应掉落而不是被销毁")
     void aRefusedSendDropsTheAttachmentWhenTheSenderHasNoRoomLeft() {
-        when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+        when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
             .thenReturn(false);
         startSingleAttachmentSendAndFillTheInventory();
 
@@ -482,7 +485,7 @@ class SendMailCommandConversationIntegrationTest {
         @Test
         @DisplayName("发送成功后结束对话：不得再归还一次（否则附件被复制）")
         void aSuccessfulSendDoesNotAlsoGiveTheAttachmentBack() {
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
             startSingleAttachmentSendWithRoomToSpare();
 
@@ -500,7 +503,7 @@ class SendMailCommandConversationIntegrationTest {
         @Test
         @DisplayName("发送被拒绝后结束对话：附件恰好归还一次")
         void aRefusedSendGivesTheAttachmentBackExactlyOnce() {
-            when(mockMailService.sendMail(any(Player.class), anyString(), anyString(), anyString(), any()))
+            when(mockMailService.sendMail(any(Player.class), any(UUID.class), anyString(), anyString(), anyString(), any()))
                 .thenReturn(false);
             startSingleAttachmentSendWithRoomToSpare();
 

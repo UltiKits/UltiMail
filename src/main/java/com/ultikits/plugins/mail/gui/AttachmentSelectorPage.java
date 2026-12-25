@@ -24,7 +24,6 @@ import com.ultikits.ultitools.ui.TransferRequest;
 import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
 
-import com.ultikits.plugins.mail.util.ItemReturns;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -36,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -50,7 +50,7 @@ import java.util.function.Consumer;
  * disposition is {@code COMMIT}: whenever the screen ends, the framework hands the container's
  * final contents to {@link #settle(ContainerSnapshot)} exactly once. This class then owns those
  * items: a confirm passes them to the confirm callback, every other ending (cancel button, Esc,
- * interrupt, quit, module unload) hands them back through {@link ItemReturns#giveOrDrop} and, for
+ * interrupt, quit, module unload) hands them back through {@code MailService#giveBack} and, for
  * an explicit cancel, runs the cancel callback. There is no second return path to duplicate them.
  * <p>
  * <b>Quit settles inside the quit event, not in {@code onGuiClose} (P1-2).</b> The framework
@@ -78,6 +78,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     private final Messages messages;
     private final Consumer<ItemStack[]> onConfirmCallback;
     private final Runnable onCancelCallback;
+    private final BiConsumer<Player, ItemStack[]> giveBack;
     private final SlotContainer container;
 
     /**
@@ -115,17 +116,20 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      * @param maxItems          maximum number of items allowed
      * @param onConfirmCallback called when confirm button is clicked, receives the selected items
      * @param onCancelCallback  called when the cancel button is clicked
+     * @param giveBack          returns items to the player; what it is given must not be lost
      */
     public AttachmentSelectorPage(UiService ui, Scheduler scheduler, Messages messages,
                                   Player player, int maxItems,
                                   Consumer<ItemStack[]> onConfirmCallback,
-                                  Runnable onCancelCallback) {
+                                  Runnable onCancelCallback,
+                                  BiConsumer<Player, ItemStack[]> giveBack) {
         super(ui, scheduler, player, "attachment-selector",
               Text.of(messages.key("mail.gui.selector.title"), Arg.number("max", maxItems)), 6);
         this.maxItems = maxItems;
         this.messages = messages;
         this.onConfirmCallback = onConfirmCallback;
         this.onCancelCallback = onCancelCallback;
+        this.giveBack = giveBack;
         List<ItemStack> baseline = new ArrayList<>(Collections.nCopies(CONTENT_SIZE, ItemStack.empty()));
         this.container = ui.container(ContainerSpec.storage(CONTENT_SIZE)
                 .baseline(baseline)
@@ -202,7 +206,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                     Arg.number("max", maxItems));
             List<ItemStack> excess = new ArrayList<>(all.subList(maxItems, all.size()));
             kept = new ArrayList<>(all.subList(0, maxItems));
-            ItemReturns.giveOrDrop(viewer(), excess.toArray(new ItemStack[0]));
+            giveBack.accept(viewer(), excess.toArray(new ItemStack[0]));
         }
         confirmed = true;
         session.close();
@@ -213,7 +217,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                 handedOver = true;
             } finally {
                 if (!handedOver) {
-                    ItemReturns.giveOrDrop(viewer(), kept.toArray(new ItemStack[0]));
+                    giveBack.accept(viewer(), kept.toArray(new ItemStack[0]));
                 }
             }
         }
@@ -247,7 +251,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         if (!confirmed) {
             List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
             if (!leftover.isEmpty()) {
-                ItemReturns.giveOrDrop(viewer(), leftover.toArray(new ItemStack[0]));
+                giveBack.accept(viewer(), leftover.toArray(new ItemStack[0]));
             }
             if (cancelled && onCancelCallback != null) {
                 onCancelCallback.run();
@@ -270,7 +274,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         }
         List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
         if (!leftover.isEmpty()) {
-            ItemReturns.giveOrDrop(viewer(), leftover.toArray(new ItemStack[0]));
+            giveBack.accept(viewer(), leftover.toArray(new ItemStack[0]));
         }
     }
 
