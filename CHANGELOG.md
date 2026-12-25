@@ -10,12 +10,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - `/sendmail` now looks the receiver up before it asks for the mail's text, so an unknown player is refused at
-  once and an attachment is taken only after the receiver is found (#136).
+  once and an attachment is taken only after the receiver is found. A short message appears if that takes time (#136).
 - For plugins that use `MailService`: `resolveReceiver` finds a receiver without blocking the server, and a new
   `sendMail` overload takes the receiver's UUID. Sending by name still looks an uncached name up on the calling
   thread (#136).
 - Recall mail is now stored without a sender UUID, like other system mail, instead of with `SYSTEM` (#137).
-- `/sendmail` 现在先查找接收者，再询问邮件内容：找不到的玩家会立即提示，找到接收者之后才取走附件（#136）。
+- `/sendmail` 现在先查找接收者，再询问邮件内容：找不到的玩家会立即提示，找到接收者之后才取走附件；需要时间时会显示提示（#136）。
 - 对使用 `MailService` 的插件：`resolveReceiver` 可以查找接收者而不阻塞服务器，新的 `sendMail` 重载接受接收者
   UUID。按名称发送时，未缓存的名称仍在当前线程查询（#136）。
 - 召回邮件现在与其他系统邮件一样不存发送者 UUID，不再存为 `SYSTEM`（#137）。
@@ -23,7 +23,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Items that do not fit in a full inventory are no longer lost when another plugin cancels the drop. They are
-  kept as a mail in the player's own mailbox, and the player is told (#135).
+  kept as a mail in the player's own mailbox, and the player is told. If the player leaves or the server stops
+  while UltiMail holds the items, they are kept the same way instead of dropped (#135).
 - The server no longer freezes while `/sendmail` looks up a player whose name is not cached (#136).
 - Deleting a recall mail now removes it from storage, including recall mail stored by earlier versions. Recall
   mail that a player deleted before this update stays in storage and is not shown (#137).
@@ -31,7 +32,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `plugins/UltiTools/pluginConfig/UltiMail/` (#138).
 - The README now describes the inbox icons as they are: a book and quill for unread mail, a book for read mail
   (#139).
-- 背包已满时放不下的物品，如果掉落被其他插件取消，不再丢失，而是作为邮件保存在玩家自己的邮箱中，并提示玩家（#135）。
+- 背包已满时放不下的物品，如果掉落被其他插件取消，不再丢失，而是作为邮件保存在玩家自己的邮箱中，并提示玩家。
+  UltiMail 还拿着物品时玩家离开或服务器停止，也会这样保存，不再掉在地上（#135）。
 - `/sendmail` 查询未缓存的玩家名时，服务器不再卡住（#136）。
 - 删除召回邮件现在会从存储中移除该邮件，包括旧版本存入的召回邮件。更新前已被玩家删除的召回邮件仍留在存储中，但不会
   显示（#137）。
