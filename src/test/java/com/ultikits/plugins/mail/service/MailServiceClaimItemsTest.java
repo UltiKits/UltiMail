@@ -38,7 +38,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -629,6 +628,20 @@ class MailServiceClaimItemsTest {
         assertThat(loggedErrors()).contains("is not in storage");
     }
 
+    @Test
+    @DisplayName("MySQL can still store the mail later, so the items are logged and not dropped")
+    void anUnconfirmedMysqlReturnMailIsLogged() throws Exception {
+        dataOperator = mock(MysqlDataOperator.class);
+        rows = StoredMails.in(dataOperator);
+        TestHelper.injectField(mailService, "dataOperator", dataOperator);
+
+        claimWithFailingCommit(new ArrayList<>(), false);
+
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+        assertThat(loggedErrors()).containsOnlyOnce("itemsBase64=").contains("could not be confirmed");
+        assertThat(messagesToReceiver()).singleElement().asString().startsWith("[mail.returned.failed] mail=");
+    }
+
     /** The claim commits, and the commit of the returned items' mail reports an error. */
     private void claimWithFailingCommit(List<MailData> inserted, boolean found) throws Exception {
         java.util.concurrent.atomic.AtomicInteger commits = new java.util.concurrent.atomic.AtomicInteger();
@@ -648,14 +661,14 @@ class MailServiceClaimItemsTest {
 
     @Test
     @DisplayName("more stacks than one mail can hold are split over several mails")
-    void manyStacksAreSplitOverSeveralMails() {
+    void manyStacksAreSplitOverSeveralMails() throws Exception {
         ItemStack[] stacks = new ItemStack[45];
         java.util.Arrays.setAll(stacks, i -> new ItemStack(Material.DIAMOND_SWORD));
         fillInventory();
         UiService refusing = mock(UiService.class);
         when(refusing.deliver(any(), any())).thenAnswer(call -> CompletableFuture.completedStage(
                 new Delivery(List.of(), List.of(), call.getArgument(1))));
-        assertThatCode(() -> TestHelper.injectField(mailService, "ui", refusing)).doesNotThrowAnyException();
+        TestHelper.injectField(mailService, "ui", refusing);
 
         mailService.giveBack(receiver, stacks);
 
