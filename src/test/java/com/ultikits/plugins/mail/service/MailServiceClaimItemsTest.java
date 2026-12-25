@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
  * be asserted against a real inventory and real dropped entities.
  * <p>
  * What was wrong: {@code claimItems} performed the {@code addItem} then {@code
- * dropItemNaturally(overflow)} sequence by hand, duplicating {@code ItemReturns#give} --
+ * dropItemNaturally(overflow)} sequence by hand, duplicating {@code ItemReturns#addToInventory} --
  * whose own javadoc claims to be "the single place this module hands items back to a player".
  * The declaration and the code disagreed; these tests keep them in agreement.
  */
@@ -74,6 +74,7 @@ class MailServiceClaimItemsTest {
     private PlayerMock receiver;
     private boolean connected = true;
     private boolean worldFails;
+    private boolean inventoryFails;
     private MailService mailService;
     private DataOperator<MailData> dataOperator;
     private StoredMails rows;
@@ -96,6 +97,14 @@ class MailServiceClaimItemsTest {
                     throw new IllegalStateException("world unavailable");
                 }
                 return super.getWorld();
+            }
+
+            @Override
+            public org.bukkit.inventory.PlayerInventory getInventory() {
+                if (inventoryFails) {
+                    throw new IllegalStateException("inventory unavailable");
+                }
+                return super.getInventory();
             }
         };
         server.addPlayer(receiver);
@@ -213,7 +222,7 @@ class MailServiceClaimItemsTest {
     }
 
     /**
-     * The property routing through {@link com.ultikits.plugins.mail.util.ItemReturns#give}
+     * The property routing through {@link com.ultikits.plugins.mail.util.ItemReturns#addToInventory}
      * adds, and the reason this is not merely a cosmetic de-duplication: a mail whose stored
      * attachment array contains a {@code null} -- which the Base64 payload round-trips faithfully,
      * and which any mail written before the send path started filtering air can hold -- is now
@@ -523,13 +532,12 @@ class MailServiceClaimItemsTest {
     void aFailedHandOverLogsTheItems() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
         fillInventory();
-        UiService failing = mock(UiService.class);
-        when(failing.deliver(any(), any())).thenThrow(new IllegalStateException("no delivery"));
-        TestHelper.injectField(mailService, "ui", failing);
+        inventoryFails = true;
 
         assertThatThrownBy(() -> mailService.claimAttachment(mail, receiver))
-                .isInstanceOf(IllegalStateException.class).hasMessage("no delivery");
+                .isInstanceOf(IllegalStateException.class).hasMessage("inventory unavailable");
 
+        inventoryFails = false;
         verifyItemsLogged(mail, 1);
         verifyHandOverLogged(mail, 0);
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
@@ -657,6 +665,62 @@ class MailServiceClaimItemsTest {
             return row != null || !found || inserted.isEmpty() ? row : inserted.get(0);
         }).when(dataOperator).getById(any());
         claimWithRefusedDelivery();
+    }
+
+    /** After a server stop closed the framework, whatever needs one more of its classes fails (UltiMail#140). */
+    private void closeTheFramework(boolean deliveryFails) throws Exception {
+        UiService closed = mock(UiService.class);
+        if (deliveryFails) {
+            when(closed.deliver(any(), any())).thenThrow(new IllegalStateException("zip file closed"));
+        } else {
+            when(closed.deliver(any(), any())).thenAnswer(call -> CompletableFuture.completedStage(
+                    new Delivery(List.of(), List.of(), call.getArgument(1))));
+        }
+        TestHelper.injectField(mailService, "ui", closed);
+        TestHelper.injectField(mailService, "messages",
+                mock(com.ultikits.ultitools.text.Messages.class, call -> {
+                    throw new NoClassDefFoundError("zip file closed");
+                }));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("items returned after the framework closed are dropped rather than lost")
+    void itemsReturnedAfterTheFrameworkClosedAreDropped(boolean deliveryFails) throws Exception {
+        fillInventory();
+        closeTheFramework(deliveryFails);
+
+        mailService.giveBack(receiver, new ItemStack(Material.DIAMOND, 2));
+
+        assertThat(countDropped(Material.DIAMOND)).isEqualTo(2);
+        verify(dataOperator, never()).insert(any(MailData.class));
+    }
+
+    @Test
+    @DisplayName("a delivery that fails while the storage still works keeps the items as mail")
+    void aFailingDeliveryKeepsTheItems() throws Exception {
+        fillInventory();
+        UiService failing = mock(UiService.class);
+        when(failing.deliver(any(), any())).thenThrow(new IllegalStateException("no delivery"));
+        TestHelper.injectField(mailService, "ui", failing);
+
+        mailService.giveBack(receiver, new ItemStack(Material.DIAMOND, 2));
+
+        verify(dataOperator).insert(any(MailData.class));
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+    }
+
+    @Test
+    @DisplayName("an Error while the mail is written is logged with the items, which are not dropped as well")
+    void anErrorWhileStoringLogsTheItems() throws Exception {
+        doThrow(new NoClassDefFoundError("zip file closed")).when(dataOperator).insert(any(MailData.class));
+
+        claimWithRefusedDelivery();
+
+        assertThat(countDropped(Material.DIAMOND)).isZero();
+        ArgumentCaptor<String> line = ArgumentCaptor.forClass(String.class);
+        verify(log()).error(any(NoClassDefFoundError.class), line.capture());
+        assertThat(line.getValue()).contains("itemsBase64=").contains(receiver.getUniqueId().toString());
     }
 
     @Test

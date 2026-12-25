@@ -171,7 +171,8 @@ class ReceiverLookupTest {
 
         assertThat(diamonds()).isEqualTo(5);
         assertThat(sender.isConversing()).isFalse();
-        assertThat(messages()).containsExactly("[mail.send.player_not_found] player=Nobody");
+        assertThat(messages()).containsExactly("[mail.send.looking_up] player=Nobody",
+            "[mail.send.player_not_found] player=Nobody");
     }
 
     @Test
@@ -217,7 +218,7 @@ class ReceiverLookupTest {
 
         assertThat(sender.getInventory().getItemInMainHand().getType()).isEqualTo(Material.NETHER_STAR);
         assertThat(sender.isConversing()).isFalse();
-        assertThat(messages()).containsExactly("[mail.send.item_changed]");
+        assertThat(messages()).containsExactly("[mail.send.looking_up] player=Alex", "[mail.send.item_changed]");
     }
 
     @Test
@@ -264,7 +265,8 @@ class ReceiverLookupTest {
 
         server.failing = true;
         runWorker();
-        assertThat(messages()).containsExactly("[mail.send.lookup_failed] player=Alex");
+        assertThat(messages()).containsExactly("[mail.send.looking_up] player=Alex",
+            "[mail.send.lookup_failed] player=Alex", "[mail.send.looking_up] player=Steve");
         assertThat(diamonds()).isEqualTo(5);
 
         server.failing = false;
@@ -279,7 +281,7 @@ class ReceiverLookupTest {
         command.sendMailWithItems(sender, "Alex", "Gift");
 
         service.cancelReceiverLookups();
-        assertThat(messages()).containsExactly("[mail.send.cancelled]");
+        assertThat(messages()).containsExactly("[mail.send.looking_up] player=Alex", "[mail.send.cancelled]");
 
         runWorker();
         assertThat(diamonds()).isEqualTo(5);
@@ -306,7 +308,7 @@ class ReceiverLookupTest {
         sender.addAttachment(MockBukkit.createMockPlugin("Permissions"), "ultimail.admin.multiattach", true);
 
         command.sendMailWithItems(sender, "Nobody", "Gift");
-        assertThat(messages()).isEmpty();
+        assertThat(messages()).containsExactly("[mail.send.looking_up] player=Nobody");
         runWorker();
         assertThat(messages()).containsExactly("[mail.send.player_not_found] player=Nobody");
     }

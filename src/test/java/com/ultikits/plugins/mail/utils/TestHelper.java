@@ -148,9 +148,14 @@ public final class TestHelper {
             return null;
         }).when(service).resolveReceiver(any(), any(), any());
         lenient().doAnswer(call -> {
-            ItemReturns.give(ui, call.getArgument(0), lost -> { }, (ItemStack[]) call.getRawArguments()[1]);
+            Player player = call.getArgument(0);
+            ui.deliver(player, ItemReturns.addToInventory(player, (ItemStack[]) call.getRawArguments()[1]));
             return null;
         }).when(service).giveBack(any(), any(ItemStack[].class));
+        lenient().doAnswer(call -> {
+            call.<org.bukkit.conversations.Conversation>getArgument(0).begin();
+            return null;
+        }).when(service).beginSend(any());
     }
 
     /**

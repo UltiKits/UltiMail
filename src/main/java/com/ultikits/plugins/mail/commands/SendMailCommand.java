@@ -195,7 +195,7 @@ public class SendMailCommand extends BaseCommandExecutor {
         conversation.getContext().setSessionData(SESSION_MAIL_SERVICE, mailService);
         conversation.getContext().setSessionData(SESSION_MESSAGES, messages);
         conversation.getContext().setSessionData(SESSION_ATTACHMENT, items);
-        conversation.begin();
+        mailService.beginSend(conversation);
     }
 
     /**

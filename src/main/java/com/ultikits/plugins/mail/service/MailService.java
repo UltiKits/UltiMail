@@ -19,6 +19,7 @@ import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.ui.Delivery;
 import com.ultikits.ultitools.ui.UiService;
 
 import net.kyori.adventure.audience.Audience;
@@ -27,6 +28,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.conversations.Conversation;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
@@ -39,6 +41,7 @@ import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.*;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,6 +94,9 @@ public class MailService {
     private final Map<Player, Deque<ReceiverLookup>> receiverLookups = new IdentityHashMap<>();
 
     private record ReceiverLookup(String name, Consumer<UUID> next) {}
+
+    /** Sends whose sender is asked for the mail's text; they can hold an attachment. Server thread only. */
+    private final Set<Conversation> openSends = new LinkedHashSet<>();
 
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
@@ -536,29 +542,47 @@ public class MailService {
      * Call it on the server thread.
      */
     public void giveBack(Player player, ItemStack... items) {
-        ItemReturns.give(ui, player, undelivered -> {
-            try {
-                keepInMailbox(player, undelivered);
-            } catch (RuntimeException failure) {
-                plugin.getLogger().error(failure, "Returning items to " + player.getName() + " ("
-                    + player.getUniqueId() + ") failed. Check the player's mailbox and the ground before restoring any "
-                    + "by hand: " + undelivered);
+        List<ItemStack> rest = ItemReturns.addToInventory(player, items);
+        if (rest.isEmpty()) {
+            return;
+        }
+        CompletionStage<Delivery> delivery;
+        try {
+            delivery = ui.deliver(player, rest);
+        } catch (RuntimeException | LinkageError failure) {
+            plugin.getLogger().error(failure, "The framework could not deliver items to " + player.getName());
+            keepInMailbox(player, rest);
+            return;
+        }
+        delivery.thenAccept(result -> {
+            if (!result.undelivered().isEmpty()) {
+                keepInMailbox(player, result.undelivered());
             }
-        }, items);
+        });
     }
 
-    /** Stores the items as mail to their owner, in halves if they are too many or too large for one mail. */
+    /**
+     * Stores the items as mail to their owner, in halves if they are too many or too large for one mail. Drops
+     * them if no mail can be made, for example because the server is stopping and has closed the framework.
+     */
     private void keepInMailbox(Player player, List<ItemStack> items) {
-        String payload = null;
+        MailData mail = null;
         if (items.size() <= CLAIM_SLOTS) {
             try {
-                payload = prepareAttachmentPayload(items.toArray(new ItemStack[0]));
+                mail = createMailData(null, "System", player.getUniqueId().toString(), player.getName(),
+                    plain(messages.render(messages.key("mail.returned.subject"), player)),
+                    plain(messages.render(messages.key("mail.returned.content"), player)),
+                    items.toArray(new ItemStack[0]), null);
             } catch (AttachmentPreparationFailure failure) {
                 plugin.getLogger().warn(items.size() + " returned stacks of " + player.getName()
                     + " do not fit in one mail: " + failure.getMessage());
+            } catch (RuntimeException | LinkageError failure) {
+                plugin.getLogger().error(failure, "No mail could be made for returned items of " + player.getName());
+                dropOrLog(player, items, "none");
+                return;
             }
         }
-        if (payload == null) {
+        if (mail == null) {
             if (items.size() > 1) {
                 int half = items.size() / 2;
                 keepInMailbox(player, items.subList(0, half));
@@ -569,10 +593,18 @@ public class MailService {
             return;
         }
 
-        MailData mail = createMailWithPayload(null, "System", player.getUniqueId().toString(), player.getName(),
-            plain(messages.render(messages.key("mail.returned.subject"), player)),
-            plain(messages.render(messages.key("mail.returned.content"), player)), payload, null);
         mail.setId(UUID.randomUUID().toString());
+        try {
+            storeReturned(player, items, mail);
+        } catch (RuntimeException | Error failure) {
+            // The mail may be stored or the items may be on the ground, so neither is tried again.
+            plugin.getLogger().error(failure, "Returning items as mail " + routeOf(mail, player) + " failed. Check "
+                + "the player's mailbox and the ground before restoring any by hand: itemsBase64="
+                + encodedItems(mail));
+        }
+    }
+
+    private void storeReturned(Player player, List<ItemStack> items, MailData mail) {
         String route = routeOf(mail, player);
         WriteResult result = insertMail(mail, "Mail write failed for returned items, mail " + route);
         if (result == WriteResult.UNKNOWN) {
@@ -606,7 +638,7 @@ public class MailService {
         String details;
         try {
             details = "itemsBase64=" + serializeItems(refused.toArray(new ItemStack[0])).replaceAll("\\s", "");
-        } catch (AttachmentPreparationFailure failure) {
+        } catch (RuntimeException | LinkageError failure) {
             details = "items=" + refused;
         }
         plugin.getLogger().error(status + "The player does not have these; restore them by hand: " + details);
@@ -941,7 +973,7 @@ public class MailService {
         }
         // Tells an earlier unconfirmed claim that was retried from one whose items are still owed.
         plugin.getLogger().info("The claim of mail " + route + " was recorded and its items were handed over. "
-            + "Do not restore them.");
+            + "Do not restore them, unless a line about returned items of this player says so.");
         return ClaimResult.claimed(items);
     }
 
@@ -1550,6 +1582,7 @@ public class MailService {
     }
 
     private void startLookup(Player sender, ReceiverLookup lookup) {
+        messages.send(sender, messages.key("mail.send.looking_up"), Arg.string("player", lookup.name()));
         scheduler.async().run(() -> {
             Runnable answer;
             try {
@@ -1605,6 +1638,21 @@ public class MailService {
         receiverLookups.clear();
         cancelled.forEach((sender, waiting) ->
             waiting.forEach(lookup -> messages.send(sender, messages.key("mail.send.cancelled"))));
+    }
+
+    /** Begins a send that asks for the mail's text, so that {@link #cancelOpenSends()} can end it. */
+    public void beginSend(Conversation send) {
+        openSends.add(send);
+        send.addConversationAbandonedListener(ended -> openSends.remove(send));
+        send.begin();
+    }
+
+    /**
+     * Ends every send that still waits for its text, which returns its attachment. The module calls this when it
+     * stops: a server stop disconnects the players only after the framework and the storage are closed.
+     */
+    public void cancelOpenSends() {
+        List.copyOf(openSends).forEach(Conversation::abandon);
     }
 
     /**

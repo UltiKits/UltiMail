@@ -1,14 +1,10 @@
 package com.ultikits.plugins.mail.util;
 
-import com.ultikits.ultitools.ui.UiService;
-
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.function.Consumer;
 
 /**
  * The single place this module hands items back to a player.
@@ -31,21 +27,15 @@ public final class ItemReturns {
     }
 
     /**
-     * Gives {@code items} to {@code player}. What fits is in the inventory when this method returns, so a
-     * return made while the player quits is still covered by the save that follows. The framework then tries
-     * to deliver the rest on a later tick, into the inventory or on the ground, and reports what it could not
-     * deliver: a refused drop, or everything if the player has left by then.
+     * Puts {@code items} into the player's inventory. What fits is there when this method returns, so a return
+     * made while the player quits is still covered by the save that follows.
      * <p>
      * Null and air entries are ignored, so callers do not have to filter their own arrays -- an attachment
      * array read back out of a conversation's session data legitimately contains both.
      *
-     * @param ui          delivers what does not fit
-     * @param player      the player to give the items to, never {@code null}
-     * @param undelivered receives the items that reached neither the inventory nor the ground; not called if
-     *                    there are none
-     * @param items       the items to give; may be empty, and may contain nulls
+     * @return the items that did not fit
      */
-    public static void give(UiService ui, Player player, Consumer<List<ItemStack>> undelivered, ItemStack... items) {
+    public static List<ItemStack> addToInventory(Player player, ItemStack... items) {
         List<ItemStack> real = new ArrayList<>(items.length);
         for (ItemStack item : items) {
             if (item != null && !item.getType().isAir()) {
@@ -53,18 +43,9 @@ public final class ItemReturns {
             }
         }
         if (real.isEmpty()) {
-            return;
+            return List.of();
         }
-        Map<Integer, ItemStack> overflow =
-                player.getInventory().addItem(real.toArray(new ItemStack[0]));
-        if (overflow.isEmpty()) {
-            return;
-        }
-        ui.deliver(player, List.copyOf(overflow.values())).thenAccept(delivery -> {
-            if (!delivery.undelivered().isEmpty()) {
-                undelivered.accept(delivery.undelivered());
-            }
-        });
+        return List.copyOf(player.getInventory().addItem(real.toArray(new ItemStack[0])).values());
     }
 
     /**
