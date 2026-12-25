@@ -94,12 +94,50 @@ final class LegacyMailPaperIT {
                     .contains("did not run before UltiMail stopped. They run when the mail is read again.")
                     .doesNotContain("LEGACY_MAIL_COMMAND_RAN").doesNotContain("attached commands ran");
             assertThat(commandsExecuted(directory, "legacy-mail-0001")).isFalse();
+
+            // Stops while a broadcast with items stores its mails (UltiKits/UltiMail#143).
+            assertThat(stopped).contains("BROADCAST_STARTED taken=true").doesNotContain("Broadcast write failed");
+            var ended = Pattern.compile("The broadcast of BroadcastAdmin \\([-0-9a-f]+\\) ended early: (\\d+) of 1000 "
+                    + "mails are confirmed as stored\\. Do not return its items to the sender: the stored mails hold "
+                    + "them\\. Players without a mail: (.*)").matcher(stopped);
+            assertThat(ended.find()).withFailMessage(() -> "No line about the broadcast:\n" + stopped).isTrue();
+            int stored = Integer.parseInt(ended.group(1));
+            List<String> receivers = broadcastReceivers(directory);
+            assertThat(receivers).hasSize(stored).hasSizeBetween(1, 999);
+            assertThat(List.of(ended.group(2).split(", "))).hasSize(1000 - stored).doesNotContainAnyElementsOf(receivers);
         }
     }
 
+    /** Who has a mail of the broadcast that holds the items. */
+    private static List<String> broadcastReceivers(Path directory) throws SQLException {
+        List<String> receivers = new java.util.ArrayList<>();
+        try (var connection = DriverManager.getConnection(database(directory));
+             var query = connection.prepareStatement("SELECT receiver_uuid FROM mail_messages "
+                     + "WHERE content = 'Slow' AND items IS NOT NULL");
+             var rows = query.executeQuery()) {
+            while (rows.next()) {
+                receivers.add(rows.getString(1));
+            }
+        }
+        return receivers;
+    }
+
+    /** Makes every mail with the content {@code Slow} take about 20 ms, so that a stop hits the broadcast. */
+    private static void slowBroadcastWrites(Path directory) throws SQLException {
+        try (var connection = DriverManager.getConnection(database(directory)); var statement = connection.createStatement()) {
+            statement.execute("CREATE VIEW slow_mail AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL "
+                    + "SELECT x + 1 FROM c WHERE x < 200000) SELECT max(x) AS x FROM c");
+            statement.execute("CREATE TRIGGER slow_mail_insert AFTER INSERT ON mail_messages "
+                    + "WHEN NEW.content = 'Slow' BEGIN SELECT x FROM slow_mail; END");
+        }
+    }
+
+    private static String database(Path directory) {
+        return "jdbc:sqlite:" + directory.resolve("plugins/UltiTools/sqliteDB/UltiMail.db");
+    }
+
     private static boolean commandsExecuted(Path directory, String mail) throws SQLException {
-        String url = "jdbc:sqlite:" + directory.resolve("plugins/UltiTools/sqliteDB/UltiMail.db");
-        try (var connection = DriverManager.getConnection(url);
+        try (var connection = DriverManager.getConnection(database(directory));
              var query = connection.prepareStatement("SELECT commands_executed FROM mail_messages WHERE id = ?")) {
             query.setString(1, mail);
             try (var rows = query.executeQuery()) {
@@ -139,6 +177,7 @@ final class LegacyMailPaperIT {
         try (InputStream fixture = resource("/legacy/UltiMail-2.1.0.db")) {
             Files.copy(fixture, Files.createDirectories(framework.resolve("sqliteDB")).resolve("UltiMail.db"));
         }
+        slowBroadcastWrites(directory);
         Files.copy(moduleJar(), framework.resolve("plugins").resolve("UltiMail.jar"));
         stageProbePlugin(plugins.resolve("LegacyReadProbe.jar"));
     }

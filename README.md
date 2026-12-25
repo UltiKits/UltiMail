@@ -164,14 +164,25 @@ whether items were handed over or commands ran, check the server logs before you
 （UltiKits/UltiMail#130）。
 
 **A stop can take longer when MySQL accepts connections but does not answer writes.** For each mail whose attached
-commands were about to run when the server stops, UltiMail waits for one write: up to about 60 seconds with the
-default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
+commands were about to run when the server stops, and for each broadcast that is still storing its mails, UltiMail
+waits for one write: up to about 60 seconds with the default `mysql.socketTimeout` of 30 seconds, because closing a TLS connection can take as long again. Without TLS
 it is about 30 seconds. The driver uses TLS when MySQL offers it. Usually this is no mail or one
-(UltiKits/UltiMail#131).
+(UltiKits/UltiMail#131). A running server can pause in the same way, for example while it stores a `/sendmail` mail
+or the first mail of `/mail sendall <content> items` (UltiKits/UltiMail#143).
 
-**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，UltiMail 就要等待一次写入。`mysql.socketTimeout`
+**MySQL 能连接但不响应写入时，停服可能变慢。** 停服时每有一封附带命令正要执行的邮件，或一次仍在存入邮件的群发，UltiMail 就要等待一次写入。`mysql.socketTimeout`
 默认为 30 秒，而关闭 TLS 连接可能再等同样长的时间，因此最长约 60 秒；不使用 TLS 时约 30 秒。只要 MySQL 支持，驱动就会使用 TLS。
-通常没有或只有一封（UltiKits/UltiMail#131）。
+通常没有或只有一封（UltiKits/UltiMail#131）。服务器运行期间也可能这样停顿，例如存入 `/sendmail` 的邮件
+或 `/mail sendall <内容> items` 的第一封邮件时（UltiKits/UltiMail#143）。
+
+**A broadcast does not continue after a restart.** If the server stops while `/mail sendall` is still storing its
+mails, the mails that are stored stay valid and the others are not sent. The server log then has a WARNING that starts
+with `The broadcast of <player>`: it says how many mails are stored and lists the UUIDs of the players who did not
+get one. Attached items are not returned, because the stored mails hold them (UltiKits/UltiMail#143).
+
+**群发不会在重启后继续。** `/mail sendall` 仍在存入邮件时服务器停止，已存入的邮件有效，其余的不会发送。服务器日志会有一条以
+`The broadcast of <玩家>` 开头的 WARNING，写明已存入多少封，并列出没有收到邮件的玩家 UUID。附带的物品不会退还，因为它们
+在已存入的邮件中（UltiKits/UltiMail#143）。
 
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
@@ -454,6 +465,19 @@ behaviour behind unchanged signatures are outside such an audit.
 UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模块引用的 19 个 UltiTools 类在 6.3.0 中都存在；
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
+
+**4.0.2 reference audit.** The audited JAR (`UltiMail-4.0.2.jar` from a clean build of commit `adafba4`) has
+SHA-256 `a713cc0ebf13f518b1eec39903c79845545e78989f775d878893f52e7e6d8f3d`. The released JAR is rebuilt from the
+merge commit, so its hash differs. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
+(SHA-256 `7589ec18f6de94c1d190ee14e3b7bad18e0e4d9d160dd4a21e81fa921c9bbe8c`) in the same way as 4.0.0: 71 classes and
+96 members (3 field, 59 method and 34 interface-method references) of `com.ultikits.ultitools`. Unresolved symbols:
+**0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 80 unresolved symbols. Reflection and
+behaviour behind unchanged signatures are outside such an audit.
+
+**4.0.2 引用核查。** 核查对象 JAR（提交 `adafba4` 的 clean build 产出的 `UltiMail-4.0.2.jar`）的 SHA-256 见上；发布的 JAR 由合并提交
+重新构建，因此哈希不同。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），核查方法与 4.0.0 相同：
+`com.ultikits.ultitools` 的 71 个类和 96 个成员（字段 3、方法 59、接口方法 34）。未解析符号：**0**。作为对照，同一 JAR 对照
+UltiTools-API 6.4.0 会报 80 个未解析符号。反射以及签名不变的行为变化不在这类核查范围内。
 
 **4.0.1 reference audit.** The audited JAR (`UltiMail-4.0.1.jar` from a clean build of commit `8af4b21`) has
 SHA-256 `ac4c13dc4f136c37262eef927b148f64c270883cf5dc2a114c2e7e49181f023b`. The released JAR is rebuilt from the

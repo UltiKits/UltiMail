@@ -2341,40 +2341,6 @@ class MailServiceTest {
                 });
         }
 
-        @org.junit.jupiter.params.ParameterizedTest
-        @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-        void disconnectedBroadcastSenderLeavesRecoverableRefund(boolean reconnected) throws Exception {
-            var scheduler = new com.ultikits.plugins.mail.utils.TestScheduler();
-            List<Runnable> pending = new ArrayList<>();
-            scheduler.globalOverride = pending::add;
-            scheduler.entityOverride = ignored -> { }; // Retired on disconnect.
-            injectField(mailService, "scheduler", scheduler);
-            UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
-            injectField(mailService, "plugin", plugin);
-            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{receiver});
-            ItemStack attachment = mock(ItemStack.class);
-            when(attachment.getType()).thenReturn(Material.DIAMOND);
-            doThrow(new DataAccessException("rejected")).when(mockDataOperator).insert(any(MailData.class));
-
-            try (var ignored = mockConstruction(BukkitObjectOutputStream.class, (stream, context) ->
-                    ((java.io.ByteArrayOutputStream) context.arguments().get(0)).writeBytes(new byte[]{1, 2, 3}))) {
-                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
-            }
-            ArgumentCaptor<MailData> attempted = ArgumentCaptor.forClass(MailData.class);
-            verify(mockDataOperator).insert(attempted.capture());
-            Player replacement = mock(Player.class);
-            lenient().when(replacement.getUniqueId()).thenReturn(senderUuid);
-            mockedBukkit.when(() -> Bukkit.getPlayer(senderUuid)).thenReturn(reconnected ? replacement : null);
-            lenient().when(sender.isOnline()).thenReturn(reconnected);
-            pending.forEach(Runnable::run);
-
-            verifyNoInteractions(senderInventory);
-            verify(replacement, never()).getInventory();
-            verify(plugin.getLogger()).error(ArgumentMatchers.<String>argThat(line ->
-                line.contains(senderUuid.toString()) && line.contains(attempted.getValue().getId())
-                    && line.contains("AQID")));
-        }
-
         @Test
         @DisplayName("应该给所有离线玩家发送邮件")
         void shouldSendToAllOfflinePlayers() {
@@ -2527,7 +2493,7 @@ class MailServiceTest {
             try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class,
                 (output, context) -> doThrow(new IOException("simulated serialization failure"))
                     .when(output).writeObject(attachment))) {
-                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
                 assertThat(stream.constructed()).hasSize(1);
             }
 
@@ -2549,7 +2515,7 @@ class MailServiceTest {
             doThrow(new DataAccessException("connection lost")).when(mockDataOperator).insert(any(MailData.class));
 
             try (MockedConstruction<BukkitObjectOutputStream> stream = mockConstruction(BukkitObjectOutputStream.class)) {
-                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isTrue();
+                assertThat(mailService.trySendToAll(sender, "Gifts", new ItemStack[]{attachment})).isFalse();
             }
 
             verify(mockDataOperator).insert(any(MailData.class));

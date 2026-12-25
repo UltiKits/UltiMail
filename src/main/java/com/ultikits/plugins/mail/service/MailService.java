@@ -31,6 +31,7 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.conversations.Conversation;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.util.io.BukkitObjectInputStream;
 import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.yaml.snakeyaml.external.biz.base64Coder.Base64Coder;
@@ -49,6 +50,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Service for managing mail system.
@@ -97,6 +99,9 @@ public class MailService {
 
     /** Sends whose sender is asked for the mail's text; they can hold an attachment. Server thread only. */
     private final Set<Conversation> openSends = new LinkedHashSet<>();
+
+    /** Broadcasts that are not finished. The module logs them when it stops. */
+    private final Set<Broadcast> broadcasts = ConcurrentHashMap.newKeySet();
 
     // Cooldown tracking
     private final Map<UUID, Long> sendCooldowns = new ConcurrentHashMap<>();
@@ -415,125 +420,218 @@ public class MailService {
      * @param items Attached items (can be null, will be cloned for each player)
      */
     public void sendToAll(Player sender, String content, ItemStack[] items) {
-        queueBroadcast(sender, content, items, null);
+        Broadcast broadcast = newBroadcast(sender, content);
+        if (broadcast == null) {
+            return;
+        }
+        startBroadcast(broadcast, () -> {
+            try {
+                broadcast.payload = prepareAttachmentPayload(items);
+            } catch (AttachmentPreparationFailure failure) {
+                broadcasts.remove(broadcast);
+                tell(sender, attachmentFailureKey(failure));
+                return;
+            }
+            continueBroadcast(broadcast, null);
+        });
     }
 
     /**
-     * Schedules the broadcast if at least one player other than the sender is known.
+     * Sends the items to all other players and takes custody of them: when this method returns, they are either in
+     * a stored mail or back with the sender. The first mail is stored before it returns, so that a server stop
+     * cannot lose them (UltiKits/UltiMail#143); the others are stored asynchronously. Call it on the server thread.
      *
-     * @return whether the broadcast was scheduled and took custody of the supplied items
+     * @return {@code true} if the items were taken; {@code false} if nothing was sent and they were given back,
+     *     because there is no other player, they cannot be attached or storage rejected the first mail. If storage
+     *     could not confirm that mail, the items count as taken and the server log names them.
      */
     public boolean trySendToAll(Player sender, String content, ItemStack[] items) {
-        return queueBroadcast(sender, content, items, items);
-    }
-
-    private boolean queueBroadcast(Player sender, String content, ItemStack[] items, ItemStack[] refundable) {
-        UUID senderId = sender.getUniqueId();
-        OfflinePlayer[] players = Bukkit.getOfflinePlayers();
-        long recipients = Arrays.stream(players).filter(offline -> !senderId.equals(offline.getUniqueId())).count();
-        if (recipients == 0) {
-            messages.send(sender, messages.key("mail.sendall.no_recipients"));
+        ItemStack[] taken = items == null ? new ItemStack[0] : items;
+        Broadcast broadcast = newBroadcast(sender, content);
+        if (broadcast == null) {
             // The selector COMMITted these items to the module before the callback ran, so the
             // decision point that refuses the send owns the refund -- a caller-side else was
             // dropped once already and can be dropped again (P1-1, UltiKits/UltiMail#75 review).
-            if (refundable != null) {
-                giveBack(sender, refundable);
-            }
+            giveBack(sender, taken);
             return false;
         }
+        try {
+            broadcast.payload = prepareAttachmentPayload(taken);
+        } catch (AttachmentPreparationFailure failure) {
+            messages.send(sender, messages.key(attachmentFailureKey(failure)));
+            giveBack(sender, taken);
+            return false;
+        }
+        OfflinePlayer first = broadcast.waiting.peek();
+        WriteResult result = broadcast.storeNext();
+        if (result == WriteResult.NOT_STORED) {
+            messages.send(sender, messages.key("mail.sendall.storage_failed"));
+            giveBack(sender, taken);
+            return false;
+        }
+        // From here on a mail holds the items, or may hold them. Nothing may give them back or throw.
+        if (result == WriteResult.STORED) {
+            startBroadcast(broadcast, () -> continueBroadcast(broadcast, first));
+        }
+        return true;
+    }
 
+    /** One broadcast. A mail is stored and counted under this object's lock, so a stop sees both or neither. */
+    private final class Broadcast {
+        private final Player sender;
+        private final String senderUuid;
+        private final String senderName;
+        private final String subject;
+        private final String content;
+        private final Deque<OfflinePlayer> waiting;
+        private final int recipients;
+        /** Every known player, the sender included: the total that the progress line shows. */
+        private final int known;
+        private String payload;
+        private int sent;
+        private volatile boolean stopped;
+
+        private Broadcast(Player sender, String subject, String content, List<OfflinePlayer> recipients, int known) {
+            this.sender = sender;
+            this.senderUuid = sender.getUniqueId().toString();
+            this.senderName = sender.getName();
+            this.subject = subject;
+            this.content = content;
+            this.waiting = new ArrayDeque<>(recipients);
+            this.recipients = recipients.size();
+            this.known = known;
+        }
+
+        /** Stores the mail of the first waiting recipient, or returns {@code UNCHANGED} if the module has stopped. */
+        private synchronized WriteResult storeNext() {
+            if (stopped) {
+                return WriteResult.UNCHANGED;
+            }
+            OfflinePlayer recipient = waiting.element();
+            MailData mail = createMailWithPayload(senderUuid, senderName, recipient.getUniqueId().toString(),
+                recipient.getName() != null ? recipient.getName() : "Unknown", subject, content, payload, null);
+            mail.setId(UUID.randomUUID().toString());
+            String route = mail.getId() + " from " + senderUuid + " to " + mail.getReceiverUuid()
+                + " (confirmed deliveries: " + sent + "/" + recipients + ")";
+            WriteResult result = insertMail(mail, "Broadcast write failed for mail " + route);
+            if (result == WriteResult.STORED) {
+                sent++;
+            } else if (result == WriteResult.UNKNOWN) {
+                logUnconfirmed(mail, "Broadcast mail " + route + " may or may not be stored, and the "
+                    + "broadcast stopped.", "Do not restore the items yet.",
+                    sent == 0 ? "it is still missing and the sender does not have them"
+                        : "it is still missing, and give them to the recipient: the earlier recipients "
+                            + "already have their copies");
+                tell(sender, "mail.sendall.storage_unknown",
+                    Arg.number("sent", sent), Arg.string("mail", mail.getId()));
+            }
+            if (result != WriteResult.NOT_STORED) {
+                waiting.remove();
+            }
+            return result;
+        }
+
+        /** Ends the broadcast after the write in progress. The first call logs who did not get a mail. */
+        private synchronized void end() {
+            if (!broadcasts.remove(this) || waiting.isEmpty()) {
+                return;
+            }
+            plugin.getLogger().warn("The broadcast of " + senderName + " (" + senderUuid + ") ended early: " + sent
+                + " of " + recipients + " mails are confirmed as stored." + (sent > 0 && payload != null
+                    ? " Do not return its items to the sender: the stored mails hold them." : "")
+                + (sent > 0 ? " Players without a mail: " + waiting.stream()
+                    .map(player -> player.getUniqueId().toString()).collect(Collectors.joining(", ")) : ""));
+        }
+    }
+
+    /** Returns null, and tells the sender, if there is no other player. */
+    private Broadcast newBroadcast(Player sender, String content) {
+        UUID senderId = sender.getUniqueId();
+        OfflinePlayer[] players = Bukkit.getOfflinePlayers();
+        List<OfflinePlayer> recipients = Arrays.stream(players)
+            .filter(offline -> !senderId.equals(offline.getUniqueId())).toList();
+        if (recipients.isEmpty()) {
+            messages.send(sender, messages.key("mail.sendall.no_recipients"));
+            return null;
+        }
         // The stored subject is plain text rendered once in the sender's language, as in 6.x --
         // every recipient's copy carries the same subject.
         String subject = PlainTextComponentSerializer.plainText()
             .serialize(messages.render(messages.key("mail.sendall.sent"), sender));
-        String senderUuid = senderId.toString();
-        String senderName = sender.getName();
-
-        scheduler.async().run(() -> {
-            String payload;
-            try {
-                payload = prepareAttachmentPayload(items);
-            } catch (AttachmentPreparationFailure failure) {
-                scheduleBroadcastFailure(sender, refundable, null, attachmentFailureKey(failure));
-                return;
-            }
-            int total = players.length;
-            int sent = 0;
-
-            for (OfflinePlayer offline : players) {
-                if (senderId.equals(offline.getUniqueId())) {
-                    continue; // Skip sender
-                }
-
-                MailData mail = createMailWithPayload(senderUuid, senderName,
-                    offline.getUniqueId().toString(),
-                    offline.getName() != null ? offline.getName() : "Unknown",
-                    subject, content, payload, null);
-                mail.setId(UUID.randomUUID().toString());
-                String route = mail.getId() + " from " + senderUuid + " to " + mail.getReceiverUuid()
-                    + " (confirmed deliveries: " + sent + "/" + recipients + ")";
-                WriteResult result = insertMail(mail, "Broadcast write failed for mail " + route);
-                if (result != WriteResult.STORED) {
-                    if (result == WriteResult.UNKNOWN) {
-                        logUnconfirmed(mail, "Broadcast mail " + route + " may or may not be stored, and the "
-                            + "broadcast stopped.", "Do not restore the items yet.",
-                            sent == 0 ? "it is still missing and the sender does not have them"
-                                : "it is still missing, and give them to the recipient: the earlier recipients "
-                                    + "already have their copies");
-                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_unknown",
-                            Arg.number("sent", sent), Arg.string("mail", mail.getId()));
-                    } else if (sent > 0) {
-                        scheduleBroadcastFailure(sender, null, null, "mail.sendall.storage_partial",
-                            Arg.number("sent", sent), Arg.number("total", recipients));
-                    } else {
-                        scheduleBroadcastFailure(sender, refundable, mail, "mail.sendall.storage_failed");
-                    }
-                    return;
-                }
-                sent++;
-
-                if (offline.isOnline()) {
-                    Player onlinePlayer = offline.getPlayer();
-                    if (onlinePlayer != null) {
-                        notifyReceiver(onlinePlayer.getName(), senderName);
-                    }
-                }
-
-                // Progress update every 50 players
-                if (sent % 50 == 0) {
-                    final int currentSent = sent;
-                    scheduler.entity(sender).run(() -> messages.send(sender,
-                        messages.key("mail.sendall.progress"),
-                        Arg.number("sent", currentSent), Arg.number("total", total)));
-                }
-            }
-
-            // Final notification
-            scheduler.entity(sender).run(() ->
-                messages.send(sender, messages.key("mail.sendall.sent")));
-        });
-        return true;
+        return new Broadcast(sender, subject, content, recipients, players.length);
     }
 
-    private void scheduleBroadcastFailure(Player sender, ItemStack[] returned, MailData failedMail,
-                                          String noticeKey, Arg... args) {
-        // An entity task can retire on quit without ever reaching the refund.
-        boolean refund = returned != null && returned.length > 0;
-        var context = refund ? scheduler.global() : scheduler.entity(sender);
-        context.run(() -> {
-            if (refund && Bukkit.getPlayer(sender.getUniqueId()) != sender) {
-                String details = failedMail == null || failedMail.getItems() == null
-                    ? "unprepared items=" + Arrays.toString(returned)
-                    : "mail=" + failedMail.getId() + " itemsBase64=" + encodedItems(failedMail);
-                plugin.getLogger().error("Undelivered broadcast refund for " + sender.getUniqueId()
-                    + " (zero deliveries). Restore manually: " + details);
+    private void startBroadcast(Broadcast broadcast, Runnable work) {
+        broadcasts.add(broadcast);
+        try {
+            scheduler.async().run(work);
+        } catch (RejectedExecutionException | IllegalPluginAccessException stopped) {
+            broadcast.end();
+        }
+    }
+
+    /**
+     * Stores the mails that are still waiting. Runs on a worker.
+     *
+     * @param stored the recipient whose mail is stored already but who is not told yet, or null
+     */
+    private void continueBroadcast(Broadcast broadcast, OfflinePlayer stored) {
+        try {
+            if (stored != null) {
+                announce(broadcast, stored);
+            }
+            OfflinePlayer next;
+            while ((next = broadcast.waiting.peek()) != null) {
+                WriteResult result = broadcast.storeNext();
+                if (result == WriteResult.STORED) {
+                    announce(broadcast, next);
+                    continue;
+                }
+                if (result == WriteResult.NOT_STORED && broadcast.sent > 0) {
+                    tell(broadcast.sender, "mail.sendall.storage_partial",
+                        Arg.number("sent", broadcast.sent), Arg.number("total", broadcast.recipients));
+                } else if (result == WriteResult.NOT_STORED) {
+                    tell(broadcast.sender, "mail.sendall.storage_failed");
+                }
                 return;
             }
-            if (refund) {
-                giveBack(sender, returned);
+            tell(broadcast.sender, "mail.sendall.sent");
+        } finally {
+            broadcast.end();
+        }
+    }
+
+    private void announce(Broadcast broadcast, OfflinePlayer recipient) {
+        if (recipient.isOnline()) {
+            Player onlinePlayer = recipient.getPlayer();
+            if (onlinePlayer != null) {
+                notifyReceiver(onlinePlayer.getName(), broadcast.senderName);
             }
-            messages.send(sender, messages.key(noticeKey), args);
-        });
+        }
+        // Progress update every 50 players
+        if (broadcast.sent % 50 == 0) {
+            tell(broadcast.sender, "mail.sendall.progress",
+                Arg.number("sent", broadcast.sent), Arg.number("total", broadcast.known));
+        }
+    }
+
+    /** Sends a message on the player's next tick. After the module has stopped there is none, and none is sent. */
+    private void tell(Player player, String noticeKey, Arg... args) {
+        try {
+            scheduler.entity(player).run(() -> messages.send(player, messages.key(noticeKey), args));
+        } catch (RejectedExecutionException | IllegalPluginAccessException stopped) {
+            // The stop must not end the worker before the broadcast is settled.
+        }
+    }
+
+    /**
+     * Ends every unfinished broadcast and logs how many of its mails are stored and who did not get one. Waits for
+     * the write in progress, so that the log is right. The module calls this when it stops: storage is still open.
+     */
+    public void stopBroadcasts() {
+        List<Broadcast> unfinished = List.copyOf(broadcasts);
+        unfinished.forEach(broadcast -> broadcast.stopped = true);
+        unfinished.forEach(Broadcast::end);
     }
 
     /**

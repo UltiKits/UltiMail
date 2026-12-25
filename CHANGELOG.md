@@ -5,6 +5,54 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [4.0.2] - 2026-12-25
+
+Requires UltiTools-API 7.8.0 or later. When updating from 4.0.1, replace the JAR and restart the server; settings and
+stored mail do not change. When updating from an earlier version, first read each of these changelog
+sections that is newer than your version, in this order:
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#400---2026-12-24)
+5. [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#401---2026-12-25)
+
+需要 UltiTools-API 7.8.0 或更高版本。从 4.0.1 升级时，更换 JAR 并重启服务器即可，设置和已存的邮件不变。从更早的版本升级时，请先按顺序阅读下列更新日志中比你当前版本新的各节：
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#400---2026-12-24)
+5. [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.2/CHANGELOG.md#401---2026-12-25)
+
+### Changed
+
+- `/mail sendall <content> items` now stores its first mail before it takes the items. If storage does not answer,
+  the server can pause for that one write, as it already can for `/sendmail`; the other mails are still stored in the
+  background (UltiKits/UltiMail#143).
+- For plugins that use `MailService`: `trySendToAll` now also returns `false` when the items cannot be attached or
+  storage rejected the first mail. As before, `false` means that it has already given the items back. Call it on the
+  server thread (UltiKits/UltiMail#143).
+- `/mail sendall <内容> items` 现在先存入第一封邮件，再取走物品。如果存储没有响应，服务器可能因这一次写入而停顿，
+  与 `/sendmail` 相同；其余邮件仍在后台存入（UltiKits/UltiMail#143）。
+- 对使用 `MailService` 的插件：物品无法附加，或存储拒绝第一封邮件时，`trySendToAll` 现在也返回 `false`。与以前一样，
+  `false` 表示物品已经退还。请在主线程调用（UltiKits/UltiMail#143）。
+
+### Fixed
+
+- The items of `/mail sendall <content> items` are no longer lost when the server stops before the first mail is
+  stored, or right after storage rejected it: they are either in a stored mail or back with the sender.
+  If storage cannot confirm whether the first mail was stored, the items are still not returned; the server log
+  contains them (UltiKits/UltiMail#143).
+- When the server stops or storage fails while a broadcast is still being stored, the server log now says how many
+  mails are stored and lists the UUIDs of the players who did not get one. The rest is not sent
+  after a restart (UltiKits/UltiMail#143).
+- 服务器在第一封邮件存入之前，或存储刚拒绝它之后停止时，`/mail sendall <内容> items` 的物品不再丢失：物品要么在已存入的
+  邮件中，要么已退还给发送者。如果存储无法确认第一封邮件是否已存入，物品仍不会退还，而是记录在服务器日志中
+  （UltiKits/UltiMail#143）。
+- 群发尚未全部存入时服务器停止或存储失败，服务器日志现在会写明已存入多少封，并列出没有收到邮件的玩家 UUID。
+  重启后不会继续发送其余邮件（UltiKits/UltiMail#143）。
+
 ## [4.0.1] - 2026-12-25
 
 Requires UltiTools-API 7.8.0 or later. When updating from 4.0.0, replace the JAR and restart the server; settings and
