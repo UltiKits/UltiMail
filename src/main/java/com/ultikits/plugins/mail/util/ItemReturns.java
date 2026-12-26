@@ -15,8 +15,8 @@ import java.util.List;
  * another plugin without an exception, which destroyed them as well ({@code UltiKits/UltiMail#135}).
  * <p>
  * "Single place" is meant literally, and is checkable: {@code grep -rn "addItem\|dropItem"
- * src/main/java} finds no hand-over outside this class. Other classes reach it through
- * {@code MailService#giveBack}, which decides what happens to the items it could not deliver.
+ * src/main/java} finds no hand-over outside this class. Other classes reach it through {@code MailService},
+ * which decides what happens to the items that did not fit.
  *
  * @author wisdomme
  * @version 1.2.0
@@ -49,7 +49,7 @@ public final class ItemReturns {
     }
 
     /**
-     * Drops {@code items} where the player is, or was last, on the current tick.
+     * Drops {@code items} where the player is, or was last, on the current tick. Only that player can pick them up.
      *
      * @return the items whose drop was refused or failed
      */
@@ -57,7 +57,8 @@ public final class ItemReturns {
         List<ItemStack> refused = new ArrayList<>();
         for (ItemStack item : items) {
             try {
-                if (player.getWorld().dropItemNaturally(player.getLocation(), item).isValid()) {
+                if (player.getWorld().dropItemNaturally(player.getLocation(), item,
+                        drop -> drop.setOwner(player.getUniqueId())).isValid()) {
                     continue;
                 }
             } catch (RuntimeException failure) {

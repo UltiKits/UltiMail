@@ -637,6 +637,7 @@ public class MailService {
     /**
      * Gives items to a player: into the inventory, else on the ground. Items that reach neither, because another
      * plugin refuses the drop or the player has left, are sent to the player as a mail (UltiKits/UltiMail#135).
+     * {@link #claimAttachment} does not use this: it stores what does not fit as a mail at once.
      * Call it on the server thread.
      */
     public void giveBack(Player player, ItemStack... items) {
@@ -996,7 +997,7 @@ public class MailService {
             return status;
         }
 
-        /** The items handed over - as the mail stored them - or an empty array unless claimed. */
+        /** The items of the claimed mail, as it stored them, or an empty array unless claimed. */
         public ItemStack[] getItems() {
             return items;
         }
@@ -1018,10 +1019,14 @@ public class MailService {
      * {@link DataAccessException} the relational backends throw on any SQL error, and a mail that is no
      * longer stored is a failure too (UltiKits/UltiMail#44).
      * <p>
-     * Does NOT check for inventory space - caller should check first; anything that does not fit is
-     * handed over by {@link #giveBack}.
+     * Does NOT check for inventory space. What does not fit is stored in the player's own mailbox as an
+     * unclaimed mail {@code Returned items}, and the player is told. The result is still {@code CLAIMED},
+     * and {@link ClaimResult#getItems()} still names every item of the mail. Only if storage rejects that
+     * mail are the items dropped at the player's location, where only this player can pick them up. Call
+     * it on the server thread.
      * <p>
-     * 先写入「已领取」记录，写入成功后才发放附件；写入失败时拒绝领取，不发放任何物品。
+     * 先写入「已领取」记录，写入成功后才发放附件；写入失败时拒绝领取，不发放任何物品。背包放不下的部分存入玩家自己的邮箱
+     * （一封未领取的「退还的物品」邮件）并提示玩家，结果仍为 {@code CLAIMED}。请在主线程调用。
      *
      * @return the outcome, never null / 结果，不为 null
      */
@@ -1055,13 +1060,16 @@ public class MailService {
             return ClaimResult.notRecorded();
         }
 
-        // Hand the attachment over through the module's one return helper rather than repeating its
-        // addItem/dropItemNaturally pair here: ItemReturns declares itself the single
-        // place this module hands items back, and it also skips the null and air entries a stored
-        // Base64 payload round-trips faithfully -- passing those straight to Inventory#addItem threw
-        // out of this method and aborted the whole claim.
+        // Hand the attachment over through ItemReturns, the single place this module hands items back. It
+        // also skips the null and air entries a stored Base64 payload round-trips faithfully -- passing
+        // those straight to Inventory#addItem threw out of this method and aborted the whole claim.
         try {
-            giveBack(player, items);
+            // Copies: Paper's addItem changes the amount of a stack that fits only in part.
+            List<ItemStack> rest = ItemReturns.addToInventory(player, Arrays.stream(items)
+                .filter(Objects::nonNull).map(ItemStack::clone).toArray(ItemStack[]::new));
+            if (!rest.isEmpty()) {
+                keepInMailbox(player, rest);
+            }
         } catch (RuntimeException failure) {
             // Some items may have arrived, so the claim must not become repeatable.
             plugin.getLogger().error("The claim of mail " + route + " was recorded, but handing over its items "

@@ -78,8 +78,8 @@ mail.commands.not_recorded: "<red>This mail's attached commands could not be rec
 
 # === Returned items ===
 mail.returned.subject: "Returned items"
-mail.returned.content: "These items could not be put in your inventory or dropped on the ground. Claim them here."
-mail.returned.kept: "<yellow><count> item stack(s) did not fit and could not be dropped. They are kept in your mailbox: /mail inbox"
+mail.returned.content: "These items did not fit in your inventory. Claim them here."
+mail.returned.kept: "<yellow><count> item stack(s) did not fit in your inventory. They are kept in your mailbox: /mail inbox"
 mail.returned.failed: "<red>Some of your items could not be returned. Ask an administrator to check the server log (mail <mail>)."
 
 # === Delete Mail ===

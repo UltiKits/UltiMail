@@ -1,6 +1,7 @@
 package com.ultikits.plugins.mail.service;
 
 import com.ultikits.plugins.mail.UltiMail;
+import com.ultikits.plugins.mail.commands.MailCommand;
 import com.ultikits.plugins.mail.commands.SendMailCommand;
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService.ClaimResult.Status;
@@ -31,10 +32,11 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Items that no longer fit while another plugin refuses the drop, on the framework's real {@code UiService} and
- * storage (UltiMail#135): they are kept in the owner's mailbox, and no item is ever both handed over and kept.
+ * Items that do not fit in the inventory, on the framework's real {@code UiService} and storage. A claim keeps them
+ * in the owner's mailbox. Other returns drop them, and keep them there only if the drop is refused (UltiMail#135).
+ * No item is ever both handed over and kept.
  */
-@DisplayName("Items that can be neither given nor dropped")
+@DisplayName("Items that do not fit in the inventory")
 @UltiToolsTest(UltiMail.class)
 class UndeliveredItemsTest {
 
@@ -43,6 +45,9 @@ class UndeliveredItemsTest {
 
     @Autowired
     private SendMailCommand sendMail;
+
+    @Autowired
+    private MailCommand mailCommand;
 
     private ServerMock server;
     private TestTime time;
@@ -94,59 +99,96 @@ class UndeliveredItemsTest {
     }
 
     @Test
-    @DisplayName("a refused drop of a claimed attachment comes back as a mail that can be claimed once")
-    void refusedClaimDropIsKeptInTheMailbox() throws Exception {
-        assertThat(service.sendMailInternal(null, "Shop", player.getName(), "Gift", "Enjoy",
-            new ItemStack[]{new ItemStack(Material.DIAMOND, 5)})).isTrue();
+    @DisplayName("a claim with a full inventory keeps the items as a mail that can be claimed once")
+    void aClaimWithAFullInventoryKeepsTheItemsInTheMailbox() throws Exception {
+        guard.active = false;
         fillInventory(0);
 
-        assertThat(service.claimAttachment(inbox().get(0), player).getStatus()).isEqualTo(Status.CLAIMED);
-        time.advanceTicks(2);
+        MailService.ClaimResult result = claimNewMail(new ItemStack(Material.DIAMOND, 5), new ItemStack(Material.DIAMOND, 7));
 
-        assertThat(dropped()).isZero();
-        assertThat(held()).isZero();
-        assertThat(mailed()).isEqualTo(5);
-        assertThat(messages()).anyMatch(line -> line.contains("kept in your mailbox"));
+        assertThat(result.getStatus()).isEqualTo(Status.CLAIMED);
+        assertThat(amount(List.of(result.getItems()))).isEqualTo(12);
+        assertThat(dropped() + held()).isZero();
+        assertThat(mailed()).isEqualTo(12);
+        assertThat(unclaimed()).singleElement().satisfies(kept -> assertThat(kept.getSubject()).isEqualTo("Returned items"));
+        assertThat(messages()).anyMatch(line ->
+            line.contains("2 item stack(s) did not fit in your inventory. They are kept in your mailbox: /mail inbox"));
 
         player.getInventory().clear();
         MailData kept = unclaimed().get(0);
         assertThat(service.claimAttachment(kept, player).getStatus()).isEqualTo(Status.CLAIMED);
         time.advanceTicks(2);
-        assertThat(held()).isEqualTo(5);
-        assertThat(mailed()).isZero();
+        assertThat(held()).isEqualTo(12);
+        assertThat(mailed() + dropped()).isZero();
         assertThat(service.claimAttachment(kept, player).getStatus()).isEqualTo(Status.NOTHING_TO_CLAIM);
     }
 
     @Test
-    @DisplayName("only the part that does not fit is kept")
+    @DisplayName("only the part of a claim that does not fit is kept, and the result names all items of the mail")
     void onlyTheRestIsKept() {
-        service.sendMailInternal(null, "Shop", player.getName(), "Gift", "Enjoy",
-            new ItemStack[]{new ItemStack(Material.DIAMOND, 60)});
+        guard.active = false;
         fillInventory(0);
         player.getInventory().setItem(3, new ItemStack(Material.DIAMOND, 20));
 
-        service.claimAttachment(inbox().get(0), player);
-        time.advanceTicks(2);
+        MailService.ClaimResult result = claimNewMail(new ItemStack(Material.DIAMOND, 60));
 
         assertThat(held()).isEqualTo(64);
         assertThat(mailed()).isEqualTo(16);
         assertThat(dropped()).isZero();
+        assertThat(result.getStatus()).isEqualTo(Status.CLAIMED);
+        assertThat(amount(List.of(result.getItems()))).isEqualTo(60);
     }
 
     @Test
-    @DisplayName("control: a drop that is allowed stays on the ground and nothing is mailed")
-    void allowedDropIsNotKept() {
+    @DisplayName("a claim that fits into a stack the player already has keeps nothing")
+    void aClaimThatFitsIntoAnExistingStackKeepsNothing() {
+        guard.active = false;
+        fillInventory(0);
+        player.getInventory().setItem(3, new ItemStack(Material.DIAMOND, 20));
+
+        assertThat(claimNewMail(new ItemStack(Material.DIAMOND, 44)).getStatus()).isEqualTo(Status.CLAIMED);
+
+        assertThat(held()).isEqualTo(64);
+        assertThat(mailed() + dropped()).isZero();
+        assertThat(inbox()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("/mail claim still asks for empty slots first and leaves the mail unclaimed")
+    void theCommandStillAsksForEmptySlots() {
         guard.active = false;
         service.sendMailInternal(null, "Shop", player.getName(), "Gift", "Enjoy",
             new ItemStack[]{new ItemStack(Material.DIAMOND, 5)});
         fillInventory(0);
+        mailCommand.inbox(player);
 
-        service.claimAttachment(inbox().get(0), player);
+        mailCommand.claim(player, 1);
+        time.advanceTicks(2);
+
+        assertThat(messages()).anyMatch(line -> line.contains("Inventory full! Need 1 empty slots"));
+        assertThat(held() + dropped()).isZero();
+        assertThat(mailed()).isEqualTo(5);
+        assertThat(inbox()).hasSize(1);
+
+        player.getInventory().setItem(3, null);
+        mailCommand.claim(player, 1);
+        assertThat(held()).isEqualTo(5);
+        assertThat(mailed() + dropped()).isZero();
+    }
+
+    @Test
+    @DisplayName("control: an attachment returned by a cancelled send is dropped, and nothing is mailed")
+    void allowedDropIsNotKept() {
+        guard.active = false;
+        startSendWithDiamonds();
+        fillInventory(0);
+
+        player.acceptConversationInput("cancel");
         time.advanceTicks(2);
 
         assertThat(dropped()).isEqualTo(5);
         assertThat(held() + mailed()).isZero();
-        assertThat(service.getInbox(player.getUniqueId())).hasSize(1);
+        assertThat(inbox()).isEmpty();
     }
 
     @Test
@@ -188,6 +230,14 @@ class UndeliveredItemsTest {
 
         assertThat(held()).isEqualTo(5);
         assertThat(mailed() + dropped()).isZero();
+    }
+
+    /** Claims a new mail through the service, as another plugin does. */
+    private MailService.ClaimResult claimNewMail(ItemStack... items) {
+        assertThat(service.sendMailInternal(null, "Shop", player.getName(), "Gift", "Enjoy", items)).isTrue();
+        MailService.ClaimResult result = service.claimAttachment(inbox().get(0), player);
+        time.advanceTicks(2);
+        return result;
     }
 
     private void startSendWithDiamonds() {

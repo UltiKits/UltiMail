@@ -78,8 +78,8 @@ mail.commands.not_recorded: "<red>无法记录此邮件附带命令的执行状�
 
 # === 退还的物品 ===
 mail.returned.subject: "退还的物品"
-mail.returned.content: "这些物品放不进你的背包，也无法掉落在地上。请在此领取。"
-mail.returned.kept: "<yellow>有 <count> 组物品放不进背包，也无法掉落，已保存在你的邮箱中：/mail inbox"
+mail.returned.content: "这些物品放不进你的背包。请在此领取。"
+mail.returned.kept: "<yellow>有 <count> 组物品放不进背包，已保存在你的邮箱中：/mail inbox"
 mail.returned.failed: "<red>你的部分物品未能退还，请联系管理员查看服务器日志（邮件 <mail>）。"
 
 # === 删除邮件 ===
