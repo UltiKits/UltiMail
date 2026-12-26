@@ -343,6 +343,21 @@ List<MailData> inbox = mailService.getInbox(playerUUID);
 List<MailData> sentbox = mailService.getSentMails(playerUUID);
 ```
 
+### 领取附件
+
+```java
+// Get the list once, before the first claim.
+for (MailData mail : mailService.getInbox(player.getUniqueId())) {
+    MailService.ClaimResult result = mailService.claimAttachment(mail, player);
+}
+```
+
+Call `claimAttachment` on the server thread. What does not fit in the inventory is kept in the player's mailbox as a new
+unclaimed mail named `Returned items`, so process only the list of mails that you got before the first claim.
+
+请在主线程调用 `claimAttachment`。背包放不下的部分会作为一封新的未领取邮件「退还的物品」保存在玩家的邮箱中，所以请只处理
+调用前取到的邮件列表。
+
 ### 命令执行模式
 
 收件人通过 `/mail read <编号>` 或在收件箱 GUI 中打开邮件时，会触发附带的命令。命令中的

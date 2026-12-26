@@ -36,17 +36,21 @@ sections that is newer than your version, in this order:
 - When another plugin claims an attachment through `MailService` (`claimAttachment` or `claimItems`), the part that does
   not fit in the player's inventory is now kept in the player's mailbox as a mail named `Returned items`, instead of
   being dropped at the player's feet, and the player is told. The result is still `CLAIMED`. Call these methods on the
-  server thread.
+  server thread. A claim that does not fit creates a new unclaimed mail, so process only the list of mails that you
+  got before the first claim.
 - If storage rejects such a mail, UltiMail still drops the items at the player's feet, and only that player can pick
   them up.
 - The mail `Returned items` and the message about it now only say that the items did not fit in the inventory.
+  If you override `mail.returned.content` or `mail.returned.kept` in `messages/<locale>.yml`, update your texts yourself.
 - The README now says what happens to returned items that do not fit, for example after a cancelled `/sendmail`. This has
   not changed: they are dropped at the player's feet. With UltiTools-API 7.10.1 or later only that player can pick them
   up, so we recommend updating the framework.
 - 其他插件通过 `MailService`（`claimAttachment` 或 `claimItems`）领取附件时，玩家背包放不下的部分现在会作为一封名为
   「退还的物品」的邮件保存在玩家自己的邮箱中，并提示玩家，不再掉落在玩家脚下。结果仍为 `CLAIMED`。请在主线程调用这两个方法。
+  背包放不下时，领取会产生一封新的未领取邮件，所以请只处理调用前取到的邮件列表。
 - 如果存储拒绝这样的邮件，UltiMail 仍把物品掉落在玩家脚下，只有该玩家本人能捡起。
-- 「退还的物品」邮件及其提示现在只说明物品放不进背包。
+- 「退还的物品」邮件及其提示现在只说明物品放不进背包。如果你在 `messages/<locale>.yml` 中覆盖过
+  `mail.returned.content` 或 `mail.returned.kept`，请自行更新文字。
 - README 现在说明退还的物品放不下时会怎样，例如取消 `/sendmail` 之后。这一点没有变化：物品掉落在玩家脚下。UltiTools-API
   7.10.1 或更高版本中，只有该玩家本人能捡起，建议更新框架。
 
