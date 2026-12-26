@@ -104,6 +104,23 @@ class MailLanguageAndTimingTest {
 
         server.dispatchCommand(admin, "mail recall Come back");
         new MessageAssertions(messages).assertMessage(admin, messages.key("mail.recall.sending"));
+        awaitRecall(server, admin);
+    }
+
+    /** The recall stores its mails on a worker. The tests share one storage, so none may start before it is done. */
+    private void awaitRecall(ServerMock server, PlayerMock admin) {
+        TestTime time = new TestTime(server);
+        String done = plainRendered(admin, "mail.recall.done");
+        java.util.List<String> received = new java.util.ArrayList<>();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        while (received.stream().noneMatch(line -> line.contains(done)) && System.nanoTime() < deadline) {
+            java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
+            time.advanceTicks(1);
+            for (Component line = admin.nextComponentMessage(); line != null; line = admin.nextComponentMessage()) {
+                received.add(PlainTextComponentSerializer.plainText().serialize(line));
+            }
+        }
+        assertThat(received).as("the recall reports its result within 30 seconds").anyMatch(line -> line.contains(done));
     }
 
     @Test
