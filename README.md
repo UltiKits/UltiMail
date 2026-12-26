@@ -474,16 +474,16 @@ UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模�
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
 
-**4.0.3 reference audit.** The audited JAR (`UltiMail-4.0.3.jar` from a clean build of commit `1f7f346`) has
-SHA-256 `5ba252ce6237a2f77160b49a9e6adaacd7cc1abb457f0597a6e5d86d0a7d405c`. The released JAR is rebuilt from the
-merge commit, so its hash differs. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
+**4.0.3 reference audit.** The audited JAR (`UltiMail-4.0.3.jar` from a clean build of commit `d8e775e`) has
+SHA-256 `e03bc9d6125ddc04d3fc3c1b718863250337608a981136c0f22554f66d64a8e2`. This same JAR is the released one; it is not
+rebuilt from the merge commit. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
 (SHA-256 `7589ec18f6de94c1d190ee14e3b7bad18e0e4d9d160dd4a21e81fa921c9bbe8c`) in the same way as 4.0.0: 71 classes and
 96 members (3 field, 59 method and 34 interface-method references) of `com.ultikits.ultitools`. Unresolved symbols:
 **0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 80 unresolved symbols. Reflection and
 behaviour behind unchanged signatures are outside such an audit.
 
-**4.0.3 引用核查。** 核查对象 JAR（提交 `1f7f346` 的 clean build 产出的 `UltiMail-4.0.3.jar`）的 SHA-256 见上；发布的 JAR 由合并提交
-重新构建，因此哈希不同。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），核查方法与 4.0.0 相同：
+**4.0.3 引用核查。** 核查对象 JAR（提交 `d8e775e` 的 clean build 产出的 `UltiMail-4.0.3.jar`）的 SHA-256 见上；发布的就是这一份 JAR，
+不由合并提交重新构建。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），核查方法与 4.0.0 相同：
 `com.ultikits.ultitools` 的 71 个类和 96 个成员（字段 3、方法 59、接口方法 34）。未解析符号：**0**。作为对照，同一 JAR 对照
 UltiTools-API 6.4.0 会报 80 个未解析符号。反射以及签名不变的行为变化不在这类核查范围内。
 
