@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -75,6 +76,7 @@ class MailServiceClaimItemsTest {
     private boolean connected = true;
     private boolean worldFails;
     private boolean inventoryFails;
+    private org.bukkit.inventory.PlayerInventory inventory;
     private MailService mailService;
     private DataOperator<MailData> dataOperator;
     private StoredMails rows;
@@ -104,7 +106,7 @@ class MailServiceClaimItemsTest {
                 if (inventoryFails) {
                     throw new IllegalStateException("inventory unavailable");
                 }
-                return super.getInventory();
+                return inventory != null ? inventory : super.getInventory();
             }
         };
         server.addPlayer(receiver);
@@ -205,20 +207,44 @@ class MailServiceClaimItemsTest {
     }
 
     @Test
-    @DisplayName("背包已满时领取的附件应掉落而不是被销毁")
-    void claimingWithAFullInventoryDropsTheAttachmentRatherThanDestroyingIt() throws Exception {
+    @DisplayName("背包已满时领取的附件应存入邮箱，不经过框架的发放")
+    void claimingWithAFullInventoryStoresTheAttachmentAsMail() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 3));
         fillInventory();
+        UiService ui = mock(UiService.class);
+        TestHelper.injectField(mailService, "ui", ui);
         assertThat(receiver.getInventory().firstEmpty())
-                .as("the inventory must really be full for the drop path to be reached")
+                .as("the inventory must really be full for this path to be reached")
                 .isEqualTo(-1);
 
-        mailService.claimAttachment(mail, receiver);
+        assertThat(mailService.claimAttachment(mail, receiver).getStatus())
+                .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
 
-        assertThat(countInInventory(Material.DIAMOND)).isZero();
-        assertThat(countDropped(Material.DIAMOND))
-                .as("an attachment with nowhere to go must be dropped at the claimer's feet")
-                .isEqualTo(3);
+        verify(dataOperator).insert(any(MailData.class));
+        verify(ui, never()).deliver(any(), any());
+        assertThat(countInInventory(Material.DIAMOND) + countDropped(Material.DIAMOND)).isZero();
+    }
+
+    @Test
+    @DisplayName("只放得下一部分时，结果仍是邮件里的全部物品，邮箱里是放不下的部分")
+    void theResultNamesAllItemsWhenOnlyAPartFits() throws Exception {
+        MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 60));
+        // Unlike MockBukkit's inventory, Paper's sets the amount of the given stack to what did not fit.
+        inventory = mock(org.bukkit.inventory.PlayerInventory.class);
+        when(inventory.addItem(any(ItemStack[].class))).thenAnswer(call -> {
+            ItemStack given = call.getArgument(0);
+            given.setAmount(16);
+            return new java.util.HashMap<>(java.util.Map.of(0, given));
+        });
+
+        ItemStack[] claimed = mailService.claimAttachment(mail, receiver).getItems();
+
+        inventory = null;
+        assertThat(claimed).singleElement().satisfies(item -> assertThat(item.getAmount()).isEqualTo(60));
+        ArgumentCaptor<MailData> kept = ArgumentCaptor.forClass(MailData.class);
+        verify(dataOperator).insert(kept.capture());
+        assertThat(mailService.claimAttachment(rows.track(kept.getValue()), receiver).getItems())
+                .singleElement().satisfies(item -> assertThat(item.getAmount()).isEqualTo(16));
     }
 
     /**
@@ -546,14 +572,10 @@ class MailServiceClaimItemsTest {
 
     // ==================== items that could not be delivered (UltiKits/UltiMail#135) ====================
 
-    /** Claims two diamonds with a full inventory while the framework reports the drop as refused. */
-    private void claimWithRefusedDelivery() throws Exception {
+    /** Claims two diamonds with a full inventory. */
+    private void claimWithAFullInventory() throws Exception {
         MailData mail = mailCarrying(new ItemStack(Material.DIAMOND, 2));
         fillInventory();
-        UiService refusing = mock(UiService.class);
-        when(refusing.deliver(any(), any())).thenAnswer(call -> CompletableFuture.completedStage(
-                new Delivery(List.of(), List.of(), call.getArgument(1))));
-        TestHelper.injectField(mailService, "ui", refusing);
 
         assertThat(mailService.claimAttachment(mail, receiver).getStatus())
                 .isEqualTo(MailService.ClaimResult.Status.CLAIMED);
@@ -576,7 +598,7 @@ class MailServiceClaimItemsTest {
     @Test
     @DisplayName("undelivered items are stored as an unclaimed mail without a sender, and the player is told")
     void undeliveredItemsAreStoredAsMail() throws Exception {
-        claimWithRefusedDelivery();
+        claimWithAFullInventory();
 
         ArgumentCaptor<MailData> kept = ArgumentCaptor.forClass(MailData.class);
         verify(dataOperator).insert(kept.capture());
@@ -592,10 +614,19 @@ class MailServiceClaimItemsTest {
     @DisplayName("undelivered items the storage refuses are dropped rather than lost")
     void undeliveredItemsTheStorageRefusesAreDropped() throws Exception {
         doThrow(new DataAccessException("disk full")).when(dataOperator).insert(any(MailData.class));
+        List<UUID> ownersAtSpawn = new ArrayList<>();
+        server.getPluginManager().registerEvents(new org.bukkit.event.Listener() {
+            @org.bukkit.event.EventHandler
+            public void onSpawn(org.bukkit.event.entity.ItemSpawnEvent event) {
+                ownersAtSpawn.add(event.getEntity().getOwner());
+            }
+        }, MockBukkit.createMockPlugin("DropOwners"));
 
-        claimWithRefusedDelivery();
+        claimWithAFullInventory();
 
         assertThat(countDropped(Material.DIAMOND)).isEqualTo(2);
+        assertThat(ownersAtSpawn).as("the drop belongs to the player before it appears")
+                .containsExactly(receiver.getUniqueId());
         assertThat(loggedErrors()).contains("They were dropped").doesNotContain("itemsBase64=");
         assertThat(messagesToReceiver()).isEmpty();
     }
@@ -606,7 +637,7 @@ class MailServiceClaimItemsTest {
         doThrow(new DataAccessException("disk full")).when(dataOperator).insert(any(MailData.class));
         worldFails = true;
 
-        claimWithRefusedDelivery();
+        claimWithAFullInventory();
 
         worldFails = false;
         assertThat(countDropped(Material.DIAMOND)).isZero();
@@ -664,7 +695,7 @@ class MailServiceClaimItemsTest {
             Object row = rows.getById(call);
             return row != null || !found || inserted.isEmpty() ? row : inserted.get(0);
         }).when(dataOperator).getById(any());
-        claimWithRefusedDelivery();
+        claimWithAFullInventory();
     }
 
     /** After a server stop closed the framework, whatever needs one more of its classes fails (UltiMail#140). */
@@ -715,7 +746,7 @@ class MailServiceClaimItemsTest {
     void anErrorWhileStoringLogsTheItems() throws Exception {
         doThrow(new NoClassDefFoundError("zip file closed")).when(dataOperator).insert(any(MailData.class));
 
-        claimWithRefusedDelivery();
+        claimWithAFullInventory();
 
         assertThat(countDropped(Material.DIAMOND)).isZero();
         ArgumentCaptor<String> line = ArgumentCaptor.forClass(String.class);

@@ -184,6 +184,14 @@ get one. Attached items are not returned, because the stored mails hold them (Ul
 `The broadcast of <玩家>` 开头的 WARNING，写明已存入多少封，并列出没有收到邮件的玩家 UUID。附带的物品不会退还，因为它们
 在已存入的邮件中（UltiKits/UltiMail#143）。
 
+**Returned items that do not fit are dropped.** When UltiMail returns items, for example the attachment of a cancelled
+`/sendmail`, the unused items of the attachment selector or a broadcast that was not sent, what does not fit in the
+inventory is dropped at the player's feet. As of UltiTools-API 7.10.1, only that player can pick these items up,
+so we recommend updating the framework.
+
+**退还的物品放不下时会掉落。** UltiMail 退还物品时（例如取消 `/sendmail` 后的附件、附件选择界面中未使用的物品，或未发出的群发），
+背包放不下的部分掉落在玩家脚下。从 UltiTools-API 7.10.1 起，这些物品只有该玩家本人能捡起，建议更新框架。
+
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
 explicit empty value (`messages: {}`, `messages: ~` or `messages: null`), the file is never changed: UltiMail runs
@@ -335,6 +343,21 @@ List<MailData> inbox = mailService.getInbox(playerUUID);
 List<MailData> sentbox = mailService.getSentMails(playerUUID);
 ```
 
+### 领取附件
+
+```java
+// Get the list once, before the first claim.
+for (MailData mail : mailService.getInbox(player.getUniqueId())) {
+    MailService.ClaimResult result = mailService.claimAttachment(mail, player);
+}
+```
+
+Call `claimAttachment` on the server thread. What does not fit in the inventory is kept in the player's mailbox as a new
+unclaimed mail named `Returned items`, so process only the list of mails that you got before the first claim.
+
+请在主线程调用 `claimAttachment`。背包放不下的部分会作为一封新的未领取邮件「退还的物品」保存在玩家的邮箱中，所以请只处理
+调用前取到的邮件列表。
+
 ### 命令执行模式
 
 收件人通过 `/mail read <编号>` 或在收件箱 GUI 中打开邮件时，会触发附带的命令。命令中的
@@ -465,6 +488,19 @@ behaviour behind unchanged signatures are outside such an audit.
 UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模块引用的 19 个 UltiTools 类在 6.3.0 中都存在；
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
+
+**4.0.3 reference audit.** The audited JAR (`UltiMail-4.0.3.jar` from a clean build of commit `d8e775e`) has
+SHA-256 `e03bc9d6125ddc04d3fc3c1b718863250337608a981136c0f22554f66d64a8e2`. This same JAR is the released one; it is not
+rebuilt from the merge commit. It was checked against the **released** UltiTools-API 7.8.0 JAR from Maven Central
+(SHA-256 `7589ec18f6de94c1d190ee14e3b7bad18e0e4d9d160dd4a21e81fa921c9bbe8c`) in the same way as 4.0.0: 71 classes and
+96 members (3 field, 59 method and 34 interface-method references) of `com.ultikits.ultitools`. Unresolved symbols:
+**0**. As a control, the same JAR checked against UltiTools-API 6.4.0 reports 80 unresolved symbols. Reflection and
+behaviour behind unchanged signatures are outside such an audit.
+
+**4.0.3 引用核查。** 核查对象 JAR（提交 `d8e775e` 的 clean build 产出的 `UltiMail-4.0.3.jar`）的 SHA-256 见上；发布的就是这一份 JAR，
+不由合并提交重新构建。对照 Maven Central 上的**正式版** UltiTools-API 7.8.0 JAR（SHA-256 见上），核查方法与 4.0.0 相同：
+`com.ultikits.ultitools` 的 71 个类和 96 个成员（字段 3、方法 59、接口方法 34）。未解析符号：**0**。作为对照，同一 JAR 对照
+UltiTools-API 6.4.0 会报 80 个未解析符号。反射以及签名不变的行为变化不在这类核查范围内。
 
 **4.0.2 reference audit.** The audited JAR (`UltiMail-4.0.2.jar` from a clean build of commit `adafba4`) has
 SHA-256 `a713cc0ebf13f518b1eec39903c79845545e78989f775d878893f52e7e6d8f3d`. The released JAR is rebuilt from the

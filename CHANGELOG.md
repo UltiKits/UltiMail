@@ -5,6 +5,61 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [4.0.3] - 2026-12-26
+
+Requires UltiTools-API 7.8.0 or later. When updating from 4.0.2, replace the JAR and restart the server; settings and
+stored mail do not change. When updating from an earlier version, first read each of these changelog
+sections that is newer than your version, in this order:
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)
+5. [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25)
+6. [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25)
+
+需要 UltiTools-API 7.8.0 或更高版本。从 4.0.2 升级时，更换 JAR 并重启服务器即可，设置和已存的邮件不变。从更早的版本升级时，请先按顺序阅读下列更新日志中比你当前版本新的各节：
+
+1. [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21)
+2. [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09)
+3. [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07)
+4. [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)
+5. [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25)
+6. [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25)
+
+`/mail claim` and the inbox work as before: they ask for enough empty slots first.
+
+`/mail claim` 和收件箱界面与以前相同：先检查是否有足够的空位。
+
+### Changed
+
+- When another plugin claims an attachment through `MailService` (`claimAttachment` or `claimItems`), the part that does
+  not fit in the player's inventory is now kept in the player's mailbox as a mail named `Returned items`, instead of
+  being dropped at the player's feet, and the player is told. The result is still `CLAIMED`. Call these methods on the
+  server thread. A claim that does not fit creates a new unclaimed mail, so process only the list of mails that you
+  got before the first claim.
+- If storage rejects such a mail, UltiMail still drops the items at the player's feet, and only that player can pick
+  them up.
+- The mail `Returned items` and the message about it now only say that the items did not fit in the inventory.
+  If you override `mail.returned.content` or `mail.returned.kept` in `messages/<locale>.yml`, update your texts yourself.
+- The README now says what happens to returned items that do not fit, for example after a cancelled `/sendmail`. This has
+  not changed: they are dropped at the player's feet. With UltiTools-API 7.10.1 or later only that player can pick them
+  up, so we recommend updating the framework.
+- 其他插件通过 `MailService`（`claimAttachment` 或 `claimItems`）领取附件时，玩家背包放不下的部分现在会作为一封名为
+  「退还的物品」的邮件保存在玩家自己的邮箱中，并提示玩家，不再掉落在玩家脚下。结果仍为 `CLAIMED`。请在主线程调用这两个方法。
+  背包放不下时，领取会产生一封新的未领取邮件，所以请只处理调用前取到的邮件列表。
+- 如果存储拒绝这样的邮件，UltiMail 仍把物品掉落在玩家脚下，只有该玩家本人能捡起。
+- 「退还的物品」邮件及其提示现在只说明物品放不进背包。如果你在 `messages/<locale>.yml` 中覆盖过
+  `mail.returned.content` 或 `mail.returned.kept`，请自行更新文字。
+- README 现在说明退还的物品放不下时会怎样，例如取消 `/sendmail` 之后。这一点没有变化：物品掉落在玩家脚下。UltiTools-API
+  7.10.1 或更高版本中，只有该玩家本人能捡起，建议更新框架。
+
+### Fixed
+
+- For plugins that use `MailService`: the result of a claim now always names every item of the mail with its full
+  amount.
+- 对使用 `MailService` 的插件：领取结果现在始终列出邮件中的全部物品和完整数量。
+
 ## [4.0.2] - 2026-12-25
 
 Requires UltiTools-API 7.8.0 or later. When updating from 4.0.1, replace the JAR and restart the server; settings and
