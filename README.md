@@ -184,6 +184,14 @@ get one. Attached items are not returned, because the stored mails hold them (Ul
 `The broadcast of <玩家>` 开头的 WARNING，写明已存入多少封，并列出没有收到邮件的玩家 UUID。附带的物品不会退还，因为它们
 在已存入的邮件中（UltiKits/UltiMail#143）。
 
+**Returned items that do not fit are dropped.** When UltiMail returns items, for example the attachment of a cancelled
+`/sendmail`, the unused items of the attachment selector or a broadcast that was not sent, what does not fit in the
+inventory is dropped at the player's feet. As of UltiTools-API 7.10.1, only that player can pick these items up,
+so we recommend updating the framework.
+
+**退还的物品放不下时会掉落。** UltiMail 退还物品时（例如取消 `/sendmail` 后的附件、附件选择界面中未使用的物品，或未发出的群发），
+背包放不下的部分掉落在玩家脚下。从 UltiTools-API 7.10.1 起，这些物品只有该玩家本人能捡起，建议更新框架。
+
 **`messages: {}` adds two extra WARNINGs (non-`zh` servers).** UltiMail ships a default for
 `messages.mail-received` in `config/mail.yml`. If you deliberately write the whole `messages` section as an
 explicit empty value (`messages: {}`, `messages: ~` or `messages: null`), the file is never changed: UltiMail runs
