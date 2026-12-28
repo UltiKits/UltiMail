@@ -95,7 +95,9 @@ public class MailboxGUI {
 
     private <T> void show(Choice<T> choice, Consumer<T> action) {
         ui.show(player, choice).result().thenAcceptAsync(result -> {
-            if (!result.isCompleted() || !player.isOnline()) return;
+            // Death can happen after selection, before this entity task. A dead player
+            // is still online but items added now can be discarded on respawn.
+            if (!result.isCompleted() || !player.isOnline() || player.isDead()) return;
             if (!player.hasPermission("ultimail.use")) {
                 messages.send(player, messages.key("mail.recall.no_permission"));
                 return;
@@ -133,8 +135,11 @@ public class MailboxGUI {
     }
 
     void handleMailClick(MailData mail) {
-        var detail = Choice.<Action>builder(Text.of(messages.key("mail.gui.subject"),
-                Arg.string("subject", Objects.toString(mail.getSubject(), ""))));
+        String subject = Objects.toString(mail.getSubject(), "");
+        var detail = Choice.<Action>builder(Text.of(messages.key("mail.gui.subject"), Arg.string("subject", subject)));
+        if (subject.codePointCount(0, subject.length()) > 16) {
+            detail.addBody(Text.of(messages.key("mail.detail.subject"), Arg.string("subject", subject)));
+        }
         detail.addBody(sent ? Text.of(messages.key("mail.lore.to"), Arg.string("receiver", person(mail)))
                 : Text.of(messages.key("mail.lore.from"), Arg.string("sender", person(mail))));
         detail.addBody(time(mail));

@@ -14,7 +14,12 @@ import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
+import com.ultikits.ultitools.ui.CloseReason;
+import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -160,6 +165,62 @@ class MailboxGUIClaimTest {
         dialogs.select(0);
         assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
         assertThat(dialogs.choice.options()).hasSize(8);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedClaimRequiresLivingPlayer(boolean die) {
+        var scheduler = new TestScheduler();
+        gui = new MailboxGUI(ui, scheduler, messages, player, mailService);
+        var mail = unclaimedMailWithItems();
+        when(mailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
+        var tasks = new ArrayList<Runnable>();
+        scheduler.entityOverride = tasks::add;
+        click(mail);
+        tasks.removeFirst().run();
+        dialogs.select(0);
+        if (die) player.setHealth(0);
+        assertThat(player.isOnline()).isTrue();
+        tasks.removeFirst().run();
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.times(die ? 0 : 1)).claimAttachment(mail, player);
+    }
+
+    @ParameterizedTest
+    @EnumSource(CloseReason.class)
+    void closedDetailNeverClaims(CloseReason reason) {
+        click(unclaimedMailWithItems());
+        var detail = dialogs.choice;
+        dialogs.result.complete(new UiResult.Closed<>(reason));
+        assertThat(dialogs.choice).isSameAs(detail);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void retiredExecutorCannotClaim() {
+        var scheduler = new TestScheduler();
+        gui = new MailboxGUI(ui, scheduler, messages, player, mailService);
+        var mail = unclaimedMailWithItems();
+        when(mailService.getInbox(any())).thenReturn(List.of(mail));
+        gui.open();
+        var attempts = new ArrayList<Runnable>();
+        scheduler.entityOverride = task -> {
+            attempts.add(task);
+            throw new java.util.concurrent.RejectedExecutionException();
+        };
+        dialogs.select(0);
+        assertThat(dialogs.choice.options()).hasSize(2);
+        dialogs.select(0);
+        assertThat(attempts).hasSize(1);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void longSubjectAlsoAppearsInScrollableBody() {
+        var mail = unclaimedMailWithItems();
+        mail.setSubject("字".repeat(197) + "END");
+        click(mail);
+        assertThat(dialogs.choice.body()).extracting(line -> TestMessages.plainOf(line, messages))
+                .anyMatch(line -> line.contains(mail.getSubject()));
     }
 
     @Test
