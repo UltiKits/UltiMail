@@ -14,6 +14,8 @@ import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.ui.Notice;
 import com.ultikits.ultitools.ui.CloseReason;
 import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
@@ -165,6 +167,7 @@ class MailboxGUIClaimTest {
         dialogs.select(0);
         assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
         assertThat(dialogs.choice.options()).hasSize(8);
+        assertFeedback(text("mail.gui.gone"));
     }
 
     @ParameterizedTest
@@ -224,6 +227,35 @@ class MailboxGUIClaimTest {
     }
 
     @Test
+    void titleUsesDisplayWidthAndKeepsSurrogatePairs() {
+        var mail = unclaimedMailWithItems();
+        for (String prefix : List.of("字".repeat(11), "a".repeat(21) + "😀", "a".repeat(23))) {
+            mail.setSubject(prefix + "字字");
+            click(mail);
+            assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo(prefix + "…");
+            assertThat(dialogs.choice.body()).extracting(line -> TestMessages.plainOf(line, messages))
+                    .anyMatch(line -> line.contains(mail.getSubject()));
+        }
+        mail.setSubject("字".repeat(12));
+        click(mail);
+        assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo(mail.getSubject());
+    }
+
+    private void assertFeedback(String expected) {
+        assertThat(TestMessages.plainOf(dialogs.choice.body().getFirst(), messages)).isEqualTo(expected);
+    }
+
+    @Test
+    void alreadyClaimedFeedbackAppearsAboveList() {
+        var mail = unclaimedMailWithItems();
+        click(mail);
+        mail.setClaimed(true);
+        dialogs.select(0);
+        assertFeedback(text("mail.claim.already_claimed"));
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.already_claimed")));
+    }
+
+    @Test
     void revokedPermissionBlocksClaim() {
         click(unclaimedMailWithItems());
         player.setOp(false);
@@ -237,6 +269,9 @@ class MailboxGUIClaimTest {
         click(unclaimedMailWithItems());
         when(mailService.getInbox(any())).thenReturn(List.of());
         dialogs.select(0);
+        var notice = org.mockito.ArgumentCaptor.forClass(Notice.class);
+        org.mockito.Mockito.verify(ui).show(org.mockito.ArgumentMatchers.eq(player), notice.capture());
+        assertThat(TestMessages.plainOf(notice.getValue().body().getFirst(), messages)).isEqualTo(text("mail.gui.gone"));
         assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
     }
@@ -248,6 +283,7 @@ class MailboxGUIClaimTest {
         when(mailService.getItemCount(mail)).thenReturn(1);
         for (int i = 0; i < 36; i++) player.getInventory().setItem(i, new ItemStack(Material.STONE));
         dialogs.select(0);
+        assertFeedback(text("mail.claim.inventory_full", Arg.number("slots", 1)));
         assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.inventory_full", com.ultikits.ultitools.text.Arg.number("slots", 1))));
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
     }
@@ -273,6 +309,7 @@ class MailboxGUIClaimTest {
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
         dialogs.select(0);
 
+        assertFeedback(text("mail.claim.not_recorded"));
         List<String> received = messages();
         assertThat(received).anyMatch(m -> m.contains(text("mail.claim.not_recorded")));
         assertThat(received).noneMatch(m -> m.contains(text("mail.claim.success",
@@ -285,12 +322,26 @@ class MailboxGUIClaimTest {
         MailData mail = unclaimedMailWithItems();
         when(mailService.getItemCount(mail)).thenReturn(1);
         when(mailService.claimAttachment(mail, player))
-                .thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)}));
+                .thenAnswer(call -> {
+                    mail.setClaimed(true);
+                    return MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+                });
+        mail.setSubject("Gift");
+        mail.setRead(false);
+        mail.setCommands("[\"reward\"]");
 
         click(mail);
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
         dialogs.select(0);
 
+        assertFeedback(text("mail.claim.success", Arg.number("count", 1)));
+        assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("Gift");
+        assertThat(dialogs.choice.options()).hasSize(1);
+        assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).isEqualTo(text("mail.gui.back"));
+        dialogs.select(0);
+        assertThat(dialogs.choice.body()).isEmpty();
+        org.mockito.Mockito.verify(mailService).markAsRead(mail);
+        org.mockito.Mockito.verify(mailService).executeMailCommandsDeferred(player, mail);
         assertThat(messages()).anyMatch(m ->
                 m.contains(text("mail.claim.success", com.ultikits.ultitools.text.Arg.number("count", 1))));
     }

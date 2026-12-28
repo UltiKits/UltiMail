@@ -58,18 +58,26 @@ public class MailboxGUI {
     }
 
     public void open() {
+        openList(null);
+    }
+
+    private void openList(Text feedback) {
+        if (feedback != null) messages.send(player, feedback);
         List<MailData> mails = visible();
         Arg name = Arg.string("player", player.getName());
         Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
                 : Text.of(messages.key("mail.gui.inbox.title"), name);
         if (mails.isEmpty()) {
-            ui.show(player, Notice.builder(title).addBody(Text.of(messages.key("mail.gui.empty"))).build());
+            var notice = Notice.builder(title);
+            if (feedback != null) notice.addBody(feedback);
+            ui.show(player, notice.addBody(Text.of(messages.key("mail.gui.empty"))).build());
             return;
         }
         page = Math.clamp(page, 0, (mails.size() - 1) / SLOTS_PER_PAGE);
         int start = page * SLOTS_PER_PAGE;
         int end = Math.min(start + SLOTS_PER_PAGE, mails.size());
         var list = Choice.<Selection>builder(title);
+        if (feedback != null) list.addBody(feedback);
         for (MailData mail : mails.subList(start, end)) {
             Text subject = Text.of(messages.key("mail.gui.mail.name"),
                     Arg.text("status", status(mail)), Arg.string("subject", shorten(mail.getSubject(), 16)));
@@ -118,8 +126,7 @@ public class MailboxGUI {
                 return;
             }
         }
-        messages.send(player, messages.key("mail.gui.gone"));
-        open();
+        openList(Text.of(messages.key("mail.gui.gone")));
     }
 
     Text status(MailData mail) {
@@ -135,9 +142,21 @@ public class MailboxGUI {
     }
 
     void handleMailClick(MailData mail) {
+        showDetail(mail, null);
+        // Show the body first so a deferred command can replace it with its own screen.
+        if (sent) return;
+        if (!mail.isRead()) mailService.markAsRead(mail);
+        if (mail.hasCommands() && !mail.isCommandsExecuted()) {
+            mailService.executeMailCommandsDeferred(player, mail);
+        }
+    }
+
+    private void showDetail(MailData mail, Text feedback) {
         String subject = Objects.toString(mail.getSubject(), "");
-        var detail = Choice.<Action>builder(Text.of(messages.key("mail.gui.subject"), Arg.string("subject", subject)));
-        if (subject.codePointCount(0, subject.length()) > 16) {
+        String title = subjectTitle(subject);
+        var detail = Choice.<Action>builder(Text.of(messages.key("mail.gui.subject"), Arg.string("subject", title)));
+        if (feedback != null) detail.addBody(feedback);
+        if (!title.equals(subject) || subject.codePointCount(0, subject.length()) > 16) {
             detail.addBody(Text.of(messages.key("mail.detail.subject"), Arg.string("subject", subject)));
         }
         detail.addBody(sent ? Text.of(messages.key("mail.lore.to"), Arg.string("receiver", person(mail)))
@@ -163,15 +182,8 @@ public class MailboxGUI {
         String id = mail.getId();
         show(detail.build(), action -> withMail(id, current -> {
             if (!sent && action == Action.CLAIM) claim(current);
-            open();
+            else open();
         }));
-
-        // Show the body first so a deferred command can replace it with its own screen.
-        if (sent) return;
-        if (!mail.isRead()) mailService.markAsRead(mail);
-        if (mail.hasCommands() && !mail.isCommandsExecuted()) {
-            mailService.executeMailCommandsDeferred(player, mail);
-        }
     }
 
     private Text attachmentStatus(MailData mail) {
@@ -183,27 +195,43 @@ public class MailboxGUI {
 
     private void claim(MailData mail) {
         if (mail.isClaimed()) {
-            messages.send(player, messages.key("mail.claim.already_claimed"));
+            openList(Text.of(messages.key("mail.claim.already_claimed")));
             return;
         }
-        if (mail.hasItems()) {
-            int requiredSlots = mailService.getItemCount(mail);
-            int emptySlots = countEmptySlots(player);
-
-            if (emptySlots < requiredSlots) {
-                messages.send(player, messages.key("mail.claim.inventory_full"),
-                    Arg.number("slots", requiredSlots));
-            } else {
-                MailService.ClaimResult result = mailService.claimAttachment(mail, player);
-                if (result.getStatus() == MailService.ClaimResult.Status.CLAIMED) {
-                    messages.send(player, messages.key("mail.claim.success"),
-                        Arg.number("count", result.getItems().length));
-                } else if (result.getStatus() == MailService.ClaimResult.Status.NOT_RECORDED) {
-                    // Nothing was handed over; the mail stays claimable (UltiKits/UltiMail#31).
-                    messages.send(player, messages.key("mail.claim.not_recorded"));
-                }
-            }
+        if (!mail.hasItems()) {
+            open();
+            return;
         }
+        int requiredSlots = mailService.getItemCount(mail);
+        if (countEmptySlots(player) < requiredSlots) {
+            openList(Text.of(messages.key("mail.claim.inventory_full"), Arg.number("slots", requiredSlots)));
+            return;
+        }
+        MailService.ClaimResult result = mailService.claimAttachment(mail, player);
+        switch (result.getStatus()) {
+            case CLAIMED -> {
+                Text success = Text.of(messages.key("mail.claim.success"), Arg.number("count", result.getItems().length));
+                messages.send(player, success);
+                // recordOnce updated the claim flag. Redraw without repeating read actions.
+                showDetail(mail, success);
+            }
+            case NOT_RECORDED -> openList(Text.of(messages.key("mail.claim.not_recorded")));
+            case NOTHING_TO_CLAIM -> open();
+        }
+    }
+
+    /** Approximate dialog title width, reserving one cell for an ellipsis only on overflow. */
+    private static String subjectTitle(String subject) {
+        int width = 0;
+        int cut = 0;
+        for (int i = 0; i < subject.length();) {
+            int cp = subject.codePointAt(i);
+            width += cp < 0x2E80 || (cp >= 0xFF61 && cp <= 0xFFDC) ? 1 : 2;
+            if (width > 24) return subject.substring(0, cut) + "…";
+            i += Character.charCount(cp);
+            if (width < 24) cut = i;
+        }
+        return subject;
     }
 
     static int countEmptySlots(Player player) {
