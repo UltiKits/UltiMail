@@ -118,10 +118,10 @@ class SentboxGUITest {
         @DisplayName("应该正确分页显示发件")
         void shouldPaginateSentMails() {
             List<MailData> mails = createTestSentMails(100);
-            int itemsPerPage = 45;
+            int itemsPerPage = MailboxGUI.SLOTS_PER_PAGE;
             int totalPages = (int) Math.ceil((double) mails.size() / itemsPerPage);
 
-            assertThat(totalPages).isEqualTo(3);
+            assertThat(totalPages).isEqualTo(13);
         }
 
         @Test

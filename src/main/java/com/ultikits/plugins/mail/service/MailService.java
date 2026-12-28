@@ -944,6 +944,11 @@ public class MailService {
         return items != null ? items.length : 0;
     }
 
+    /** Freshly decoded stacks for display only. Claiming always reads the payload again. */
+    public ItemStack[] attachmentPreview(MailData mail) {
+        return mail.hasItems() ? deserializeItems(mail.getItems()) : new ItemStack[0];
+    }
+
     /**
      * Outcome of claiming a mail's attachment.
      * <p>
@@ -1174,10 +1179,8 @@ public class MailService {
 
     /**
      * {@link #executeMailCommands}, with the commands run at the end of the next server tick
-     * (UltiKits/UltiMail#43). For a caller that is itself inside an inventory click handler, as the
-     * mailbox GUI is: since UltiTools-Reborn#541 a module command body runs at the moment it is
-     * dispatched, so an attached command that opens or closes an inventory ({@code /kits}, another
-     * module's menu) would run inside the {@code InventoryClickEvent}, which Paper does not allow.
+     * (UltiKits/UltiMail#43). The inbox shows the message before dispatch so that
+     * a command opening its own screen can replace the message.
      * <p>
      * Everything that decides whether the commands run is still done in this call, exactly as in
      * {@link #executeMailCommands}: the commands are parsed and the executed marker is written

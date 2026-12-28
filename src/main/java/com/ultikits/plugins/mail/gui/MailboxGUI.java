@@ -2,142 +2,186 @@ package com.ultikits.plugins.mail.gui;
 
 import com.ultikits.plugins.mail.entity.MailData;
 import com.ultikits.plugins.mail.service.MailService;
-import com.ultikits.ultitools.abstracts.gui.declarative.core.BuildContext;
-import com.ultikits.ultitools.abstracts.gui.declarative.core.Widget;
-import com.ultikits.ultitools.abstracts.gui.declarative.engine.DeclarativeGui;
-import com.ultikits.ultitools.abstracts.gui.declarative.widgets.Container;
-import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemDisplay;
-import com.ultikits.ultitools.item.ItemSpec;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
 import com.ultikits.ultitools.text.Text;
+import com.ultikits.ultitools.ui.Choice;
+import com.ultikits.ultitools.ui.ChoiceOption;
+import com.ultikits.ultitools.ui.Notice;
 import com.ultikits.ultitools.ui.UiService;
-
-import org.bukkit.Material;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 
-/**
- * Paginated inbox screen.
- * <p>
- * Features:
- * - Paginated mail list (5 rows of 9, navigation on the bottom row)
- * - Different icons for read/unread mails
- * - Click to read mail and claim items
- * - Shows mail info in lore
- * <p>
- * As of 7.x this is a {@link DeclarativeGui}: the page number is module state, clicks arrive as
- * grid actions on the viewer's context, and the framework owns the chest window and its default
- * click behaviour (accepted for all migrated modules on 2026-12-04).
- *
- * @author wisdomme
- * @version 2.0.0
- */
-public class MailboxGUI extends DeclarativeGui {
+/** One dialog flow per invocation. Only IDs cross a player interaction. */
+public class MailboxGUI {
+    static final int SLOTS_PER_PAGE = 8;
+    private sealed interface Selection permits Letter, Navigation {}
+    private record Letter(String id) implements Selection {}
+    private enum Navigation implements Selection { PREVIOUS, NEXT }
+    private enum Action { CLAIM, BACK }
 
-    /** Mail slots: the five rows above the navigation row. */
-    static final int SLOTS_PER_PAGE = 45;
-
+    private final UiService ui;
+    private final Scheduler scheduler;
+    private final Player player;
+    final Messages messages;
+    private final boolean sent;
+    private final MailService mailService;
+    private int page;
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
-    private final MailService mailService;
-    private final Messages messages;
-    private int page;
-
     public MailboxGUI(UiService ui, Scheduler scheduler, Messages messages,
                       Player player, MailService mailService) {
-        super(ui, scheduler, player, "mailbox",
-                Text.of(messages.key("mail.gui.inbox.title"), Arg.string("player", player.getName())), 6);
-        this.mailService = mailService;
-        this.messages = messages;
+        this(ui, scheduler, messages, player, mailService, false);
     }
 
-    @Override
-    public Widget build(BuildContext context) {
-        List<MailData> mails = mailService.getInbox(viewer().getUniqueId());
-        int pages = Math.max(1, (int) Math.ceil((double) mails.size() / SLOTS_PER_PAGE));
-        page = Math.clamp(page, 0, pages - 1);
+    MailboxGUI(UiService ui, Scheduler scheduler, Messages messages,
+               Player player, MailService mailService, boolean sent) {
+        this.ui = ui;
+        this.scheduler = scheduler;
+        this.messages = messages;
+        this.player = player;
+        this.mailService = mailService;
+        this.sent = sent;
+    }
+
+    private List<MailData> visible() {
+        return sent ? mailService.getSentMails(player.getUniqueId()) : mailService.getInbox(player.getUniqueId());
+    }
+
+    public void open() {
+        List<MailData> mails = visible();
+        Arg name = Arg.string("player", player.getName());
+        Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
+                : Text.of(messages.key("mail.gui.inbox.title"), name);
+        if (mails.isEmpty()) {
+            ui.show(player, Notice.builder(title).addBody(Text.of(messages.key("mail.gui.empty"))).build());
+            return;
+        }
+        page = Math.clamp(page, 0, (mails.size() - 1) / SLOTS_PER_PAGE);
         int start = page * SLOTS_PER_PAGE;
         int end = Math.min(start + SLOTS_PER_PAGE, mails.size());
-
-        var root = Container.builder();
-        if (mails.isEmpty()) {
-            root.child(ItemDisplay.builder(ItemSpec.builder(Material.BOOK)
-                    .name(Text.of(messages.key("mail.gui.empty"))).build()).slot(22).build());
+        var list = Choice.<Selection>builder(title);
+        for (MailData mail : mails.subList(start, end)) {
+            Text subject = Text.of(messages.key("mail.gui.mail.name"),
+                    Arg.text("status", status(mail)), Arg.string("subject", shorten(mail.getSubject(), 16)));
+            Text label = Text.of(messages.key("mail.gui.entry"), Arg.text("name", subject),
+                    Arg.string("person", person(mail)), Arg.text("items", mail.hasItems() && !mail.isClaimed()
+                            ? Text.of(messages.key("mail.gui.pending")) : Text.plain("")));
+            Text tip = Text.of(messages.key("mail.gui.tooltip"), Arg.text("time", time(mail)),
+                    Arg.text("body", Text.of(messages.key("mail.lore.preview"),
+                            Arg.string("preview", shorten(mail.getContent(), 30)))));
+            list.option(new ChoiceOption<>(new Letter(mail.getId()), label, tip));
         }
-        for (int index = start; index < end; index++) {
-            MailData mail = mails.get(index);
-            root.child(ItemDisplay.builder(mailIcon(mail)).slot(index - start)
-                    .onClick(click -> handleMailClick(mail)).build());
-        }
-        addNavigation(root, pages);
-        return root.build();
+        if (page > 0) list.option(Navigation.PREVIOUS, Text.of(messages.key("mail.gui.previous_page")));
+        if (end < mails.size()) list.option(Navigation.NEXT, Text.of(messages.key("mail.gui.next_page")));
+        show(list.build(), selection -> {
+            if (selection instanceof Letter(String id)) {
+                withMail(id, this::handleMailClick);
+            } else {
+                page += selection == Navigation.NEXT ? 1 : -1;
+                open();
+            }
+        });
     }
 
-    /** Creates the icon for one mail: status-tinted book, name and lore in the viewer's language. */
-    ItemSpec mailIcon(MailData mail) {
-        Material material = mail.isRead() ? Material.BOOK : Material.WRITABLE_BOOK;
-        Text status = Text.of(messages.key(mail.isRead() ? "mail.lore.read" : "mail.lore.unread"));
-        List<Text> lore = new ArrayList<>();
-        lore.add(Text.of(messages.key("mail.lore.from"), Arg.string("sender", mail.getSenderName())));
-        lore.add(Text.of(messages.key("mail.lore.time"), Arg.string("time", formatTime(mail.getSentTime()))));
-        lore.add(Text.plain(""));
-        lore.add(Text.of(messages.key("mail.lore.content")));
-        lore.add(Text.of(messages.key("mail.lore.preview"), Arg.string("preview", preview(mail.getContent()))));
-        lore.add(Text.plain(""));
-        if (mail.hasItems()) {
-            if (mail.isClaimed()) {
-                lore.add(Text.of(messages.key("mail.inbox.status.claimed")));
-            } else {
-                lore.add(Text.of(messages.key("mail.inbox.status.has_items")));
-                lore.add(Text.of(messages.key("mail.lore.click_to_claim")));
+    private <T> void show(Choice<T> choice, Consumer<T> action) {
+        ui.show(player, choice).result().thenAcceptAsync(result -> {
+            if (!result.isCompleted() || !player.isOnline()) return;
+            if (!player.hasPermission("ultimail.use")) {
+                messages.send(player, messages.key("mail.recall.no_permission"));
+                return;
+            }
+            action.accept(result.value());
+        }, scheduler.entity(player)).exceptionally(error -> {
+            if (!(error.getCause() instanceof java.util.concurrent.RejectedExecutionException)) {
+                org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING, "UltiMail dialog", error);
+            }
+            return null;
+        });
+    }
+
+    private void withMail(String id, Consumer<MailData> action) {
+        for (MailData current : visible()) {
+            if (id != null && id.equals(current.getId())) {
+                action.accept(current);
+                return;
             }
         }
-        if (!mail.isRead()) {
-            lore.add(Text.of(messages.key("mail.lore.click_to_read")));
-        }
-        return ItemSpec.builder(material)
-                .name(Text.of(messages.key("mail.gui.mail.name"),
-                        Arg.text("status", status), Arg.string("subject", mail.getSubject())))
-                .lore(lore)
-                .build();
+        messages.send(player, messages.key("mail.gui.gone"));
+        open();
     }
 
-    /**
-     * Handles click on a mail item: marks it read, runs attached commands deferred to a later
-     * tick, tries to claim items, and repaints the page.
-     */
+    Text status(MailData mail) {
+        return Text.of(messages.key(mail.isRead() ? "mail.lore.read" : "mail.lore.unread"));
+    }
+
+    private String person(MailData mail) {
+        return Objects.toString(sent ? mail.getReceiverName() : mail.getSenderName(), "");
+    }
+
+    private Text time(MailData mail) {
+        return Text.of(messages.key("mail.lore.time"), Arg.string("time", formatTime(mail.getSentTime())));
+    }
+
     void handleMailClick(MailData mail) {
-        Player player = viewer();
-        messages.send(player, messages.key("mail.detail.content"),
-                Arg.string("content", java.util.Objects.toString(mail.getContent(), "")));
-
-        // Mark as read
-        if (!mail.isRead()) {
-            mailService.markAsRead(mail);
+        var detail = Choice.<Action>builder(Text.of(messages.key("mail.gui.subject"),
+                Arg.string("subject", Objects.toString(mail.getSubject(), ""))));
+        detail.addBody(sent ? Text.of(messages.key("mail.lore.to"), Arg.string("receiver", person(mail)))
+                : Text.of(messages.key("mail.lore.from"), Arg.string("sender", person(mail))));
+        detail.addBody(time(mail));
+        detail.addBody(Text.of(messages.key("mail.detail.content"),
+                Arg.string("content", Objects.toString(mail.getContent(), ""))));
+        if (mail.hasItems()) {
+            detail.addBody(attachmentStatus(mail));
+            for (var item : mailService.attachmentPreview(mail)) {
+                if (item != null) {
+                    var meta = item.getItemMeta();
+                    Component name = meta.hasDisplayName() ? meta.displayName() : Component.translatable(item.getType());
+                    detail.addBody(Text.of(messages.key("mail.gui.item"),
+                            Arg.text("item", Text.literal(name)), Arg.number("count", item.getAmount())));
+                }
+            }
+            if (!sent && !mail.isClaimed()) {
+                detail.option(Action.CLAIM, Text.of(messages.key("mail.gui.claim")));
+            }
         }
+        detail.option(Action.BACK, Text.of(messages.key("mail.gui.back")));
+        String id = mail.getId();
+        show(detail.build(), action -> withMail(id, current -> {
+            if (!sent && action == Action.CLAIM) claim(current);
+            open();
+        }));
 
-        // Execute commands if any (only once). Decided by the executed flag rather than by the first,
-        // unread click: when the executed marker could not be written, no command ran and the reader
-        // was told to read the mail again - which has to retry here too (UltiKits/UltiMail#31).
-        // This runs from a grid action, so attached commands are dispatched on a later tick: a
-        // command body runs at the moment it is dispatched (UltiTools-Reborn#541), and an attached
-        // command that opens or closes an inventory must not do that inside the click (UltiKits/UltiMail#43).
-        // A reader who logs off before that tick gets nothing run and the marker cleared (UltiKits/UltiMail#76).
+        // Show the body first so a deferred command can replace it with its own screen.
+        if (sent) return;
+        if (!mail.isRead()) mailService.markAsRead(mail);
         if (mail.hasCommands() && !mail.isCommandsExecuted()) {
             mailService.executeMailCommandsDeferred(player, mail);
         }
+    }
 
-        // Try to claim items if has unclaimed items
-        if (mail.hasItems() && !mail.isClaimed()) {
-            // Check inventory space
+    private Text attachmentStatus(MailData mail) {
+        if (sent) return mail.isClaimed() ? Text.of(messages.key("mail.sent.status.claimed"))
+                : Text.of(messages.key("mail.sent.status.has_items"));
+        return mail.isClaimed() ? Text.of(messages.key("mail.inbox.status.claimed"))
+                : Text.of(messages.key("mail.inbox.status.has_items"));
+    }
+
+    private void claim(MailData mail) {
+        if (mail.isClaimed()) {
+            messages.send(player, messages.key("mail.claim.already_claimed"));
+            return;
+        }
+        if (mail.hasItems()) {
             int requiredSlots = mailService.getItemCount(mail);
             int emptySlots = countEmptySlots(player);
 
@@ -155,31 +199,6 @@ public class MailboxGUI extends DeclarativeGui {
                 }
             }
         }
-
-        // Repaint: the declarative engine sends a fresh snapshot on the next frame.
-        setState(() -> { });
-    }
-
-    private void addNavigation(Container.Builder root, int pages) {
-        var glass = ItemSpec.builder(Material.BLACK_STAINED_GLASS_PANE).name(Text.plain(" ")).build();
-        for (int slot = SLOTS_PER_PAGE; slot < 54; slot++) {
-            if (slot != 45 && slot != 49 && slot != 53) {
-                root.child(ItemDisplay.builder(glass).slot(slot).build());
-            }
-        }
-        if (page > 0) {
-            root.child(ItemDisplay.builder(ItemSpec.builder(Material.ARROW)
-                    .name(Text.of(messages.key("mail.gui.previous_page"))).build()).slot(45)
-                    .onClick(click -> setState(() -> page--)).build());
-        }
-        root.child(ItemDisplay.builder(ItemSpec.builder(Material.BARRIER)
-                .name(Text.of(messages.key("mail.gui.close"))).build()).slot(49)
-                .onClick(click -> click.session().close()).build());
-        if (page < pages - 1) {
-            root.child(ItemDisplay.builder(ItemSpec.builder(Material.ARROW)
-                    .name(Text.of(messages.key("mail.gui.next_page"))).build()).slot(53)
-                    .onClick(click -> setState(() -> page++)).build());
-        }
     }
 
     static int countEmptySlots(Player player) {
@@ -192,11 +211,10 @@ public class MailboxGUI extends DeclarativeGui {
         return count;
     }
 
-    static String preview(String content) {
-        if (content == null) {
-            return "";
-        }
-        return content.length() > 30 ? content.substring(0, 30) + "..." : content;
+    private static String shorten(String value, int limit) {
+        if (value == null) return "";
+        return value.codePointCount(0, value.length()) > limit
+                ? value.substring(0, value.offsetByCodePoints(0, limit)) + "…" : value;
     }
 
     public static String formatTime(long epochMillis) {

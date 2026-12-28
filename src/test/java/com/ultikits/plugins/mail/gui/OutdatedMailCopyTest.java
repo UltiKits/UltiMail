@@ -10,7 +10,6 @@ import com.ultikits.plugins.mail.utils.TestScheduler;
 import com.ultikits.ultitools.annotations.Autowired;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.testkit.UltiToolsTest;
-import com.ultikits.ultitools.ui.UiService;
 
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -102,8 +101,13 @@ class OutdatedMailCopyTest {
         copy.setCommands(null);
         assertThat(service.claimAttachment(service.getMail(id), player).getStatus()).isEqualTo(Status.CLAIMED);
 
-        new MailboxGUI(mock(UiService.class), new TestScheduler(), TestMessages.forCode("en"), player, service)
+        var dialogs = new DialogProbe();
+        while (player.nextMessage() != null) { /* drain delivery notifications */ }
+        player.setOp(true);
+        new MailboxGUI(dialogs.ui, new TestScheduler(), TestMessages.forCode("en"), player, service)
             .handleMailClick(copy);
+        dialogs.select(0);
+        assertThat(player.nextMessage()).contains("already claimed");
 
         assertThat(diamonds(player)).isEqualTo(ITEMS);
         assertThat(service.getMail(id).isClaimed()).isTrue();
