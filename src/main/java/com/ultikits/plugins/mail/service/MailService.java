@@ -944,6 +944,11 @@ public class MailService {
         return items != null ? items.length : 0;
     }
 
+    /** Freshly decoded stacks for display only. Claiming always reads the payload again. */
+    public ItemStack[] attachmentPreview(MailData mail) {
+        return mail.hasItems() ? deserializeItems(mail.getItems()) : new ItemStack[0];
+    }
+
     /**
      * Outcome of claiming a mail's attachment.
      * <p>
@@ -1150,7 +1155,7 @@ public class MailService {
      * 附带命令先写入「已执行」标记再执行；标记写入失败则不执行任何命令并提示读者。
      */
     public void executeMailCommands(Player player, MailData mail) {
-        List<String> commands = recordCommandsExecuted(player, mail);
+        List<String> commands = recordCommandsExecuted(player, mail, () -> {});
         if (commands != null) {
             dispatchCommands(player, mail, commands);
         }
@@ -1174,10 +1179,8 @@ public class MailService {
 
     /**
      * {@link #executeMailCommands}, with the commands run at the end of the next server tick
-     * (UltiKits/UltiMail#43). For a caller that is itself inside an inventory click handler, as the
-     * mailbox GUI is: since UltiTools-Reborn#541 a module command body runs at the moment it is
-     * dispatched, so an attached command that opens or closes an inventory ({@code /kits}, another
-     * module's menu) would run inside the {@code InventoryClickEvent}, which Paper does not allow.
+     * (UltiKits/UltiMail#43). The inbox shows the message before dispatch so that
+     * a command opening its own screen can replace the message.
      * <p>
      * Everything that decides whether the commands run is still done in this call, exactly as in
      * {@link #executeMailCommands}: the commands are parsed and the executed marker is written
@@ -1204,7 +1207,12 @@ public class MailService {
      * @param mail   the mail whose attached commands are run
      */
     public void executeMailCommandsDeferred(Player player, MailData mail) {
-        List<String> commands = reserveAndRecordCommands(player, mail);
+        executeMailCommandsDeferred(player, mail, () -> {});
+    }
+
+    /** Also notify the open reader when recording is refused, before returning. */
+    public void executeMailCommandsDeferred(Player player, MailData mail, Runnable onRefused) {
+        List<String> commands = reserveAndRecordCommands(player, mail, onRefused);
         if (commands == null) {
             return;
         }
@@ -1249,16 +1257,17 @@ public class MailService {
         }
     }
 
-    private List<String> reserveAndRecordCommands(Player player, MailData mail) {
+    private List<String> reserveAndRecordCommands(Player player, MailData mail, Runnable onRefused) {
         if (!reserveMail(mail.getId())) {
             if (mail.hasCommands() && !mail.isCommandsExecuted()) {
                 messages.send(player, messages.key("mail.commands.not_recorded"));
+                onRefused.run();
             }
             return null;
         }
         List<String> commands = null;
         try {
-            commands = recordCommandsExecuted(player, mail);
+            commands = recordCommandsExecuted(player, mail, onRefused);
             return commands;
         } finally {
             if (commands == null) {
@@ -1329,7 +1338,7 @@ public class MailService {
      * @return the commands to run, or {@code null} when there is nothing to run or the marker could not be
      *         written (the failure is logged and, for an unwritable marker, the reader is told)
      */
-    private List<String> recordCommandsExecuted(Player player, MailData mail) {
+    private List<String> recordCommandsExecuted(Player player, MailData mail, Runnable onRefused) {
         if (!mail.hasCommands() || mail.isCommandsExecuted()) {
             return null;
         }
@@ -1348,6 +1357,7 @@ public class MailService {
                 + GSON.toJson(commands)));
         if (run == HandOver.REFUSED) {
             messages.send(player, messages.key("mail.commands.not_recorded"));
+            onRefused.run();
         }
         return run == HandOver.GRANTED ? commands : null;
     }

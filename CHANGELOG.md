@@ -5,6 +5,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+### Changed
+
+- Requires UltiTools-API 7.15.0 or later. Mail panels paginate long messages and attachment lists. Players without the panel pack get plain dialogs.
+- 最低版本升至 UltiTools-API 7.15.0。邮件面板分页显示长正文和附件清单，未安装面板材质包时使用普通对话框。
+
+- Read inbox and sent mail in dialogs, eight messages per page. Opening a message still triggers pending commands. Use **Claim attachments** to collect items separately. Indexed reads and the attachment selector are unchanged.
+- 收件箱和发件箱改为每页 8 封的对话框。打开收件箱正文仍会触发待执行命令，物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+
 ## [4.0.3] - 2026-12-26
 
 Requires UltiTools-API 7.8.0 or later. When updating from 4.0.2, replace the JAR and restart the server; settings and

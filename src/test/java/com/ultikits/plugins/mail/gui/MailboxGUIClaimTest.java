@@ -14,7 +14,14 @@ import com.ultikits.ultitools.entities.WhereCondition;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.interfaces.DataOperator;
 import com.ultikits.ultitools.interfaces.Query;
+import com.ultikits.ultitools.text.Arg;
+import com.ultikits.ultitools.testkit.ui.TestLayout;
+import com.ultikits.ultitools.ui.CloseReason;
+import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -43,8 +50,7 @@ import static org.mockito.Mockito.when;
  * The mailbox GUI's click handler rendering the outcome of a claim, and re-running a mail's
  * attached commands after a refused record (UltiKits/UltiMail#31).
  * <p>
- * On 7.x the click handler is package-private and called directly -- that is exactly what a grid
- * action invokes. The player is a real MockBukkit player so the messages read are the ones the
+ * Claim tests drive dialog selections. Deferred command tests call the detail handler directly. The player is a real MockBukkit player so the messages read are the ones the
  * player receives, rendered from the module's real English catalogue.
  */
 @DisplayName("MailboxGUI claim rendering (UltiKits/UltiMail#31)")
@@ -54,6 +60,7 @@ class MailboxGUIClaimTest {
     private ServerMock server;
     private PlayerMock player;
     private MailService mailService;
+    private final DialogProbe dialogs = new DialogProbe();
     private UiService ui;
     private TestMessages messages;
     private MailboxGUI gui;
@@ -61,9 +68,10 @@ class MailboxGUIClaimTest {
     @BeforeEach
     void setUp() {
         server = MockBukkitHelper.bootstrapServer();
-        ui = mock(UiService.class);
+        ui = dialogs.ui;
         messages = TestMessages.forCode("en");
         player = server.addPlayer("reader");
+        player.setOp(true);
         mailService = mock(MailService.class);
         when(mailService.getInbox(any())).thenReturn(new ArrayList<>());
         gui = new MailboxGUI(ui, new TestScheduler(), messages, player, mailService);
@@ -75,8 +83,16 @@ class MailboxGUIClaimTest {
         MockBukkitHelper.safeUnmock();
     }
 
+    @Test
+    void emptyInboxUsesPage() {
+        gui.open();
+        org.mockito.Mockito.verify(ui).page(org.mockito.ArgumentMatchers.eq(player), any(com.ultikits.ultitools.ui.UiPage.class));
+    }
+
     private void click(MailData mail) {
-        gui.handleMailClick(mail);
+        when(mailService.getInbox(any())).thenReturn(List.of(mail));
+        gui.open();
+        dialogs.select(0);
     }
 
     private List<String> messages() {
@@ -94,17 +110,223 @@ class MailboxGUIClaimTest {
                 .serialize(messages.render(messages.key(key), (java.util.Locale) null, args));
     }
 
+    private String pages() {
+        StringBuilder content = new StringBuilder();
+        while (true) {
+            boolean attachment = TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)
+                    .equals(text("mail.gui.claim"));
+            dialogs.choice.body().stream().skip(attachment ? 3 : 2)
+                    .forEach(line -> content.append(TestMessages.plainOf(line, messages)));
+            int last = dialogs.choice.options().size() - 1;
+            if (!TestMessages.plainOf(dialogs.choice.options().get(last).label(), messages)
+                    .equals(text("mail.gui.next_page"))) return content.toString();
+            dialogs.select(last);
+        }
+    }
+
     @Test
     void everyClickShowsFullBody() {
         MailData mail = new MailData();
-        String body = "This message exceeds thirty characters. END";
+        String body = "<red>文字".repeat(500) + " END";
+        mail.setId("body");
         mail.setContent(body);
         click(mail);
-        assertThat(messages()).anyMatch(line -> line.contains(body));
+        assertThat(pages()).isEqualTo(body);
+        assertThat(messages()).isEmpty();
 
         mail.setRead(true);
         click(mail);
-        assertThat(messages()).anyMatch(line -> line.contains(body));
+        assertThat(pages()).isEqualTo(body);
+        assertThat(messages()).isEmpty();
+    }
+
+    @Test
+    void sentMailStaysReadOnly() {
+        MailData mail = unclaimedMailWithItems();
+        mail.setRead(false);
+        mail.setReceiverName("Alex");
+        mail.setCommands("[\"reward\"]");
+        mail.setContent("Sent body");
+        when(mailService.getSentMails(any())).thenReturn(List.of(mail));
+        new SentboxGUI(ui, new TestScheduler(), messages, player, mailService).open();
+        assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).contains("Alex");
+        dialogs.select(0);
+        assertThat(dialogs.choice.body()).extracting(line -> TestMessages.plainOf(line, messages)).contains("Sent body");
+        assertThat(dialogs.choice.options()).hasSize(1);
+        dialogs.select(0);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).markAsRead(any());
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any(), any());
+        assertThat(messages()).isEmpty();
+    }
+
+    @Test
+    void returnToOriginalPageAndClampAfterRemoval() {
+        List<MailData> mails = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            MailData mail = new MailData();
+            mail.setId("id-" + i);
+            mail.setSubject("subject-" + i);
+            mails.add(mail);
+        }
+        when(mailService.getInbox(any())).thenReturn(mails);
+        gui.open();
+        assertThat(dialogs.choice.options()).hasSize(9);
+        dialogs.select(8);
+        dialogs.select(0);
+        assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("subject-8");
+        dialogs.select(0);
+        assertThat(dialogs.choice.options()).hasSize(2);
+        mails.removeLast();
+        dialogs.select(0);
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
+        assertThat(dialogs.choice.options()).hasSize(8);
+        assertFeedback(text("mail.gui.gone"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedClaimRequiresLivingPlayer(boolean die) {
+        var scheduler = new TestScheduler();
+        gui = new MailboxGUI(ui, scheduler, messages, player, mailService);
+        var mail = unclaimedMailWithItems();
+        when(mailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
+        var tasks = new ArrayList<Runnable>();
+        click(mail);
+        scheduler.entityOverride = tasks::add;
+        dialogs.select(0);
+        if (die) player.setHealth(0);
+        assertThat(player.isOnline()).isTrue();
+        tasks.removeFirst().run();
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.times(die ? 0 : 1)).claimAttachment(mail, player);
+    }
+
+    @ParameterizedTest
+    @EnumSource(CloseReason.class)
+    void closedDetailNeverClaims(CloseReason reason) {
+        click(unclaimedMailWithItems());
+        var detail = dialogs.choice;
+        dialogs.result.complete(new UiResult.Closed<>(reason));
+        assertThat(dialogs.choice).isSameAs(detail);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedReadCannotRunAfterDisconnectOrDeath(boolean disconnect) {
+        var scheduler = new TestScheduler();
+        var tasks = new ArrayList<Runnable>();
+        var mail = mailWithCommands("late", "[\"reward\"]");
+        when(mailService.getInbox(any())).thenReturn(List.of(mail));
+        new MailboxGUI(ui, scheduler, messages, player, mailService).open();
+        scheduler.entityOverride = tasks::add;
+        dialogs.select(0);
+        if (disconnect) player.disconnect();
+        else player.setHealth(0);
+        tasks.removeFirst().run();
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).markAsRead(any());
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any(), any());
+    }
+
+    @Test
+    void closedWhileClaimQueryIsPending() {
+        var scheduler = new TestScheduler();
+        var tasks = new ArrayList<Runnable>();
+        gui = new MailboxGUI(ui, scheduler, messages, player, mailService);
+        click(unclaimedMailWithItems());
+        scheduler.asyncOverride = tasks::add;
+        dialogs.select(0);
+        dialogs.result.complete(new UiResult.Closed<>(CloseReason.PLAYER));
+        tasks.removeFirst().run();
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void retiredExecutorCannotClaim() {
+        var scheduler = new TestScheduler();
+        gui = new MailboxGUI(ui, scheduler, messages, player, mailService);
+        var mail = unclaimedMailWithItems();
+        when(mailService.getInbox(any())).thenReturn(List.of(mail));
+        click(mail);
+        var attempts = new ArrayList<Runnable>();
+        scheduler.entityOverride = task -> {
+            attempts.add(task);
+            throw new java.util.concurrent.RejectedExecutionException();
+        };
+        assertThat(dialogs.choice.options()).hasSize(2);
+        dialogs.select(0);
+        assertThat(attempts).hasSize(1);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void longSubjectAlsoAppearsInScrollableBody() {
+        var mail = unclaimedMailWithItems();
+        mail.setSubject("字".repeat(197) + "END");
+        click(mail);
+        assertThat(pages()).contains(mail.getSubject());
+    }
+
+    @Test
+    void titleUsesDisplayWidthAndKeepsSurrogatePairs() {
+        var mail = unclaimedMailWithItems();
+        for (String prefix : List.of("字".repeat(11), "a".repeat(21) + "😀", "a".repeat(23))) {
+            mail.setSubject(prefix + "字字");
+            click(mail);
+            assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo(prefix + "…");
+            assertThat(pages()).contains(mail.getSubject());
+        }
+        mail.setSubject("字".repeat(12));
+        click(mail);
+        assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo(mail.getSubject());
+    }
+
+    private void assertFeedback(String expected) {
+        assertThat(TestMessages.plainOf(dialogs.choice.body().getFirst(), messages)).isEqualTo(expected);
+    }
+
+    @Test
+    void alreadyClaimedFeedbackAppearsAboveList() {
+        var mail = unclaimedMailWithItems();
+        click(mail);
+        mail.setClaimed(true);
+        dialogs.select(0);
+        assertFeedback(text("mail.claim.already_claimed"));
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.already_claimed")));
+    }
+
+    @Test
+    void revokedPermissionBlocksClaim() {
+        click(unclaimedMailWithItems());
+        player.setOp(false);
+        dialogs.select(0);
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.recall.no_permission")));
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void removedLetterCannotBeClaimed() {
+        click(unclaimedMailWithItems());
+        when(mailService.getInbox(any())).thenReturn(List.of());
+        dialogs.select(0);
+        var scope = TestLayout.scope(dialogs.layout, java.util.Locale.ENGLISH,
+                t -> messages.render(t, java.util.Locale.ENGLISH));
+        assertThat(TestLayout.record(dialogs.layout, scope).lines())
+                .contains(text("mail.gui.gone"), text("mail.gui.empty"));
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+    }
+
+    @Test
+    void fullInventoryBlocksClaim() {
+        MailData mail = unclaimedMailWithItems();
+        click(mail);
+        when(mailService.getItemCount(mail)).thenReturn(1);
+        for (int i = 0; i < 36; i++) player.getInventory().setItem(i, new ItemStack(Material.STONE));
+        dialogs.select(0);
+        assertFeedback(text("mail.claim.inventory_full", Arg.number("slots", 1)));
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.inventory_full", com.ultikits.ultitools.text.Arg.number("slots", 1))));
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
     }
 
     private MailData unclaimedMailWithItems() {
@@ -112,6 +334,7 @@ class MailboxGUIClaimTest {
         mail.setId("mail-9");
         mail.setRead(true);
         mail.setItems("payload");
+        when(mailService.attachmentPreview(mail)).thenReturn(new ItemStack[0]);
         mail.setClaimed(false);
         return mail;
     }
@@ -124,7 +347,10 @@ class MailboxGUIClaimTest {
         when(mailService.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
 
         click(mail);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+        dialogs.select(0);
 
+        assertFeedback(text("mail.claim.not_recorded"));
         List<String> received = messages();
         assertThat(received).anyMatch(m -> m.contains(text("mail.claim.not_recorded")));
         assertThat(received).noneMatch(m -> m.contains(text("mail.claim.success",
@@ -137,10 +363,26 @@ class MailboxGUIClaimTest {
         MailData mail = unclaimedMailWithItems();
         when(mailService.getItemCount(mail)).thenReturn(1);
         when(mailService.claimAttachment(mail, player))
-                .thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)}));
+                .thenAnswer(call -> {
+                    mail.setClaimed(true);
+                    return MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+                });
+        mail.setSubject("Gift");
+        mail.setRead(false);
+        mail.setCommands("[\"reward\"]");
 
         click(mail);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
+        dialogs.select(0);
 
+        assertFeedback(text("mail.claim.success", Arg.number("count", 1)));
+        assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("Gift");
+        assertThat(dialogs.choice.options()).hasSize(1);
+        assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).isEqualTo(text("mail.gui.back"));
+        dialogs.select(0);
+        assertFeedback(text("mail.gui.total", Arg.number("count", 1)));
+        org.mockito.Mockito.verify(mailService).markAsRead(mail);
+        org.mockito.Mockito.verify(mailService).executeMailCommandsDeferred(org.mockito.ArgumentMatchers.eq(player), org.mockito.ArgumentMatchers.eq(mail), any());
         assertThat(messages()).anyMatch(m ->
                 m.contains(text("mail.claim.success", com.ultikits.ultitools.text.Arg.number("count", 1))));
     }
@@ -211,7 +453,7 @@ class MailboxGUIClaimTest {
         mail.setRead(false);
         mail.setCommands("[\"give %player% diamond 1\"]");
 
-        page.handleMailClick(mail);
+        assertThat(TestMessages.plainOf(page.handleMailClick(mail), messages)).isEqualTo(text("mail.commands.not_recorded"));
         assertThat(ran).isEmpty();
         assertThat(mail.isCommandsExecuted()).isFalse();
         markerWritesFail[0] = false;

@@ -149,8 +149,8 @@ class MailboxGUITest {
         @Test
         @DisplayName("少于一页的邮件应该不需要分页")
         void shouldNotNeedPaginationForFewMails() {
-            List<MailData> mails = createTestMails(10);
-            int itemsPerPage = 45;
+            List<MailData> mails = createTestMails(8);
+            int itemsPerPage = MailboxGUI.SLOTS_PER_PAGE;
 
             assertThat(mails.size()).isLessThanOrEqualTo(itemsPerPage);
         }
@@ -159,7 +159,7 @@ class MailboxGUITest {
         @DisplayName("超过一页的邮件应该需要分页")
         void shouldNeedPaginationForManyMails() {
             List<MailData> mails = createTestMails(50);
-            int itemsPerPage = 45;
+            int itemsPerPage = MailboxGUI.SLOTS_PER_PAGE;
 
             assertThat(mails.size()).isGreaterThan(itemsPerPage);
         }
@@ -168,10 +168,10 @@ class MailboxGUITest {
         @DisplayName("应该正确计算总页数")
         void shouldCalculateTotalPages() {
             List<MailData> mails = createTestMails(100);
-            int itemsPerPage = 45;
+            int itemsPerPage = MailboxGUI.SLOTS_PER_PAGE;
             int totalPages = (int) Math.ceil((double) mails.size() / itemsPerPage);
 
-            assertThat(totalPages).isEqualTo(3);
+            assertThat(totalPages).isEqualTo(13);
         }
     }
 
