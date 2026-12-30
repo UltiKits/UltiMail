@@ -99,13 +99,14 @@ class OutdatedMailCopyTest {
         }
         MailData copy = service.getMail(id);
         copy.setCommands(null);
-        assertThat(service.claimAttachment(service.getMail(id), player).getStatus()).isEqualTo(Status.CLAIMED);
-
+        store().update(copy);
         var dialogs = new DialogProbe();
         while (player.nextMessage() != null) { /* drain delivery notifications */ }
         player.setOp(true);
         new MailboxGUI(dialogs.ui, new TestScheduler(), TestMessages.forCode("en"), player, service)
-            .handleMailClick(copy);
+            .open();
+        dialogs.select(0);
+        assertThat(service.claimAttachment(service.getMail(id), player).getStatus()).isEqualTo(Status.CLAIMED);
         dialogs.select(0);
         assertThat(player.nextMessage()).contains("already claimed");
 

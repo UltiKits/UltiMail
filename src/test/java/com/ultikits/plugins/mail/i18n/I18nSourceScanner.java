@@ -561,7 +561,13 @@ final class I18nSourceScanner {
         @Override
         public Void visitMethodInvocation(MethodInvocationTree node, Void p) {
             String name = simpleName(node.getMethodSelect());
-            if (name != null && KEY_METHODS.contains(name)) {
+            // Node.target(...).key(...) and Controls.button(...).key(...) identify UI actions.
+            boolean actionKey = "key".equals(name) && node.getMethodSelect() instanceof MemberSelectTree select
+                    && select.getExpression() instanceof MethodInvocationTree call
+                    && call.getMethodSelect() instanceof MemberSelectTree factory
+                    && (factory.getExpression().toString().equals("Node") && factory.getIdentifier().contentEquals("target")
+                        || factory.getExpression().toString().equals("Controls") && factory.getIdentifier().contentEquals("button"));
+            if (name != null && KEY_METHODS.contains(name) && !actionKey) {
                 List<? extends ExpressionTree> args = node.getArguments();
                 if (args.size() == 1 || args.size() == 2) {
                     ExpressionTree key = args.get(args.size() - 1);

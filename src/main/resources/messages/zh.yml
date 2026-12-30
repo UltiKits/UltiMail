@@ -2,7 +2,7 @@
 
 # === 启动 / 日志 ===
 mail.log.enabled: "UltiMail 已启用！"
-mail.startup.framework_required: "UltiMail 需要 UltiTools 7.8.0 或更高版本（server：<server>，UltiTools：<framework>）。请更新 UltiTools。"
+mail.startup.framework_required: "UltiMail 需要 UltiTools 7.15.0 或更高版本（server：<server>，UltiTools：<framework>）。请更新 UltiTools。"
 mail.startup.version_unknown: "UltiMail 无法确定启动兼容性（server：<server>，UltiTools：<framework>）。将跳过版本检查并继续启动。"
 
 # === 收件箱 ===
@@ -68,7 +68,7 @@ mail.gui.back: "返回列表"
 mail.gui.gone: "<red>这封邮件已不存在。"
 mail.gui.entry: "<items><name> <gray>· <person>"
 mail.gui.pending: "<gold>✉ "
-mail.gui.tooltip: "<time><newline><body>"
+mail.gui.tooltip: "<subject><newline><person><newline><items><time><newline><body>"
 mail.gui.subject: "<subject>"
 mail.gui.item: "<item> × <count>"
 mail.gui.mail.name: "<status> <white><subject>"
@@ -197,3 +197,4 @@ mail.config.messages_mail_received: "收到新邮件"
 mail.config.recall_server_name: "服务器名称，用于召回邮件显示"
 mail.config.recall_subject: "游戏内召回邮件标题"
 mail.config.recall_content: "游戏内召回邮件内容"
+mail.gui.total: "共 <count> 封邮件"

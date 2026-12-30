@@ -1,33 +1,41 @@
 package com.ultikits.plugins.mail.gui;
 
-import com.ultikits.ultitools.ui.Choice;
-import com.ultikits.ultitools.ui.UiResult;
-import com.ultikits.ultitools.ui.UiService;
-import com.ultikits.ultitools.ui.UiSession;
+import com.ultikits.ultitools.ui.*;
 import java.util.concurrent.CompletableFuture;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 7.8 testkit has no dialog driver. Complete the same stages as UiService. */
+/** Drive the explicit plain version, including delayed entity callbacks and cancellation. */
 final class DialogProbe {
     final UiService ui = mock(UiService.class);
     Choice<?> choice;
-    CompletableFuture<UiResult<Object>> result;
+    Layout<?> layout;
+    CompletableFuture<UiResult<Ack>> result;
+    private UiPage<Object, Object> flow;
+    private Object state;
 
     @SuppressWarnings("unchecked")
     DialogProbe() {
-        when(ui.show(any(), any(Choice.class))).thenAnswer(call -> {
-            choice = call.getArgument(1);
+        when(ui.page(any(), any(UiPage.class))).thenAnswer(call -> {
+            flow = call.getArgument(1);
             result = new CompletableFuture<>();
-            UiSession<Object> session = mock(UiSession.class);
+            UiSession<Ack> session = mock(UiSession.class);
+            when(session.isOpen()).thenAnswer(ignore -> !result.isDone());
             when(session.result()).thenReturn(result);
+            display(flow.initial());
             return session;
         });
     }
 
+    private void display(Object next) {
+        state = next;
+        layout = (Layout<?>) flow.view(state);
+        choice = layout.fallback() instanceof Choice<?> plain ? plain : null;
+    }
+
     void select(int index) {
-        result.complete(new UiResult.Completed<>(choice.options().get(index).value()));
+        flow.on(state, choice.options().get(index).value()).thenAccept(next -> next.ifPresent(this::display));
     }
 }
