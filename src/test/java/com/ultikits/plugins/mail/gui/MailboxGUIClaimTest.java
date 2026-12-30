@@ -156,7 +156,7 @@ class MailboxGUIClaimTest {
         dialogs.select(0);
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).markAsRead(any());
-        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any());
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any(), any());
         assertThat(messages()).isEmpty();
     }
 
@@ -225,7 +225,7 @@ class MailboxGUIClaimTest {
         else player.setHealth(0);
         tasks.removeFirst().run();
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).markAsRead(any());
-        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any());
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).executeMailCommandsDeferred(any(), any(), any());
     }
 
     @Test
@@ -382,7 +382,7 @@ class MailboxGUIClaimTest {
         dialogs.select(0);
         assertFeedback(text("mail.gui.total", Arg.number("count", 1)));
         org.mockito.Mockito.verify(mailService).markAsRead(mail);
-        org.mockito.Mockito.verify(mailService).executeMailCommandsDeferred(player, mail);
+        org.mockito.Mockito.verify(mailService).executeMailCommandsDeferred(org.mockito.ArgumentMatchers.eq(player), org.mockito.ArgumentMatchers.eq(mail), any());
         assertThat(messages()).anyMatch(m ->
                 m.contains(text("mail.claim.success", com.ultikits.ultitools.text.Arg.number("count", 1))));
     }
@@ -453,7 +453,7 @@ class MailboxGUIClaimTest {
         mail.setRead(false);
         mail.setCommands("[\"give %player% diamond 1\"]");
 
-        page.handleMailClick(mail);
+        assertThat(TestMessages.plainOf(page.handleMailClick(mail), messages)).isEqualTo(text("mail.commands.not_recorded"));
         assertThat(ran).isEmpty();
         assertThat(mail.isCommandsExecuted()).isFalse();
         markerWritesFail[0] = false;

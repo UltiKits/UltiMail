@@ -1155,7 +1155,7 @@ public class MailService {
      * 附带命令先写入「已执行」标记再执行；标记写入失败则不执行任何命令并提示读者。
      */
     public void executeMailCommands(Player player, MailData mail) {
-        List<String> commands = recordCommandsExecuted(player, mail);
+        List<String> commands = recordCommandsExecuted(player, mail, () -> {});
         if (commands != null) {
             dispatchCommands(player, mail, commands);
         }
@@ -1207,7 +1207,12 @@ public class MailService {
      * @param mail   the mail whose attached commands are run
      */
     public void executeMailCommandsDeferred(Player player, MailData mail) {
-        List<String> commands = reserveAndRecordCommands(player, mail);
+        executeMailCommandsDeferred(player, mail, () -> {});
+    }
+
+    /** Also notify the open reader when recording is refused, before returning. */
+    public void executeMailCommandsDeferred(Player player, MailData mail, Runnable onRefused) {
+        List<String> commands = reserveAndRecordCommands(player, mail, onRefused);
         if (commands == null) {
             return;
         }
@@ -1252,16 +1257,17 @@ public class MailService {
         }
     }
 
-    private List<String> reserveAndRecordCommands(Player player, MailData mail) {
+    private List<String> reserveAndRecordCommands(Player player, MailData mail, Runnable onRefused) {
         if (!reserveMail(mail.getId())) {
             if (mail.hasCommands() && !mail.isCommandsExecuted()) {
                 messages.send(player, messages.key("mail.commands.not_recorded"));
+                onRefused.run();
             }
             return null;
         }
         List<String> commands = null;
         try {
-            commands = recordCommandsExecuted(player, mail);
+            commands = recordCommandsExecuted(player, mail, onRefused);
             return commands;
         } finally {
             if (commands == null) {
@@ -1332,7 +1338,7 @@ public class MailService {
      * @return the commands to run, or {@code null} when there is nothing to run or the marker could not be
      *         written (the failure is logged and, for an unwritable marker, the reader is told)
      */
-    private List<String> recordCommandsExecuted(Player player, MailData mail) {
+    private List<String> recordCommandsExecuted(Player player, MailData mail, Runnable onRefused) {
         if (!mail.hasCommands() || mail.isCommandsExecuted()) {
             return null;
         }
@@ -1351,6 +1357,7 @@ public class MailService {
                 + GSON.toJson(commands)));
         if (run == HandOver.REFUSED) {
             messages.send(player, messages.key("mail.commands.not_recorded"));
+            onRefused.run();
         }
         return run == HandOver.GRANTED ? commands : null;
     }

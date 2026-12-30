@@ -20,6 +20,9 @@ import com.ultikits.ultitools.ui.layout.Controls;
 import com.ultikits.ultitools.ui.layout.EmptyState;
 import com.ultikits.ultitools.ui.layout.FontSize;
 import com.ultikits.ultitools.ui.layout.Node;
+import com.ultikits.ultitools.ui.layout.Style;
+import com.ultikits.ultitools.ui.layout.Theme;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -117,8 +120,8 @@ public class MailboxGUI {
         for (MailData mail : mails) {
             if (id == null || !id.equals(mail.getId())) continue;
             if (!sent && action instanceof Claim) return claim(mail, mails, page);
-            if (action instanceof Read) handleMailClick(mail);
-            return detail(mail, page, action instanceof Turn turn ? turn.page() : 1, null);
+            Text feedback = action instanceof Read ? handleMailClick(mail) : null;
+            return detail(mail, page, action instanceof Turn turn ? turn.page() : 1, feedback);
         }
         return list(mails, page, Text.of(messages.key("mail.gui.gone")));
     }
@@ -128,21 +131,21 @@ public class MailboxGUI {
         Arg name = Arg.string("player", player.getName());
         Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
                 : Text.of(messages.key("mail.gui.inbox.title"), name);
-        var layout = Layout.<Action>builder(title).appearance(Layout.Appearance.PANEL);
+        var layout = Layout.<Action>builder(panel(title)).theme(Theme.DARK).appearance(Layout.Appearance.PANEL);
         var nodes = new ArrayList<Node<Action>>();
-        if (feedback != null) nodes.add(Node.text(feedback));
+        if (feedback != null) nodes.add(Node.text(panel(feedback)));
         if (mails.isEmpty()) {
             Text empty = Text.of(messages.key("mail.gui.empty"));
-            nodes.add(EmptyState.<Action>builder(empty).build());
+            nodes.add(EmptyState.<Action>builder(panel(empty)).build());
             return new Screen(1, layout.root(Node.column(2, nodes)).build());
         }
         int total = Math.ceilDiv(mails.size(), SLOTS_PER_PAGE);
         int page = Math.clamp(requested, 1, total);
         int start = (page - 1) * SLOTS_PER_PAGE;
-        var plain = Choice.<Action>builder(title);
+        var plain = Choice.<Action>builder(title).theme(Theme.DARK);
         Text count = Text.of(messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
-        if (feedback == null) nodes.add(Node.<Action>text(count).size(FontSize.SMALL));
+        if (feedback == null) nodes.add(Node.<Action>text(panel(count)).size(FontSize.SMALL));
         var cards = new ArrayList<Node<Action>>();
         for (MailData mail : mails.subList(start, Math.min(start + SLOTS_PER_PAGE, mails.size()))) {
             boolean pending = mail.hasItems() && !mail.isClaimed();
@@ -159,22 +162,31 @@ public class MailboxGUI {
                             Arg.string("preview", shorten(mail.getContent(), 30)))));
             Read read = new Read(mail.getId());
             plain.option(new ChoiceOption<>(read, label, tip));
-            var card = Node.<Action>row(2, Node.icon(UiIcon.item(pending ? Material.CHEST : Material.PAPER), 16),
-                    Node.fill(Node.column(1, Node.<Action>text(literal(mail.getSubject())).overflow(Node.Overflow.ELLIPSIS),
-                            Node.<Action>text(literal(person(mail))).size(FontSize.SMALL).overflow(Node.Overflow.ELLIPSIS))),
-                    Badge.of(status));
-            cards.add(Node.target(label, read, card).key("read-" + mail.getId()).hint(tip));
+            var card = Node.<Action>row(2, Node.icon(UiIcon.item(pending ? Material.BUNDLE : Material.PAPER), 16),
+                    Node.fill(Node.column(1, Node.<Action>text(panel(literal(mail.getSubject()))).overflow(Node.Overflow.ELLIPSIS),
+                            Node.<Action>text(panel(literal(person(mail)))).size(FontSize.SMALL).overflow(Node.Overflow.ELLIPSIS))),
+                    Badge.of(panel(status), mail.isRead() ? Tone.DEFAULT : Tone.INFO));
+            cards.add(Node.target(panel(label), read, Node.box(CARD, card)).key("read-" + mail.getId()).hint(tip));
         }
         nodes.add(Node.grid(2, 3, cards));
         navigation(plain, page, total, Browse::new);
-        return new Screen(page, layout.root(Node.column(2, nodes))
-                .footer(Controls.pages(page, total, Browse::new)).fallback(plain.build()).build());
+        if (total > 1) layout.footer(Controls.pages(page, total, Browse::new));
+        return new Screen(page, layout.root(Node.column(2, nodes)).fallback(plain.build()).build());
     }
 
     private void navigation(Choice.Builder<Action> plain, int page, int total,
                             IntFunction<Action> change) {
         if (page > 1) plain.option(change.apply(page - 1), Text.of(messages.key("mail.gui.previous_page")));
         if (page < total) plain.option(change.apply(page + 1), Text.of(messages.key("mail.gui.next_page")));
+    }
+
+    private static final Style CARD = Style.builder().fill(Theme.DARK.surface()).border(Theme.DARK.border())
+            .padding(2).radius(3).build();
+
+    // Resolve only the panel copy. The native dialog and hover keep client translations and styles.
+    private Text panel(Text value) {
+        String plain = PlainTextComponentSerializer.plainText().serialize(messages.render(value, player));
+        return Text.plain(plain.replaceAll("(?i)[&§](?:#[0-9a-f]{6}|[0-9a-fk-orx])", "").replaceAll("\\R", " "));
     }
 
     private Text literal(String value) {
@@ -193,13 +205,22 @@ public class MailboxGUI {
         return Text.of(messages.key("mail.lore.time"), Arg.string("time", formatTime(mail.getSentTime())));
     }
 
-    void handleMailClick(MailData mail) {
+    Text handleMailClick(MailData mail) {
         // Only opening the letter reserves commands. Paging never retries them.
-        if (sent) return;
+        if (sent) return null;
         if (!mail.isRead()) mailService.markAsRead(mail);
         if (mail.hasCommands() && !mail.isCommandsExecuted()) {
-            mailService.executeMailCommandsDeferred(player, mail);
+            var feedback = new ArrayList<Text>(1);
+            mailService.executeMailCommandsDeferred(player, mail,
+                    () -> feedback.add(Text.of(messages.key("mail.commands.not_recorded"))));
+            return feedback.isEmpty() ? null : feedback.getFirst();
         }
+        return null;
+    }
+
+    private static String materialName(Material material) {
+        String name = material.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+        return Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
     private record Line(Text text, Material item) {}
@@ -209,9 +230,16 @@ public class MailboxGUI {
             int start = 0;
             do {
                 int end = start;
-                for (int n = 0; n < 26 && end < paragraph.length(); n++) {
-                    end += Character.charCount(paragraph.codePointAt(end));
+                int boundary = start;
+                int width = 0;
+                while (end < paragraph.length()) {
+                    int cp = paragraph.codePointAt(end);
+                    width += cp < 128 ? 7 : 10;
+                    if (width > 260) break;
+                    end += Character.charCount(cp);
+                    if (Character.isWhitespace(cp) || cp >= 0x2E80 || ",.;:!?-".indexOf(cp) >= 0) boundary = end;
                 }
+                if (end < paragraph.length() && boundary > start) end = boundary;
                 lines.add(new Line(Text.of(messages.key("mail.detail.content"),
                         Arg.string("content", paragraph.substring(start, end))), null));
                 start = end;
@@ -222,8 +250,8 @@ public class MailboxGUI {
     private Screen detail(MailData mail, int listPage, int requested, Text feedback) {
         String full = Objects.toString(mail.getSubject(), "");
         String title = subjectTitle(full);
-        var layout = Layout.<Action>builder(literal(title)).appearance(Layout.Appearance.PANEL);
-        var plain = Choice.<Action>builder(literal(title));
+        var layout = Layout.<Action>builder(panel(literal(title))).theme(Theme.DARK).appearance(Layout.Appearance.PANEL);
+        var plain = Choice.<Action>builder(literal(title)).theme(Theme.DARK);
         var lines = new ArrayList<Line>();
         if (!title.equals(full)) wrap(lines, full);
         wrap(lines, Objects.toString(mail.getContent(), ""));
@@ -231,7 +259,7 @@ public class MailboxGUI {
             for (var item : mailService.attachmentPreview(mail)) {
                 if (item == null || item.getType().isAir()) continue;
                 var meta = item.getItemMeta();
-                Component name = meta.hasDisplayName() ? meta.displayName() : Component.translatable(item.getType());
+                Component name = meta.hasDisplayName() ? meta.displayName() : Component.translatable(item.getType()).fallback(materialName(item.getType()));
                 lines.add(new Line(Text.of(messages.key("mail.gui.item"),
                         Arg.text("item", Text.literal(name)), Arg.number("count", item.getAmount())), item.getType()));
             }
@@ -246,22 +274,22 @@ public class MailboxGUI {
         header.add(time(mail));
         if (mail.hasItems()) header.add(attachmentStatus(mail));
         for (Text text : header) {
-            body.add(Node.text(text));
+            body.add(Node.text(panel(text)));
             plain.addBody(text);
         }
         for (Line line : lines.subList((page - 1) * 5, Math.min(page * 5, lines.size()))) {
             plain.addBody(line.text());
-            body.add(line.item() == null ? Node.text(line.text()) :
-                    Node.hover(line.text(), line.text(), Node.row(2, Node.icon(UiIcon.item(line.item()), 8),
-                            Node.fill(Node.<Action>text(line.text()).overflow(Node.Overflow.ELLIPSIS)))));
+            body.add(line.item() == null ? Node.text(panel(line.text())) :
+                    Node.hover(panel(line.text()), line.text(), Node.row(2, Node.icon(UiIcon.item(line.item()), 8),
+                            Node.fill(Node.<Action>text(panel(line.text())).overflow(Node.Overflow.ELLIPSIS)))));
         }
         String id = mail.getId();
         var buttons = new ArrayList<Node<Action>>();
         Text back = Text.of(messages.key("mail.gui.back"));
-        buttons.add(Node.fill(Controls.<Action>button(back, new Browse(listPage)).key("back-" + id)));
+        buttons.add(Node.fill(Controls.<Action>button(panel(back), new Browse(listPage)).key("back-" + id)));
         if (!sent && mail.hasItems() && !mail.isClaimed()) {
             Text claim = Text.of(messages.key("mail.gui.claim"));
-            buttons.add(Node.fill(Controls.<Action>button(claim, new Claim(id), Tone.SUCCESS).key("claim-" + id)));
+            buttons.add(Node.fill(Controls.<Action>button(panel(claim), new Claim(id), Tone.SUCCESS).key("claim-" + id)));
             plain.option(new Claim(id), claim);
         }
         plain.option(new Browse(listPage), back);
