@@ -139,6 +139,11 @@ class MailboxPageTest {
         assertThat(TestLayout.plainPages(probe.layout, scope)).isNotEmpty();
         assertThat(probe.layout.noTitle()).isTrue();
         checkSize(probe.layout, scope, code + " inbox");
+        var shortName = server.addPlayer("Maple");
+        shortName.setOp(true);
+        var scenic = new DialogProbe();
+        new MailboxGUI(scenic.ui, new TestScheduler(), messages, shortName, service).open();
+        checkSize(scenic.layout, scope, code + " inbox with scenery");
         var drawing = TestLayout.record(probe.layout, scope);
         assertThat(drawing.targets()).filteredOn(target -> "read-m0".equals(target.key()))
                 .singleElement().satisfies(target -> assertThat(target.hint()).contains(player.getName(), first.getSubject()));
@@ -188,6 +193,77 @@ class MailboxPageTest {
         assertThat(claimed.targets()).noneMatch(t -> "claim-harbor".equals(t.key()));
         verify(service).claimAttachment(mail, player);
         verify(service).markAsRead(mail);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "zh"})
+    void sentStationery(String code, ServerMock server, TestDialogs dialogs) {
+        var player = server.addPlayer("W".repeat(16));
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var mails = new ArrayList<MailData>();
+        when(service.getSentMails(any())).thenReturn(mails);
+        var probe = new DialogProbe();
+        var sent = new SentboxGUI(probe.ui, new TestScheduler(), messages, player, service);
+        sent.open();
+        var locale = Locale.forLanguageTag(code);
+        var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+        checkSize(probe.layout, scope, code + " empty sent");
+        boolean en = code.equals("en");
+        for (int i = 0; i < 9; i++) {
+            var mail = new MailData();
+            mail.setId("s" + i);
+            mail.setReceiverName(player.getName());
+            mail.setSubject((en ? "W" : "字").repeat(200));
+            mail.setContent((en ? "word " : "测试长正文").repeat(100));
+            mail.setItems("payload");
+            mails.add(mail);
+        }
+        var shortName = server.addPlayer("Maple");
+        shortName.setOp(true);
+        var first = mails.getFirst();
+        when(service.attachmentPreview(first)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND, 3)});
+        sent.open();
+        checkSize(probe.layout, scope, code + " sent list");
+        new SentboxGUI(probe.ui, new TestScheduler(), messages, shortName, service).open();
+        checkSize(probe.layout, scope, code + " sent with scenery");
+        var list = TestLayout.record(probe.layout, scope);
+        assertThat(list.targets()).filteredOn(t -> t.clickable()).hasSize(9);
+        assertThat(list.targets()).filteredOn(t -> "read-s0".equals(t.key())).singleElement()
+                .satisfies(t -> assertThat(t.hint()).contains(first.getSubject(), first.getReceiverName()));
+        probe.selectAction(list.clickKey("read-s0"));
+        checkSize(probe.layout, scope, code + " sent long");
+        assertThat(TestLayout.record(probe.layout, scope).targets()).noneMatch(t -> t.key() != null && t.key().startsWith("claim-"));
+        mails.subList(1, mails.size()).clear();
+        first.setSubject("Harbor");
+        first.setContent("Welcome");
+        sent.open();
+        checkSize(probe.layout, scope, code + " sent card");
+        assertThat(canvas(probe.layout, scope).height()).isEqualTo(90);
+        probe.select(0);
+        checkSize(probe.layout, scope, code + " sent preview");
+        assertThat(probe.choice.options()).hasSize(1);
+
+        var time = new TestTime(server);
+        player = shortName;
+        new SentboxGUI(ui, new TestScheduler(), messages, player, service).open();
+        time.advanceTicks(20);
+        assertThat(dialogs.layout(player).orElseThrow().lines()).contains(en ? "Sent mail" : "发件箱", "Harbor", en ? "Unread" : "对方未读",
+                en ? "Unclaimed items" : "附件未领取");
+        dialogs.clickKey(player, "read-s0");
+        time.advanceTicks(20);
+        var letter = dialogs.layout(player).orElseThrow();
+        assertThat(letter.lines()).contains("Welcome", "×3", en ? "Unclaimed items" : "附件未领取");
+        assertThat(letter.targets()).filteredOn(t -> t.clickable()).extracting(t -> t.key()).containsExactly("back-s0");
+        first.setClaimed(true);
+        first.setRead(true);
+        dialogs.clickKey(player, "back-s0");
+        time.advanceTicks(20);
+        assertThat(dialogs.layout(player).orElseThrow().lines()).contains(en ? "Read" : "对方已读",
+                en ? "Claimed items" : "附件已领取");
+        verify(service, never()).markAsRead(any());
+        verify(service, never()).claimAttachment(any(), any());
     }
 
     @Test
@@ -323,7 +399,7 @@ class MailboxPageTest {
                         (node, type, context) -> context.serialize(node, node.getClass()))
                 .create().toJson(root).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         System.out.println(page + " layout JSON bytes " + size);
-        assertThat(size).isGreaterThan(2000).isLessThan(160 * 1024);
+        assertThat(size).isGreaterThan(2000).isLessThan(120 * 1024);
     }
 
     private static void assertInboxIcon(Layout<?> layout, Material expected) {

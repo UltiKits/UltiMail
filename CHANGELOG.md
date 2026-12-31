@@ -9,6 +9,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Mail panels now show unread totals, full-width entries and letters on paper. Sent mail shows the recipient’s read and attachment status.
+- 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方的阅读和附件领取状态。
+
 - Requires UltiTools-API 7.15.0 or later. Mail panels paginate long messages and attachment lists. Players without the panel pack get plain dialogs.
 - 最低版本升至 UltiTools-API 7.15.0。邮件面板分页显示长正文和附件清单，未安装面板材质包时使用普通对话框。
 

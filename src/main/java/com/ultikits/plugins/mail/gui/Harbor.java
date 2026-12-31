@@ -35,12 +35,25 @@ final class Harbor<A> {
     void header(Canvas.Builder<A> c, Text title, Text tip, boolean inbox, boolean wide) {
         int h = inbox ? 22 : 26;
         c.at(0, 0, tile(288, h, SKY, 2));
-        c.at(inbox ? 106 : wide ? 151 : 133, 0, inbox ? compact : wide ? narrow : full);
+        if (!inbox || !wide) c.at(inbox ? 106 : wide ? 151 : 133, 0, inbox ? compact : wide ? narrow : full);
         rect(c, 1, h - 1, 286, 1, ACCENT);
         rect(c, 1, h - 2, 38, 1, ACCENT);
         c.at(6, inbox ? 4 : 5, Node.icon(UiIcon.item(Material.FEATHER), 16));
         var text = label(title, inbox ? 27 : wide ? 123 : 105, inbox ? FontSize.BODY : FontSize.TITLE, WHITE, true, START);
         c.at(27, 9, tip == null ? text : Node.hover(title, tip, text));
+    }
+
+    void sentHeader(Canvas.Builder<A> c, Text title, Text owner, boolean compact, boolean longName) {
+        int h = compact ? 22 : 26;
+        c.at(0, 0, tile(288, h, SKY, 2));
+        if (!longName) c.at(compact ? 83 : 108, 0, compact ? this.compact : full);
+        rect(c, 1, h - 1, 286, 1, ACCENT);
+        rect(c, 1, h - 2, 38, 1, ACCENT);
+        c.at(6, compact ? 4 : 5, Node.icon(UiIcon.item(Material.FEATHER), 16));
+        c.at(27, 9, label(title, compact ? 56 : 78, compact ? FontSize.BODY : FontSize.TITLE, WHITE, true, START));
+        int x = longName ? (compact ? 85 : 106) : compact ? 139 : 175;
+        c.at(x, compact ? 9 : 11, Node.hover(owner, owner, label(owner, (compact ? 201 : 281) - x,
+                compact ? FontSize.SMALL : FontSize.BODY, ACCENT, false, END)));
     }
 
     Node<A> button(int width, Text title, A action, String key, boolean primary) {
