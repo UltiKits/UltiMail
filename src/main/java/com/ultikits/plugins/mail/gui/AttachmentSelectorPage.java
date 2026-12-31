@@ -125,8 +125,8 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                                   Runnable onCancelCallback,
                                   BiConsumer<Player, ItemStack[]> giveBack) {
         super(ui, scheduler, player, "attachment-selector",
-              Text.of(messages.key("mail.gui.selector.title"), Arg.number("max", maxItems)), 6);
-        this.maxItems = maxItems;
+              Text.of(messages.key("mail.gui.selector.title"), Arg.number("max", selectionLimit(maxItems))), 6);
+        this.maxItems = selectionLimit(maxItems);
         this.messages = messages;
         this.onConfirmCallback = onConfirmCallback;
         this.onCancelCallback = onCancelCallback;
@@ -150,8 +150,12 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      * How many attachments this page accepts: the configured limit, at most the content area —
      * the same cap 6.x's {@code acceptedCount} applied at placement time.
      */
+    private static int selectionLimit(int configured) {
+        return Math.min(configured, CONTENT_SIZE);
+    }
+
     int acceptedAttachments() {
-        return Math.min(maxItems, CONTENT_SIZE);
+        return maxItems;
     }
 
     /**

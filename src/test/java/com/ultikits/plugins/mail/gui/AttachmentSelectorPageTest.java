@@ -167,6 +167,8 @@ class AttachmentSelectorPageTest {
         for (String lang : List.of("en", "zh")) {
             var catalogue = TestMessages.forCode(lang);
             for (String key : List.of("mail.gui.entry", "mail.gui.pending", "mail.lore.read",
+                    "mail.gui.claim", "mail.gui.previous_page", "mail.gui.next_page", "mail.gui.back",
+                    "mail.lore.from", "mail.lore.to", "mail.lore.time", "mail.gui.empty",
                     "mail.lore.unread", "mail.sent.status.read", "mail.sent.status.unread")) {
                 assertThat(catalogue.template(key)).contains("<white>").doesNotContain("<green>", "<gray>", "<gold>");
             }
@@ -447,6 +449,9 @@ class AttachmentSelectorPageTest {
                 full.add(item(Material.STONE, 1));
             }
             when(container.contents()).thenReturn(full);
+            var fullPage = page(54, null, null);
+            assertThat(plain(messages.shared(button(fullPage, 49).getIcon().name()))).contains("45/45");
+            clearInvocations(ui);
             var decision = capturedSpec(64).policy().decide(putIn(1));
             assertThat(decision.allowedAmount(1)).isZero();
         }
