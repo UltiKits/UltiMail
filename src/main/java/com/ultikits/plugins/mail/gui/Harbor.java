@@ -8,6 +8,13 @@ import com.ultikits.ultitools.ui.layout.Node;
 import com.ultikits.ultitools.ui.layout.Style;
 import org.bukkit.Material;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
+
 import static com.ultikits.ultitools.ui.layout.Node.Alignment.*;
 
 /** Immutable scenery and drawing primitives for the harbor stationery. */
@@ -18,6 +25,61 @@ final class Harbor<A> {
     private final Node<A> compact = vista(55, 21);
     private final Node<A> full = vista(66, 25);
     private final Node<A> narrow = vista(55, 25);
+
+    // UltiTools-API 7.15.0 silently omits item icons without a matching static sprite.
+    private static final Set<String> SPRITES;
+    static {
+        try (var input = Harbor.class.getResourceAsStream("/mail-icons.txt")) {
+            String names = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            SPRITES = Set.copyOf(Arrays.asList(names.substring(names.indexOf('\n') + 1).split("\\s+")));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    Node<A> attachmentIcon(Material item) {
+        String key = item.name().toLowerCase(Locale.ROOT);
+        if (SPRITES.contains(key)) return Node.icon(UiIcon.item(item), 16);
+        var c = Canvas.<A>builder(16, 16);
+        if (item == Material.CLOCK || key.endsWith("compass")) {
+            boolean clock = item == Material.CLOCK;
+            c.at(1, 1, tile(14, 14, clock ? GOLD : MUTED, 7));
+            c.at(3, 3, tile(10, 10, clock ? WHITE : INK, 5));
+            rect(c, 7, 4, 2, 5, clock ? INK : 0xff5252);
+            if (clock) rect(c, 8, 7, 4, 2, INK);
+            else rect(c, 7, 9, 2, 3, WHITE);
+        } else if (item == Material.SHIELD) {
+            rect(c, 2, 1, 12, 10, MUTED);
+            rect(c, 4, 11, 8, 2, MUTED);
+            rect(c, 6, 13, 4, 2, MUTED);
+            rect(c, 4, 3, 8, 7, FAR);
+            rect(c, 7, 3, 2, 9, GOLD);
+        } else if (key.endsWith("chest") || item == Material.BARREL || key.endsWith("shulker_box")) {
+            rect(c, 1, 3, 14, 11, 0xb56a32);
+            rect(c, 1, 3, 14, 3, SUN);
+            rect(c, 1, 6, 14, 1, INK);
+            rect(c, 7, 5, 2, 4, WHITE);
+        } else if (key.endsWith("_bed")) {
+            rect(c, 1, 5, 14, 5, 0xe45656);
+            rect(c, 1, 4, 5, 4, WHITE);
+            rect(c, 1, 10, 14, 1, ACCENT);
+            rect(c, 1, 11, 2, 2, ACCENT);
+            rect(c, 13, 11, 2, 2, ACCENT);
+        } else if (key.endsWith("_banner")) {
+            rect(c, 7, 1, 2, 14, ACCENT);
+            rect(c, 3, 2, 10, 10, 0x518bcc);
+            rect(c, 3, 8, 10, 2, WHITE);
+        } else if (key.endsWith("_head") || key.endsWith("_skull")) {
+            rect(c, 2, 2, 12, 12, ACCENT);
+            rect(c, 2, 2, 12, 3, FAR);
+            rect(c, 4, 7, 2, 2, INK);
+            rect(c, 10, 7, 2, 2, INK);
+            rect(c, 6, 11, 4, 1, FAR);
+        } else {
+            return Node.icon(UiIcon.item(Material.BUNDLE), 16);
+        }
+        return c.build();
+    }
 
     Node<A> tile(int width, int height, int color, int radius) {
         return Node.box(Style.builder().fill(color).radius(radius).build(), Node.space(width, height));

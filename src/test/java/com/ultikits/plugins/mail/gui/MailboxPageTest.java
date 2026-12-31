@@ -363,7 +363,7 @@ class MailboxPageTest {
         mail.setSubject("&nGift\nBox");
         mail.setContent("Q&A body R&D <blue> surprise §aok");
         mail.setItems("payload");
-        var custom = new ItemStack(Material.BOOK);
+        var custom = new ItemStack(Material.SHIELD);
         var meta = custom.getItemMeta();
         meta.displayName(Component.text("Q&A\nB", NamedTextColor.BLACK, TextDecoration.UNDERLINED));
         custom.setItemMeta(meta);

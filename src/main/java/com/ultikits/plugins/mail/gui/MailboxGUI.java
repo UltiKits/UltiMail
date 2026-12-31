@@ -504,7 +504,7 @@ public class MailboxGUI {
     private Node<Action> slot(Line line, boolean claimed) {
         var c = Canvas.<Action>builder(94, 22);
         c.at(0, 0, ART.tile(94, 22, Harbor.CARD, 1));
-        c.at(6, 3, Node.icon(UiIcon.item(line.item()), 16));
+        c.at(6, 3, ART.attachmentIcon(line.item()));
         c.at(27, 9, ART.label(playerText(line.name()), 42, BODY, WHITE, false, START));
         c.at(69, 9, ART.label(Text.plain("×" + line.amount()), 21, BODY, claimed ? MUTED : GOLD, true, END));
         return Node.hover(playerText(line.text()), line.text(), c.build());
