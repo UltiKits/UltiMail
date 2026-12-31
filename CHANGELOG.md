@@ -5,12 +5,37 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased]
+## [5.1.0] - 2027-01-01
 
-- The attachment selector shows selected stacks and the effective limit (up to 45) on the center paper. Cancel moved to the left edge and Confirm selection to the right. The shorter title uses dark blue. Repeated clicks cannot confirm twice.
-- Default inbox and sent mail dialog buttons use white text. The shared read status in `/mail sent` is also white.
-- 附件选择窗口改用深蓝短标题，左下角取消，右下角确定选择，中间纸张显示已选组数和实际可放上限（最多 45 组）。连点不会重复确认。
-- 收发件箱普通对话框的列表按钮默认使用白字，`/mail sent` 共用的已读和未读状态也改为白字。
+Requires UltiTools-API 7.15.0 or later. To upgrade from 5.0.0, stop the server, back up your settings, translations and mail database, replace the UltiMail JAR and restart. No settings or stored data need migration. For earlier versions, read the 5.0.0 notes first.
+
+- In the attachment selector, **Cancel and return items** is at the bottom left and **Confirm selection** at the bottom right. Clicking repeatedly confirms only once. The paper in the center shows the selected stack count, the effective limit (up to 45 stacks) and how many stacks exceed it.
+- The selector now has a shorter, dark blue title. Inbox and sent mail list buttons in standard dialogs and the read and unread labels in `/mail sent` now default to white. Your custom messages and title colors are preserved.
+
+### Known limitations
+
+In the inbox and sent mail detail panels, attachments without custom names currently show English names. Hover over an item to see its name in your client's language.
+
+### New translation keys
+
+- `mail.gui.selector.count` shows the selected stack count and limit.
+- `mail.gui.selector.excess` shows how many stacks to return.
+
+### 中文
+
+需要 UltiTools-API 7.15.0 或更高版本。从 5.0.0 升级时，先停服，备份设置、翻译和邮件数据库，替换 UltiMail JAR 后启动，设置和已保存的数据无需迁移。从更早版本升级请先读 5.0.0 一节。
+
+- 附件选择窗口左下角为**取消并退回物品**，右下角为**确定选择**，连点只会确认一次。中间的纸张显示已选组数、实际可放上限（最多 45 组）和超出上限需要退回的组数。
+- 附件选择窗口默认使用更短的深蓝色标题。收发件箱普通对话框的列表按钮和 `/mail sent` 共用的已读、未读状态默认改为白字。服主自定义的文案和标题颜色不会被覆盖。
+
+### 已知限制
+
+收件箱和发件箱的邮件详情面板中，没有自定义名字的附件暂时显示英文名。鼠标移到物品上即可看到玩家客户端语言的名字。
+
+### 新增翻译键
+
+- `mail.gui.selector.count` 显示已选组数和上限。
+- `mail.gui.selector.excess` 显示需要退回的组数。
 
 ## [5.0.0] - 2026-12-31
 
