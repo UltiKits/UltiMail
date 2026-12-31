@@ -5,24 +5,45 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased]
+## [5.0.0] - 2026-12-31
 
-### Changed
+Requires UltiTools-API 7.15.0 or later. Upgrade UltiTools first, then stop the server, back up settings and mail, replace the UltiMail JAR and start the server. Upgrading from 4.x requires no changes to settings or stored mail. If upgrading from before 4.0.0, first read the sections newer than your version in order ([2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21), [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09), [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07), [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)).
 
-- Plain dialogs wrap letters by paragraph. English mailbox counts use singular forms for one.
+### Reading mail
+
+- Inbox and sent mail now open in dialogs with eight messages per page. **Opening an inbox message still triggers pending commands.** Click **Claim attachments** separately to collect items. Reading by number and the attachment selector work as before.
+- Mail panels have a harbor header, full-width entries and letters on paper. The inbox shows the unread total. Sent mail shows whether the recipient has read the message and claimed the attachments. Long messages and attachment lists span multiple pages.
+- Plain dialogs wrap text by paragraph. Player text preserves literal ampersands. English mailbox counts use the singular for one.
+- Known limitation ([#153](https://github.com/UltiKits/UltiMail/issues/153)) — players get no notification if the server rejects an attached command.
+
+### Optional resource pack
+
+Players may be asked to accept the panel pack when they next join. Declining it leaves plain dialogs available. To disable panels, set `dialog-panel.mode` to `"off"` in the UltiTools configuration.
+
+### Custom translations
+
+- Use `mail.panel.*` for panel headings, counts, recipients and status labels. Plain dialogs still use `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`.
 - For a count of one, customize `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts keep the existing keys.
-- 普通对话框按原文段落排版，英文邮箱计数为 1 时使用单数。自定义单数文案请使用上面四个带 `_one` 的键，其他数量沿用原键。
-- Customize panel headings, counts, recipient and status labels under `mail.panel.*`. Plain dialogs still use `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`. Player text keeps literal ampersands.
-- 面板标题、计数、收件人与状态文字改用 `mail.panel.*`，普通对话框沿用 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。玩家文字保留原样输入的 & 符号。
 
-- Mail panels now show unread totals, full-width entries and letters on paper. Sent mail shows the recipient’s read and attachment status.
-- 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方的阅读和附件领取状态。
+### 升级说明
 
-- Requires UltiTools-API 7.15.0 or later. Mail panels paginate long messages and attachment lists. Players without the panel pack get plain dialogs.
-- 最低版本升至 UltiTools-API 7.15.0。邮件面板分页显示长正文和附件清单，未安装面板材质包时使用普通对话框。
+需要 UltiTools-API 7.15.0 或更高版本。先升级 UltiTools，再停服，备份设置和邮件，更换 UltiMail JAR 后启动服务器。从 4.x 升级无需修改设置或已保存的邮件。从 4.0.0 以前的版本升级，请先按顺序阅读以下各节中比当前版本新的部分（[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21)、[2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09)、[3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07)、[4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)）。
 
-- Read inbox and sent mail in dialogs, eight messages per page. Opening a message still triggers pending commands. Use **Claim attachments** to collect items separately. Indexed reads and the attachment selector are unchanged.
-- 收件箱和发件箱改为每页 8 封的对话框。打开收件箱正文仍会触发待执行命令，物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+### 阅读邮件
+
+- 收件箱和发件箱改用对话框，每页 8 封。**打开收件箱中的邮件仍会触发待执行的附带命令。** 物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+- 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方是否已读、是否已领取附件。长正文和附件清单分页显示。
+- 普通对话框按原文段落换行。玩家输入的 & 符号原样保留。英文邮箱计数为 1 时使用单数。
+- 已知限制（[#153](https://github.com/UltiKits/UltiMail/issues/153)）：服务器拒绝执行附带命令时，玩家不会收到提示。
+
+### 可选材质包
+
+玩家下次进服时可能会看到是否接受面板材质包的询问，拒绝后仍可使用普通对话框。要关闭面板，请在 UltiTools 配置中将 `dialog-panel.mode` 设为 `"off"`。
+
+### 自定义翻译
+
+- 面板标题、计数、收件人和状态文字使用 `mail.panel.*`。普通对话框沿用 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。
+- 数量为 1 时使用 `mail.gui.total_one`、`mail.panel.items_one`、`mail.claim.success_one` 和 `mail.claim.inventory_full_one`，其他数量沿用原键。
 
 ## [4.0.3] - 2026-12-26
 
