@@ -95,7 +95,7 @@ class MailboxPageTest {
             mail.setId("m" + i);
             mail.setSenderName(player.getName());
             mail.setSubject((code.equals("en") ? "W" : "字").repeat(200));
-            mail.setContent("<blue>".repeat(85));
+            mail.setContent((code.equals("en") ? "word " : "测试长正文").repeat(1000));
             mail.setItems("payload");
             mails.add(mail);
         }
@@ -134,15 +134,57 @@ class MailboxPageTest {
         var locale = Locale.forLanguageTag(code);
         var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
         assertThat(TestLayout.plainPages(probe.layout, scope)).isNotEmpty();
+        assertThat(probe.layout.noTitle()).isTrue();
+        checkSize(probe.layout, code + " inbox");
         var drawing = TestLayout.record(probe.layout, scope);
         assertThat(drawing.targets()).filteredOn(target -> "read-m0".equals(target.key()))
                 .singleElement().satisfies(target -> assertThat(target.hint()).contains(player.getName(), first.getSubject()));
         probe.select(0);
+        checkSize(probe.layout, code + " long");
         assertThat(probe.choice.options()).hasSize(2);
         probe.select(1);
         assertThat(probe.choice.options()).hasSize(3);
         probe.select(0);
         assertThat(probe.choice.options()).hasSize(9);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "zh"})
+    void attachmentPages(String code, ServerMock server, TestDialogs dialogs) {
+        var player = server.addPlayer("Maple");
+        player.setOp(true);
+        var time = new TestTime(server);
+        var service = mock(MailService.class);
+        var mail = new MailData();
+        mail.setId("harbor");
+        mail.setSenderUuid(player.getUniqueId().toString());
+        mail.setSenderName("W".repeat(16));
+        mail.setSubject("Harbor");
+        mail.setContent("Welcome!\nEnjoy the festival.");
+        mail.setItems("payload");
+        var gifts = new ItemStack[]{new ItemStack(Material.DIAMOND, 2), new ItemStack(Material.EMERALD, 5),
+                new ItemStack(Material.BREAD, 8), new ItemStack(Material.BOOK, 4)};
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        when(service.attachmentPreview(mail)).thenReturn(gifts);
+        when(service.claimAttachment(mail, player)).thenAnswer(call -> {
+            mail.setClaimed(true);
+            return MailService.ClaimResult.claimed(gifts);
+        });
+        new MailboxGUI(ui, new TestScheduler(), TestMessages.forCode(code), player, service).open();
+        time.advanceTicks(20);
+        dialogs.clickKey(player, "read-harbor");
+        time.advanceTicks(20);
+        assertThat(dialogs.layout(player).orElseThrow().lines()).contains("×2", "×5", "×8").doesNotContain("×4");
+        dialogs.clickKey(player, "next");
+        time.advanceTicks(20);
+        assertThat(dialogs.layout(player).orElseThrow().lines()).contains("×4");
+        dialogs.clickKey(player, "claim-harbor");
+        time.advanceTicks(20);
+        var claimed = dialogs.layout(player).orElseThrow();
+        assertThat(claimed.lines()).contains("×2", "×5", "×8", code.equals("en") ? "Claimed" : "已领取");
+        assertThat(claimed.targets()).noneMatch(t -> "claim-harbor".equals(t.key()));
+        verify(service).claimAttachment(mail, player);
+        verify(service).markAsRead(mail);
     }
 
     @Test
@@ -167,10 +209,7 @@ class MailboxPageTest {
         assertThat(probe.layout.theme()).isEqualTo(Theme.DARK);
         assertThat(probe.choice.explicitTheme()).isEqualTo(Theme.DARK);
         assertThat(probe.layout.footer()).isNull();
-        var grid = (Node.Grid<?>) ((Node.Flow<?>) probe.layout.root()).children().getLast();
-        var target = (Node.Target<?>) grid.children().getFirst();
-        var row = (Node.Flow<?>) ((Node.Box<?>) target.child()).child();
-        assertThat(((Node.Icon<?>) row.children().getFirst()).icon()).isEqualTo(UiIcon.item(Material.BUNDLE));
+        assertInboxIcon(probe.layout, Material.BUNDLE);
         var resolved = new ArrayList<Component>();
         java.util.function.Function<com.ultikits.ultitools.text.Text, Component> resolve = text -> {
             Component value = messages.render(text, Locale.ENGLISH);
@@ -178,27 +217,51 @@ class MailboxPageTest {
             return value;
         };
         var list = TestLayout.record(probe.layout, TestLayout.scope(probe.layout, Locale.ENGLISH, resolve));
-        assertThat(resolved).contains(Component.text("● Unread"));
-        assertThat(list.targets().getFirst().hint()).contains("[Has Items]\nTime:", "&nGift\nBox");
+        assertThat(resolved).contains(Component.text("New"), Component.text("1 unread"));
+        assertThat(list.targets().stream().filter(t -> "read-a".equals(t.key())).findFirst().orElseThrow().hint()).contains("[Has Items]\nTime:", "&nGift\nBox");
         mail.setItems(null);
         new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
-        grid = (Node.Grid<?>) ((Node.Flow<?>) probe.layout.root()).children().getLast();
-        target = (Node.Target<?>) grid.children().getFirst();
-        row = (Node.Flow<?>) ((Node.Box<?>) target.child()).child();
-        assertThat(((Node.Icon<?>) row.children().getFirst()).icon()).isEqualTo(UiIcon.item(Material.PAPER));
+        assertInboxIcon(probe.layout, Material.PAPER);
         mail.setItems("payload");
         probe.select(0);
         assertThat(probe.layout.theme()).isEqualTo(Theme.DARK);
         assertThat(probe.choice.explicitTheme()).isEqualTo(Theme.DARK);
         var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, resolve);
         var detail = TestLayout.record(probe.layout, scope);
+        checkSize(probe.layout, "gifts");
+        assertThat(probe.layout.noTitle()).isTrue();
         assertThat(resolved).contains(Component.text("Gift Box"), Component.text("Claim attachments"),
                 Component.text("Back to list"), Component.text("My Book × 1"));
-        assertThat(detail.lines()).contains("Gift Box", "Diamond × 3", "My Book × 1")
+        assertThat(detail.lines()).contains("Gift Box", "Diamond", "×3", "My Book", "×1")
                 .noneMatch(line -> line.contains("item.minecraft.") || line.contains("block.minecraft."))
                 .anyMatch(line -> line.contains("surprise"));
         assertThat(detail.targets()).anyMatch(t -> t.hint() != null && t.hint().contains("My\nBook"));
         assertThat(probe.choice.body()).extracting(t -> TestMessages.plainOf(t, messages))
                 .anyMatch(line -> line.contains("My\nBook"));
+    }
+
+    // Public layout input only. TestLayout does not expose the client-side font encoding.
+    private static void checkSize(Layout<?> layout, String page) {
+        var root = (Node.Stack<?>) layout.root();
+        assertThat(root.width()).isEqualTo(288);
+        assertThat(root.height()).isLessThanOrEqualTo(162);
+        int size = new com.google.gson.GsonBuilder()
+                .registerTypeAdapter(Node.class, (com.google.gson.JsonSerializer<Node<?>>)
+                        (node, type, context) -> context.serialize(node, node.getClass()))
+                .create().toJson(root).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        System.out.println(page + " layout JSON bytes " + size);
+        assertThat(size).isGreaterThan(2000).isLessThan(160 * 1024);
+    }
+
+    private static void assertInboxIcon(Layout<?> layout, Material expected) {
+        var root = (Node.Stack<?>) layout.root();
+        assertThat(root.width()).isEqualTo(288);
+        assertThat(root.height()).isLessThanOrEqualTo(162);
+        assertThat(root.layers()).anyMatch(layer -> layer.child() instanceof Node.Icon<?> icon
+                && icon.icon().equals(UiIcon.item(Material.FEATHER)));
+        assertThat(root.layers()).anyMatch(layer -> layer.child() instanceof Node.Target<?> target
+                && target.child() instanceof Node.Stack<?> row && row.width() == 288
+                && row.layers().stream().anyMatch(part -> part.child() instanceof Node.Icon<?> icon
+                    && icon.icon().equals(UiIcon.item(expected))));
     }
 }
