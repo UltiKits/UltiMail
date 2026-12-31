@@ -7,7 +7,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [5.0.0] - 2026-12-31
 
-Requires UltiTools-API 7.15.0 or later. Upgrade UltiTools first, then stop the server, back up settings and mail, replace the UltiMail JAR and start the server. Upgrading from 4.x requires no changes to settings or stored mail. If upgrading from before 4.0.0, first read the sections newer than your version in order ([2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21), [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09), [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07), [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)).
+Requires UltiTools-API 7.15.0 or later. If upgrading from before 4.0.3, first read the sections newer than your version in this order:
+
+[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
+
+Upgrade UltiTools first, then stop the server. Back up settings and translations in `plugins/UltiTools/pluginConfig/UltiMail/` and your mail database (`plugins/UltiTools/sqliteDB/UltiMail.db` for SQLite). Replace the UltiMail JAR and start the server. No settings or stored mail migration is needed from 4.x.
 
 ### Reading mail
 
@@ -18,16 +22,22 @@ Requires UltiTools-API 7.15.0 or later. Upgrade UltiTools first, then stop the s
 
 ### Optional resource pack
 
-Players may be asked to accept the panel pack when they next join. Declining it leaves plain dialogs available. To disable panels, set `dialog-panel.mode` to `"off"` in the UltiTools configuration.
+Players may be asked to accept the panel pack when they next join. Declining it leaves plain dialogs available. To disable panels, set `mode` under `dialog-panel` to `"off"` in `plugins/UltiTools/config.yml`, then run `/ul reload`. Upgrading UltiTools does not add this section to existing configurations, so add it if missing.
 
 ### Custom translations
 
-- Use `mail.panel.*` for panel headings, counts, recipients and status labels. Plain dialogs still use `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`.
-- For a count of one, customize `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts keep the existing keys.
+- Use the new `mail.panel.*` keys for panel headings, counts, recipients and status labels. New dialog keys include `mail.gui.back`, `mail.gui.claim`, `mail.gui.entry`, `mail.gui.gone`, `mail.gui.item`, `mail.gui.pending`, `mail.gui.subject`, `mail.gui.tooltip`, `mail.gui.total`. Plain dialogs also use existing `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`.
+- For a count of one, customize the new keys `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts use the corresponding keys without `_one`.
+- Removed keys — `mail.gui.close`, `mail.lore.content`, `mail.lore.click_to_read`, `mail.lore.click_to_claim`.
+- If you override `mail.startup.framework_required`, update the minimum version to 7.15.0.
 
 ### 升级说明
 
-需要 UltiTools-API 7.15.0 或更高版本。先升级 UltiTools，再停服，备份设置和邮件，更换 UltiMail JAR 后启动服务器。从 4.x 升级无需修改设置或已保存的邮件。从 4.0.0 以前的版本升级，请先按顺序阅读以下各节中比当前版本新的部分（[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21)、[2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09)、[3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07)、[4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24)）。
+需要 UltiTools-API 7.15.0 或更高版本。从 4.0.3 以前的版本升级，请先按顺序阅读下列各节中比当前版本新的部分。
+
+[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
+
+先升级 UltiTools，再停服。备份 `plugins/UltiTools/pluginConfig/UltiMail/` 下的设置和翻译，以及邮件数据库（使用 SQLite 时为 `plugins/UltiTools/sqliteDB/UltiMail.db`）。更换 UltiMail JAR 后启动服务器。从 4.x 升级无需迁移设置或已存邮件。
 
 ### 阅读邮件
 
@@ -38,12 +48,14 @@ Players may be asked to accept the panel pack when they next join. Declining it 
 
 ### 可选材质包
 
-玩家下次进服时可能会看到是否接受面板材质包的询问，拒绝后仍可使用普通对话框。要关闭面板，请在 UltiTools 配置中将 `dialog-panel.mode` 设为 `"off"`。
+玩家下次进服时可能会看到是否接受面板材质包的询问，拒绝后仍可使用普通对话框。要关闭面板，请在 `plugins/UltiTools/config.yml` 中将 `dialog-panel` 下的 `mode` 设为 `"off"`，再执行 `/ul reload`。升级框架不会自动补上这一节，缺少时请自行添加。
 
 ### 自定义翻译
 
-- 面板标题、计数、收件人和状态文字使用 `mail.panel.*`。普通对话框沿用 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。
-- 数量为 1 时使用 `mail.gui.total_one`、`mail.panel.items_one`、`mail.claim.success_one` 和 `mail.claim.inventory_full_one`，其他数量沿用原键。
+- 面板标题、计数、收件人和状态文字使用新增的 `mail.panel.*`。对话框新增 `mail.gui.back`、`mail.gui.claim`、`mail.gui.entry`、`mail.gui.gone`、`mail.gui.item`、`mail.gui.pending`、`mail.gui.subject`、`mail.gui.tooltip`、`mail.gui.total`。普通对话框也使用原有的 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。
+- 数量为 1 时使用新增的 `mail.gui.total_one`、`mail.panel.items_one`、`mail.claim.success_one` 和 `mail.claim.inventory_full_one`，其他数量使用对应的不带 `_one` 的键。
+- 已删除 `mail.gui.close`、`mail.lore.content`、`mail.lore.click_to_read`、`mail.lore.click_to_claim`。
+- 如果覆盖过 `mail.startup.framework_required`，请将最低版本更新为 7.15.0。
 
 ## [4.0.3] - 2026-12-26
 
