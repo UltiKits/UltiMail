@@ -266,6 +266,91 @@ class MailboxPageTest {
         verify(service, never()).claimAttachment(any(), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "zh"})
+    void visibleResults(String code, ServerMock server) {
+        var player = server.addPlayer("Maple");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var probe = new DialogProbe();
+        var gui = new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service);
+        var mail = new MailData();
+        mail.setId("result");
+        mail.setSubject("Q&A");
+        mail.setContent("<blue>".repeat(85));
+        mail.setCommands("[\"reward\"]");
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        var gifts = new ItemStack[]{new ItemStack(Material.BOOK)};
+        when(service.attachmentPreview(mail)).thenReturn(gifts);
+        doAnswer(call -> {
+            call.<Runnable>getArgument(2).run();
+            return null;
+        }).when(service).executeMailCommandsDeferred(eq(player), eq(mail), any());
+        for (String result : java.util.List.of("command", "both", "refused", "full", "already", "claimed", "gone")) {
+            mail.setItems(result.equals("command") ? null : "payload");
+            mail.setClaimed(false);
+            mail.setCommandsExecuted(!result.equals("command") && !result.equals("both"));
+            gui.open();
+            var locale = Locale.forLanguageTag(code);
+            var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+            if (result.equals("gone")) when(service.getInbox(any())).thenReturn(java.util.List.of());
+            probe.select(0);
+            switch (result) {
+                case "already" -> mail.setClaimed(true);
+                case "full" -> when(service.getItemCount(mail)).thenReturn(37);
+                case "refused" -> when(service.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
+                case "claimed" -> when(service.claimAttachment(mail, player)).thenAnswer(call -> {
+                    mail.setClaimed(true);
+                    return MailService.ClaimResult.claimed(gifts);
+                });
+            }
+            if (mail.isCommandsExecuted() && !result.equals("gone")) probe.select(0);
+            when(service.getItemCount(mail)).thenReturn(1);
+            var display = TestLayout.record(probe.layout, scope);
+            if (result.equals("gone")) {
+                assertThat(display.lines()).contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.gui.gone"))));
+            } else {
+                String expected = TestMessages.plainOf(probe.choice.body().getFirst(), messages);
+                assertThat(String.join("", display.lines())).as(result).contains(expected);
+            }
+            if (!mail.isCommandsExecuted()) {
+                assertThat(display.lines()).anyMatch(line -> line.startsWith("<blue>"));
+                assertThat(display.targets()).anyMatch(t -> "next".equals(t.key()));
+            }
+        }
+    }
+
+    @Test
+    void longOverridesKeepActions(ServerMock server) {
+        var player = server.addPlayer("Maple");
+        player.setOp(true);
+        var messages = TestMessages.forCode("en");
+        messages.overridePanelLabels("&n" + "Long label ".repeat(32));
+        var service = mock(MailService.class);
+        var probe = new DialogProbe();
+        var mail = new MailData();
+        mail.setId("long");
+        mail.setItems("payload");
+        mail.setContent("Hello");
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        when(service.getSentMails(any())).thenReturn(java.util.List.of(mail));
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{new ItemStack(Material.BOOK)});
+        when(service.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
+        new SentboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, t -> messages.render(t, Locale.ENGLISH));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("read-long"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("back-long"));
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("read-long"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("claim-long"));
+        var result = TestLayout.record(probe.layout, scope);
+        assertThat(result.targets()).anyMatch(t -> "read-long".equals(t.key()));
+        probe.selectAction(result.clickKey("more-result"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("back"));
+        verify(service).claimAttachment(mail, player);
+    }
+
     @Test
     void readablePanel(ServerMock server) {
         var player = server.addPlayer("reader");
@@ -276,11 +361,11 @@ class MailboxPageTest {
         var mail = new MailData();
         mail.setId("a");
         mail.setSubject("&nGift\nBox");
-        mail.setContent("Please collect this surprise before sunset.");
+        mail.setContent("Q&A body R&D <blue> surprise §aok");
         mail.setItems("payload");
         var custom = new ItemStack(Material.BOOK);
         var meta = custom.getItemMeta();
-        meta.displayName(Component.text("My\nBook", NamedTextColor.BLACK, TextDecoration.UNDERLINED));
+        meta.displayName(Component.text("Q&A\nB", NamedTextColor.BLACK, TextDecoration.UNDERLINED));
         custom.setItemMeta(meta);
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
         when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND, 3), custom});
@@ -309,14 +394,14 @@ class MailboxPageTest {
         var detail = TestLayout.record(probe.layout, scope);
         checkSize(probe.layout, scope, "gifts");
         assertThat(probe.layout.noTitle()).isTrue();
-        assertThat(resolved).contains(Component.text("Gift Box"), Component.text("Claim attachments"),
-                Component.text("Back to list"), Component.text("My Book × 1"));
-        assertThat(detail.lines()).contains("Gift Box", "Diamond", "×3", "My Book", "×1")
+        assertThat(resolved).contains(Component.text("&nGift Box"), Component.text("Claim attachments"),
+                Component.text("Back to list"), Component.text("Q&A B × 1"));
+        assertThat(detail.lines()).contains("&nGift Box", "Diamond", "×3", "Q&A B", "×1")
                 .noneMatch(line -> line.contains("item.minecraft.") || line.contains("block.minecraft."))
-                .anyMatch(line -> line.contains("surprise"));
-        assertThat(detail.targets()).anyMatch(t -> t.hint() != null && t.hint().contains("My\nBook"));
+                .contains("Q&A body R&D <blue> surprise ok");
+        assertThat(detail.targets()).anyMatch(t -> t.hint() != null && t.hint().contains("Q&A\nB"));
         assertThat(probe.choice.body()).extracting(t -> TestMessages.plainOf(t, messages))
-                .anyMatch(line -> line.contains("My\nBook"));
+                .anyMatch(line -> line.contains("Q&A\nB"));
     }
 
     @Test

@@ -67,6 +67,10 @@ final class Harbor<A> {
     }
 
     Node<A> arrow(boolean next, A action, Text title) {
+        return arrow(next, action, title, next ? "next" : "previous");
+    }
+
+    Node<A> arrow(boolean next, A action, Text title, String key) {
         var c = Canvas.<A>builder(27, 16);
         c.at(0, 0, tile(27, 16, action == null ? CARD : 0x30394f, 1));
         for (int i = 0; i < 5; i++) {
@@ -74,7 +78,7 @@ final class Harbor<A> {
             int dx = i == 2 ? 1 : 0;
             rect(c, 12 + (next ? dx : 3 - w - dx), 6 + i, w, 1, action == null ? LOW : ACCENT);
         }
-        return action == null ? c.build() : Node.target(title, action, c.build()).key(next ? "next" : "previous");
+        return action == null ? c.build() : Node.target(title, action, c.build()).key(key);
     }
 
     private Node<A> vista(int w, int h) {

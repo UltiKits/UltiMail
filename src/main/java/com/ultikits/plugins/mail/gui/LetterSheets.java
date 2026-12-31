@@ -28,7 +28,7 @@ final class LetterSheets {
                     sheet = new ArrayList<>();
                     sheets.add(sheet);
                 }
-                int end = fit(scope, paragraph, start);
+                int end = fit(scope, paragraph, start, WIDTH, FontSize.BODY);
                 if (end < paragraph.length()) {
                     int boundary = breaks.preceding(end + 1);
                     if (boundary > start) end = boundary;
@@ -55,16 +55,16 @@ final class LetterSheets {
     }
 
     // Bound each probe to the current line, even for a single very long word.
-    private static int fit(BuildScope scope, String text, int start) {
+    static int fit(BuildScope scope, String text, int start, int width, FontSize size) {
         int low = 1;
         int high = Math.min(64, text.length() - start);
-        while (high < text.length() - start && fits(scope, text, start, high)) {
+        while (high < text.length() - start && fits(scope, text, start, high, width, size)) {
             low = high;
             high = Math.min(high * 2, text.length() - start);
         }
         while (low < high) {
             int mid = (low + high + 1) / 2;
-            if (fits(scope, text, start, mid)) low = mid;
+            if (fits(scope, text, start, mid, width, size)) low = mid;
             else high = mid - 1;
         }
         int end = start + low;
@@ -73,10 +73,10 @@ final class LetterSheets {
         return end == start ? text.offsetByCodePoints(start, 1) : end;
     }
 
-    private static boolean fits(BuildScope scope, String text, int start, int length) {
+    private static boolean fits(BuildScope scope, String text, int start, int length, int width, FontSize size) {
         int end = start + length;
         if (end < text.length() && Character.isLowSurrogate(text.charAt(end))
                 && Character.isHighSurrogate(text.charAt(end - 1))) end++;
-        return scope.width(Text.plain(text.substring(start, end)), FontSize.BODY, false) <= WIDTH;
+        return scope.width(Text.plain(text.substring(start, end)), size, false) <= width;
     }
 }

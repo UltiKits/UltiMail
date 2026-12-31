@@ -9,6 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Plain dialogs wrap letters by paragraph. English mailbox counts use singular forms for one.
+- For a count of one, customize `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts keep the existing keys.
+- 普通对话框按原文段落排版，英文邮箱计数为 1 时使用单数。自定义单数文案请使用上面四个带 `_one` 的键，其他数量沿用原键。
+- Customize panel headings, counts, recipient and status labels under `mail.panel.*`. Plain dialogs still use `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`. Player text keeps literal ampersands.
+- 面板标题、计数、收件人与状态文字改用 `mail.panel.*`，普通对话框沿用 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。玩家文字保留原样输入的 & 符号。
+
 - Mail panels now show unread totals, full-width entries and letters on paper. Sent mail shows the recipient’s read and attachment status.
 - 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方的阅读和附件领取状态。
 

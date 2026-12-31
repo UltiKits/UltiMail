@@ -63,6 +63,11 @@ public final class TestMessages implements Messages {
         return catalogue.get(key);
     }
 
+    public void overridePanelLabels(String value) {
+        catalogue.replaceAll((key, old) -> key.startsWith("mail.panel.") || key.startsWith("mail.gui.")
+                || key.startsWith("mail.claim.") ? value : old);
+    }
+
     public String code() {
         return code;
     }
