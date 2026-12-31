@@ -5,24 +5,59 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
-## [Unreleased]
+## [5.0.0] - 2026-12-31
 
-### Changed
+Requires UltiTools-API 7.15.0 or later. If upgrading from before 4.0.3, first read the sections newer than your version in this order:
 
-- Plain dialogs wrap letters by paragraph. English mailbox counts use singular forms for one.
-- For a count of one, customize `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts keep the existing keys.
-- 普通对话框按原文段落排版，英文邮箱计数为 1 时使用单数。自定义单数文案请使用上面四个带 `_one` 的键，其他数量沿用原键。
-- Customize panel headings, counts, recipient and status labels under `mail.panel.*`. Plain dialogs still use `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`. Player text keeps literal ampersands.
-- 面板标题、计数、收件人与状态文字改用 `mail.panel.*`，普通对话框沿用 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。玩家文字保留原样输入的 & 符号。
+[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
 
-- Mail panels now show unread totals, full-width entries and letters on paper. Sent mail shows the recipient’s read and attachment status.
-- 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方的阅读和附件领取状态。
+Stop the server. Back up the UltiTools configuration, the UltiMail settings and translations in `plugins/UltiTools/pluginConfig/UltiMail/` and your mail database (`plugins/UltiTools/sqliteDB/UltiMail.db` for SQLite). Replace both the UltiTools and UltiMail JARs, then start the server. No settings or stored mail migration is needed from 4.x.
 
-- Requires UltiTools-API 7.15.0 or later. Mail panels paginate long messages and attachment lists. Players without the panel pack get plain dialogs.
-- 最低版本升至 UltiTools-API 7.15.0。邮件面板分页显示长正文和附件清单，未安装面板材质包时使用普通对话框。
+### Reading mail
 
-- Read inbox and sent mail in dialogs, eight messages per page. Opening a message still triggers pending commands. Use **Claim attachments** to collect items separately. Indexed reads and the attachment selector are unchanged.
-- 收件箱和发件箱改为每页 8 封的对话框。打开收件箱正文仍会触发待执行命令，物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+- Inbox and sent mail now open in dialogs with eight messages per page. **Opening an inbox message still triggers pending commands.** Click **Claim attachments** separately to collect items. Reading by number and the attachment selector work as before.
+- If your client cannot display dialogs, run `/mail inbox` to get message numbers, then use `/mail read <index>` to read a message or `/mail claim <index>` to collect items. Use `/mail sent` to list sent mail. Reading a sent message in full requires dialog support.
+- Mail panels have a harbor header, full-width entries and letters on paper. The inbox shows the unread total. Sent mail shows whether the recipient has read the message and claimed the attachments. Long messages and attachment lists span multiple pages.
+- Plain dialogs wrap text by paragraph. Player text preserves literal ampersands. English mailbox counts use the singular for one.
+- Known limitation ([#153](https://github.com/UltiKits/UltiMail/issues/153)) — players get no notification if the server rejects an attached command.
+
+### Optional resource pack
+
+After someone first opens a panel or non-form dialog on the server, players may be offered the optional panel pack on subsequent joins. Players already online need to reconnect to see the prompt. Declining it leaves plain dialogs available. To disable panels, set `mode` under `dialog-panel` to `"off"` in `plugins/UltiTools/config.yml`, then run `/ul reload`. Upgrading UltiTools does not add this section to existing configurations, so add it if missing.
+
+### Custom translations
+
+- Use the new `mail.panel.*` keys for panel headings, counts, recipients and status labels. New dialog keys include `mail.gui.back`, `mail.gui.claim`, `mail.gui.entry`, `mail.gui.gone`, `mail.gui.item`, `mail.gui.pending`, `mail.gui.subject`, `mail.gui.tooltip`, `mail.gui.total`. Plain dialogs also use existing `mail.gui.*`, `mail.lore.*` and `mail.sent.status.*`.
+- For a count of one, customize the new keys `mail.gui.total_one`, `mail.panel.items_one`, `mail.claim.success_one` and `mail.claim.inventory_full_one`. Other counts use the corresponding keys without `_one`.
+- Removed keys — `mail.gui.close`, `mail.lore.content`, `mail.lore.click_to_read`, `mail.lore.click_to_claim`.
+- If you override `mail.startup.framework_required`, update the minimum version to 7.15.0.
+
+### 升级说明
+
+需要 UltiTools-API 7.15.0 或更高版本。从 4.0.3 以前的版本升级，请先按顺序阅读下列各节中比当前版本新的部分。
+
+[2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
+
+先停服。备份 UltiTools 配置、`plugins/UltiTools/pluginConfig/UltiMail/` 下的设置和翻译，以及邮件数据库（使用 SQLite 时为 `plugins/UltiTools/sqliteDB/UltiMail.db`）。更换 UltiTools 和 UltiMail 两个 JAR，再启动服务器。从 4.x 升级无需迁移设置或已存邮件。
+
+### 阅读邮件
+
+- 收件箱和发件箱改用对话框，每页 8 封。**打开收件箱中的邮件仍会触发待执行的附带命令。** 物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
+- 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方是否已读、是否已领取附件。长正文和附件清单分页显示。
+- 普通对话框按原文段落换行。玩家输入的 & 符号原样保留。英文邮箱计数为 1 时使用单数。
+- 已知限制（[#153](https://github.com/UltiKits/UltiMail/issues/153)）：服务器拒绝执行附带命令时，玩家不会收到提示。
+
+### 可选材质包
+
+服务器上第一次有人打开面板或非表单对话框后，玩家在之后进服时才可能收到面板材质包提示。已在线的玩家需重新进服才能看到提示，拒绝后仍可使用普通对话框。要关闭面板，请在 `plugins/UltiTools/config.yml` 中将 `dialog-panel` 下的 `mode` 设为 `"off"`，再执行 `/ul reload`。升级框架不会自动补上这一节，缺少时请自行添加。
+
+### 自定义翻译
+
+- 面板标题、计数、收件人和状态文字使用新增的 `mail.panel.*`。对话框新增 `mail.gui.back`、`mail.gui.claim`、`mail.gui.entry`、`mail.gui.gone`、`mail.gui.item`、`mail.gui.pending`、`mail.gui.subject`、`mail.gui.tooltip`、`mail.gui.total`。普通对话框也使用原有的 `mail.gui.*`、`mail.lore.*` 和 `mail.sent.status.*`。
+- 数量为 1 时使用新增的 `mail.gui.total_one`、`mail.panel.items_one`、`mail.claim.success_one` 和 `mail.claim.inventory_full_one`，其他数量使用对应的不带 `_one` 的键。
+- 已删除 `mail.gui.close`、`mail.lore.content`、`mail.lore.click_to_read`、`mail.lore.click_to_claim`。
+- 如果覆盖过 `mail.startup.framework_required`，请将最低版本更新为 7.15.0。
 
 ## [4.0.3] - 2026-12-26
 

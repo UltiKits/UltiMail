@@ -237,7 +237,7 @@ subject that should itself end with that word cannot be sent as written; reword 
 - 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封，悬停可看时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，用 ✉ 标记待领附件。
 - 选中邮件可在对话框中分页查看全文和附件明细，点「返回列表」回到原页。发件箱只供查看。
 - 打开收件箱中的邮件会标为已读并触发待执行的命令。需要物品时另点「领取附件」，请预留背包空位。
-- `/mail read <编号>` 仍在聊天栏显示正文。
+- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
 
 ### 附件选择 GUI（管理员）
 
@@ -483,6 +483,25 @@ behaviour behind unchanged signatures are outside such an audit.
 UltiTools-API 6.3.0 JAR 与 Paper 1.21.11 API，没有未解析的引用，模块引用的 19 个 UltiTools 类在 6.3.0 中都存在；
 对照 UltiTools-API 6.4.0 与 Paper 1.21.11 API、Paper 1.19.2 API，同样没有未解析的引用。反射以及签名不变的行为变化
 不在这类核查范围内。
+
+**5.0.0 reference audit.** The clean-build candidate `UltiMail-5.0.0.jar` (SHA-256
+`c6f24add1c0a74a20548546b931e918d1e4dea7a793af5cc7d932e37fa07f5de`) was checked against the
+released UltiTools-API 7.15.0 JAR from Maven Central (SHA-256
+`533b58911372d8c5bd02f6c6f068587036ee35a8edf1726812a77862bb6b2e90`). The candidate hash identifies
+this check only. The release JAR will be built from the merge commit.
+
+All 101 framework classes and 146 direct member references (13 fields, 87 methods and 46 interface
+methods) resolved. The check matched names and JVM descriptors through superclasses and superinterfaces,
+including six framework methods referenced through module classes. **0 unresolved symbols** against
+7.15.0, compared with 78 against 7.8.0. This check excludes reflection and changes in behavior behind
+unchanged signatures.
+
+**5.0.0 引用核查。** 核查对象为干净构建的候选包 `UltiMail-5.0.0.jar` 和 Maven Central 上的正式版
+UltiTools-API 7.15.0，两个 SHA-256 见上。候选包哈希仅标识本次核查对象，发布包将从合并提交构建。
+
+101 个框架类和 146 个直接成员引用（13 个字段、87 个方法、46 个接口方法）均可解析。核查按名称和 JVM
+描述符沿父类和父接口查找继承成员，另核对了通过模块类引用的 6 个框架方法。对照 7.15.0 有 **0 个未解析符号**，
+对照 7.8.0 有 78 个。反射和签名不变的行为变化不在核查范围内。
 
 **4.0.3 reference audit.** The audited JAR (`UltiMail-4.0.3.jar` from a clean build of commit `d8e775e`) has
 SHA-256 `e03bc9d6125ddc04d3fc3c1b718863250337608a981136c0f22554f66d64a8e2`. This same JAR is the released one; it is not
