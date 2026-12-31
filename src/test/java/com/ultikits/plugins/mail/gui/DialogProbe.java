@@ -36,6 +36,10 @@ final class DialogProbe {
     }
 
     void select(int index) {
-        flow.on(state, choice.options().get(index).value()).thenAccept(next -> next.ifPresent(this::display));
+        selectAction(choice.options().get(index).value());
+    }
+
+    void selectAction(Object action) {
+        flow.on(state, action).thenAccept(next -> next.ifPresent(this::display));
     }
 }

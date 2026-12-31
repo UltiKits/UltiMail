@@ -125,6 +125,25 @@ class MailboxGUIClaimTest {
     }
 
     @Test
+    void plainLongParagraphUsesOneBodyPerPage() {
+        var mail = new MailData();
+        mail.setId("paragraph");
+        mail.setContent("Q&A" + "字".repeat(497));
+        click(mail);
+        var content = new StringBuilder();
+        for (int page = 1; ; page++) {
+            assertThat(page).isLessThanOrEqualTo(5);
+            assertThat(dialogs.choice.body()).hasSize(3);
+            content.append(TestMessages.plainOf(dialogs.choice.body().getLast(), messages));
+            int last = dialogs.choice.options().size() - 1;
+            if (!TestMessages.plainOf(dialogs.choice.options().get(last).label(), messages)
+                    .equals(text("mail.gui.next_page"))) break;
+            dialogs.select(last);
+        }
+        assertThat(content.toString()).isEqualTo(mail.getContent());
+    }
+
+    @Test
     void everyClickShowsFullBody() {
         MailData mail = new MailData();
         String body = "<red>文字".repeat(500) + " END";
@@ -324,8 +343,8 @@ class MailboxGUIClaimTest {
         when(mailService.getItemCount(mail)).thenReturn(1);
         for (int i = 0; i < 36; i++) player.getInventory().setItem(i, new ItemStack(Material.STONE));
         dialogs.select(0);
-        assertFeedback(text("mail.claim.inventory_full", Arg.number("slots", 1)));
-        assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.inventory_full", com.ultikits.ultitools.text.Arg.number("slots", 1))));
+        assertFeedback(text("mail.claim.inventory_full_one", Arg.number("slots", 1)));
+        assertThat(messages()).anyMatch(line -> line.contains(text("mail.claim.inventory_full_one", com.ultikits.ultitools.text.Arg.number("slots", 1))));
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
     }
 
@@ -353,7 +372,7 @@ class MailboxGUIClaimTest {
         assertFeedback(text("mail.claim.not_recorded"));
         List<String> received = messages();
         assertThat(received).anyMatch(m -> m.contains(text("mail.claim.not_recorded")));
-        assertThat(received).noneMatch(m -> m.contains(text("mail.claim.success",
+        assertThat(received).noneMatch(m -> m.contains(text("mail.claim.success_one",
                 com.ultikits.ultitools.text.Arg.number("count", 1))));
     }
 
@@ -375,16 +394,16 @@ class MailboxGUIClaimTest {
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
         dialogs.select(0);
 
-        assertFeedback(text("mail.claim.success", Arg.number("count", 1)));
+        assertFeedback(text("mail.claim.success_one", Arg.number("count", 1)));
         assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("Gift");
         assertThat(dialogs.choice.options()).hasSize(1);
         assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).isEqualTo(text("mail.gui.back"));
         dialogs.select(0);
-        assertFeedback(text("mail.gui.total", Arg.number("count", 1)));
+        assertFeedback(text("mail.gui.total_one", Arg.number("count", 1)));
         org.mockito.Mockito.verify(mailService).markAsRead(mail);
         org.mockito.Mockito.verify(mailService).executeMailCommandsDeferred(org.mockito.ArgumentMatchers.eq(player), org.mockito.ArgumentMatchers.eq(mail), any());
         assertThat(messages()).anyMatch(m ->
-                m.contains(text("mail.claim.success", com.ultikits.ultitools.text.Arg.number("count", 1))));
+                m.contains(text("mail.claim.success_one", com.ultikits.ultitools.text.Arg.number("count", 1))));
     }
 
     /** Wires a real MailService over the mocked storage for the deferred-command tests. */
