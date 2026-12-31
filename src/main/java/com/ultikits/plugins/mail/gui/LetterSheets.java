@@ -32,7 +32,7 @@ final class LetterSheets {
                 if (end < paragraph.length()) {
                     int boundary = breaks.preceding(end + 1);
                     if (boundary > start) end = boundary;
-                    while (end > start && "，。！？".indexOf(paragraph.charAt(end)) >= 0) {
+                    while (end > start && closingPunctuation(paragraph.codePointAt(end))) {
                         int previous = paragraph.offsetByCodePoints(end, -1);
                         if (previous == start) break;
                         end = previous;
@@ -43,6 +43,15 @@ final class LetterSheets {
             }
         }
         return sheets;
+    }
+
+    private static boolean closingPunctuation(int cp) {
+        return switch (Character.getType(cp)) {
+            case Character.END_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION -> true;
+            case Character.OTHER_PUNCTUATION -> Character.UnicodeBlock.of(cp) == Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION
+                    || Character.UnicodeBlock.of(cp) == Character.UnicodeBlock.HALFWIDTH_AND_FULLWIDTH_FORMS;
+            default -> false;
+        };
     }
 
     // Bound each probe to the current line, even for a single very long word.
