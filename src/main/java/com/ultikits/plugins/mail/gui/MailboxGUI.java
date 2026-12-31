@@ -173,7 +173,7 @@ public class MailboxGUI {
         int page = Math.clamp(requested, 1, total);
         int start = (page - 1) * SLOTS_PER_PAGE;
         var plain = Choice.<Action>builder(title).theme(Theme.DARK);
-        Text count = Text.of(messages.key(mails.size() == 1 ? "mail.gui.total_one" : "mail.gui.total"), Arg.number("count", mails.size()));
+        Text count = Text.of(mails.size() == 1 ? messages.key("mail.gui.total_one") : messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
         int index = 0;
         for (MailData mail : mails.subList(start, Math.min(start + SLOTS_PER_PAGE, mails.size()))) {
@@ -450,7 +450,7 @@ public class MailboxGUI {
             multiline = scope.width(message, SMALL, false) > width;
             c.at(16, multiline ? 114 : 117, resultLines(scope, message, 0, width, multiline ? 3 : 1, success ? GREEN : GOLD));
         } else if (hasAttachments) {
-            c.at(4, 117, ART.label(sent ? sentItems(mail) : msg(messages.key(items == 1 ? "mail.panel.items_one" : "mail.panel.items"), Arg.number("count", items)), 180, SMALL, MUTED, false, START));
+            c.at(4, 117, ART.label(sent ? sentItems(mail) : msg(items == 1 ? messages.key("mail.panel.items_one") : messages.key("mail.panel.items"), Arg.number("count", items)), 180, SMALL, MUTED, false, START));
         }
         int y = multiline ? 148 : gifts ? 135 : 144;
         c.at(0, y - 5, ART.button(105, panel(back), new Browse(listPage), "back-" + id, false));
@@ -526,12 +526,12 @@ public class MailboxGUI {
         }
         int requiredSlots = mailService.getItemCount(mail);
         if (countEmptySlots(player) < requiredSlots) {
-            return list(mails, page, Text.of(messages.key(requiredSlots == 1 ? "mail.claim.inventory_full_one" : "mail.claim.inventory_full"), Arg.number("slots", requiredSlots)));
+            return list(mails, page, Text.of(requiredSlots == 1 ? messages.key("mail.claim.inventory_full_one") : messages.key("mail.claim.inventory_full"), Arg.number("slots", requiredSlots)));
         }
         MailService.ClaimResult result = mailService.claimAttachment(mail, player);
         return switch (result.getStatus()) {
             case CLAIMED -> {
-                Text success = Text.of(messages.key(result.getItems().length == 1 ? "mail.claim.success_one" : "mail.claim.success"), Arg.number("count", result.getItems().length));
+                Text success = Text.of(result.getItems().length == 1 ? messages.key("mail.claim.success_one") : messages.key("mail.claim.success"), Arg.number("count", result.getItems().length));
                 messages.send(player, success);
                 // recordOnce updated the claim flag. Redraw without repeating read actions.
                 yield detail(mail, page, 1, success, true);
