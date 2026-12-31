@@ -237,7 +237,7 @@ subject that should itself end with that word cannot be sent as written; reword 
 - 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封，悬停可看时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，用 ✉ 标记待领附件。
 - 选中邮件可在对话框中分页查看全文和附件明细，点「返回列表」回到原页。发件箱只供查看。
 - 打开收件箱中的邮件会标为已读并触发待执行的命令。需要物品时另点「领取附件」，请预留背包空位。
-- `/mail read <编号>` 仍在聊天栏显示正文。
+- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
 
 ### 附件选择 GUI（管理员）
 

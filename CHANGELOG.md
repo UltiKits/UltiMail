@@ -11,18 +11,19 @@ Requires UltiTools-API 7.15.0 or later. If upgrading from before 4.0.3, first re
 
 [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
 
-Upgrade UltiTools first, then stop the server. Back up settings and translations in `plugins/UltiTools/pluginConfig/UltiMail/` and your mail database (`plugins/UltiTools/sqliteDB/UltiMail.db` for SQLite). Replace the UltiMail JAR and start the server. No settings or stored mail migration is needed from 4.x.
+Stop the server. Back up the UltiTools configuration, the UltiMail settings and translations in `plugins/UltiTools/pluginConfig/UltiMail/` and your mail database (`plugins/UltiTools/sqliteDB/UltiMail.db` for SQLite). Replace both the UltiTools and UltiMail JARs, then start the server. No settings or stored mail migration is needed from 4.x.
 
 ### Reading mail
 
 - Inbox and sent mail now open in dialogs with eight messages per page. **Opening an inbox message still triggers pending commands.** Click **Claim attachments** separately to collect items. Reading by number and the attachment selector work as before.
+- If your client cannot display dialogs, run `/mail inbox` to get message numbers, then use `/mail read <index>` to read a message or `/mail claim <index>` to collect items. Use `/mail sent` to list sent mail. Reading a sent message in full requires dialog support.
 - Mail panels have a harbor header, full-width entries and letters on paper. The inbox shows the unread total. Sent mail shows whether the recipient has read the message and claimed the attachments. Long messages and attachment lists span multiple pages.
 - Plain dialogs wrap text by paragraph. Player text preserves literal ampersands. English mailbox counts use the singular for one.
 - Known limitation ([#153](https://github.com/UltiKits/UltiMail/issues/153)) — players get no notification if the server rejects an attached command.
 
 ### Optional resource pack
 
-Players may be asked to accept the panel pack when they next join. Declining it leaves plain dialogs available. To disable panels, set `mode` under `dialog-panel` to `"off"` in `plugins/UltiTools/config.yml`, then run `/ul reload`. Upgrading UltiTools does not add this section to existing configurations, so add it if missing.
+After someone first opens a panel or non-form dialog on the server, players may be offered the optional panel pack on subsequent joins. Players already online need to reconnect to see the prompt. Declining it leaves plain dialogs available. To disable panels, set `mode` under `dialog-panel` to `"off"` in `plugins/UltiTools/config.yml`, then run `/ul reload`. Upgrading UltiTools does not add this section to existing configurations, so add it if missing.
 
 ### Custom translations
 
@@ -37,18 +38,19 @@ Players may be asked to accept the panel pack when they next join. Declining it 
 
 [2.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#200---2026-10-21) → [2.1.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#210---2026-11-09) → [3.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#300---2026-12-07) → [4.0.0](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#400---2026-12-24) → [4.0.1](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#401---2026-12-25) → [4.0.2](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#402---2026-12-25) → [4.0.3](https://github.com/UltiKits/UltiMail/blob/v4.0.3/CHANGELOG.md#403---2026-12-26)
 
-先升级 UltiTools，再停服。备份 `plugins/UltiTools/pluginConfig/UltiMail/` 下的设置和翻译，以及邮件数据库（使用 SQLite 时为 `plugins/UltiTools/sqliteDB/UltiMail.db`）。更换 UltiMail JAR 后启动服务器。从 4.x 升级无需迁移设置或已存邮件。
+先停服。备份 UltiTools 配置、`plugins/UltiTools/pluginConfig/UltiMail/` 下的设置和翻译，以及邮件数据库（使用 SQLite 时为 `plugins/UltiTools/sqliteDB/UltiMail.db`）。更换 UltiTools 和 UltiMail 两个 JAR，再启动服务器。从 4.x 升级无需迁移设置或已存邮件。
 
 ### 阅读邮件
 
 - 收件箱和发件箱改用对话框，每页 8 封。**打开收件箱中的邮件仍会触发待执行的附带命令。** 物品需另点「领取附件」。按编号阅读和附件选择器保持原样。
+- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
 - 邮件面板采用海港页眉、通栏列表和信纸。收件箱显示未读总数，发件箱显示对方是否已读、是否已领取附件。长正文和附件清单分页显示。
 - 普通对话框按原文段落换行。玩家输入的 & 符号原样保留。英文邮箱计数为 1 时使用单数。
 - 已知限制（[#153](https://github.com/UltiKits/UltiMail/issues/153)）：服务器拒绝执行附带命令时，玩家不会收到提示。
 
 ### 可选材质包
 
-玩家下次进服时可能会看到是否接受面板材质包的询问，拒绝后仍可使用普通对话框。要关闭面板，请在 `plugins/UltiTools/config.yml` 中将 `dialog-panel` 下的 `mode` 设为 `"off"`，再执行 `/ul reload`。升级框架不会自动补上这一节，缺少时请自行添加。
+服务器上第一次有人打开面板或非表单对话框后，玩家在之后进服时才可能收到面板材质包提示。已在线的玩家需重新进服才能看到提示，拒绝后仍可使用普通对话框。要关闭面板，请在 `plugins/UltiTools/config.yml` 中将 `dialog-panel` 下的 `mode` 设为 `"off"`，再执行 `/ul reload`。升级框架不会自动补上这一节，缺少时请自行添加。
 
 ### 自定义翻译
 
