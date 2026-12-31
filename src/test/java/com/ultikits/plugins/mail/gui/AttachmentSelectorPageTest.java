@@ -2,6 +2,8 @@ package com.ultikits.plugins.mail.gui;
 
 import com.ultikits.plugins.mail.utils.TestMessages;
 import com.ultikits.plugins.mail.utils.TestScheduler;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.Container;
+import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemDisplay;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.ui.ContainerSnapshot;
 import com.ultikits.ultitools.ui.GridSession;
@@ -130,6 +132,107 @@ class AttachmentSelectorPageTest {
         return total;
     }
 
+    private ItemDisplay button(AttachmentSelectorPage page, int slot) {
+        return ((Container) page.build(null)).getChildren().stream()
+                .filter(ItemDisplay.class::isInstance).map(ItemDisplay.class::cast)
+                .filter(icon -> icon.getSlot() == slot).findFirst().orElseThrow();
+    }
+
+    @Test
+    void toolbarCountsStacksAcrossAllSlots() {
+        var page = page(1, items -> { }, () -> { });
+        assertThat(button(page, 45).getIcon().itemType()).isEqualTo(Material.BARRIER.getKey());
+        assertThat(button(page, 53).getIcon().itemType()).isEqualTo(Material.EMERALD.getKey());
+        for (int slot : List.of(46, 47, 48, 50, 51, 52)) {
+            var filler = button(page, slot);
+            assertThat(filler.getIcon().itemType()).isEqualTo(Material.GRAY_STAINED_GLASS_PANE.getKey());
+            assertThat(filler.getClickHandler()).isNull();
+        }
+        var paper = button(page, 49);
+        assertThat(paper.getClickHandler()).isNull();
+        assertThat(paper.getIcon().itemType()).isEqualTo(Material.PAPER.getKey());
+        assertThat(plain(messages.shared(paper.getIcon().name()))).contains("0/1");
+        var contents = contentsWith(item(Material.STONE, 64));
+        contents.set(44, item(Material.DIRT, 4));
+        when(container.contents()).thenReturn(contents);
+        var over = button(page, 49).getIcon();
+        assertThat(plain(messages.shared(over.name()))).contains("2/1");
+        assertThat(plain(messages.shared(over.lore().getFirst()))).contains("1");
+        contents.set(0, ItemStack.empty());
+        assertThat(plain(messages.shared(button(page, 49).getIcon().name()))).contains("1/1");
+    }
+
+    @Test
+    void defaultsUseWhiteButtonTextAndShortChestTitles() {
+        for (String lang : List.of("en", "zh")) {
+            var catalogue = TestMessages.forCode(lang);
+            for (String key : List.of("mail.gui.entry", "mail.gui.pending", "mail.lore.read",
+                    "mail.lore.unread", "mail.sent.status.read", "mail.sent.status.unread")) {
+                assertThat(catalogue.template(key)).contains("<white>").doesNotContain("<green>", "<gray>", "<gold>");
+            }
+            String title = plain(catalogue.render(catalogue.key("mail.gui.selector.title"),
+                    (java.util.Locale) null, com.ultikits.ultitools.text.Arg.number("max", 45)));
+            assertThat(title.codePoints().map(c -> c < 128 ? 6 : 10).sum()).isLessThanOrEqualTo(160);
+            assertThat(catalogue.template("mail.gui.selector.title")).startsWith("<#243651>");
+        }
+    }
+
+    @Test
+    void completedTransferRequestsRebuild() {
+        var rebuild = mock(Runnable.class);
+        new AttachmentSelectorPage(ui, scheduler, messages, player, 27, items -> { }, () -> { },
+                (owner, items) -> { }) {
+            @Override
+            protected void markNeedsBuild() {
+                rebuild.run();
+            }
+        };
+        var spec = ArgumentCaptor.forClass(com.ultikits.ultitools.ui.ContainerSpec.class);
+        verify(ui).container(spec.capture());
+        spec.getValue().onChange().accept(null);
+        verify(rebuild).run();
+    }
+
+    @Test
+    void replacedPageCanOnlyRefundItsContents() {
+        var old = page(2, items -> { throw new AssertionError("stale confirmation"); },
+                () -> { throw new AssertionError("stale cancellation"); });
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        page(2, items -> { }, () -> { });
+        old.confirm(session);
+        old.cancel(session);
+        old.guiClosed();
+        verifyNoInteractions(session);
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(3);
+    }
+
+    @Test
+    void serverTitleKeepsCustomColourAndText() {
+        messages.overridePanelLabels("<red>My vault <max>");
+        var grid = ArgumentCaptor.forClass(com.ultikits.ultitools.ui.Grid.class);
+        when(ui.show(eq(player), grid.capture(), any())).thenReturn(session);
+        when(session.result()).thenReturn(new java.util.concurrent.CompletableFuture<>());
+        page(7, items -> { }, () -> { }).open();
+        var title = messages.shared(grid.getValue().title());
+        assertThat(plain(title)).isEqualTo("My vault 7");
+        assertThat(title.color()).isEqualTo(net.kyori.adventure.text.format.NamedTextColor.RED);
+    }
+
+    @Test
+    void deadViewerCannotConfirmAndCloseRefundsOnlyOnce() {
+        var page = page(2, items -> failConfirm(), () -> { });
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        player.setHealth(0);
+        page.confirm(session);
+        page.guiClosed();
+        page.guiClosed();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(3);
+    }
+
+    private static void failConfirm() {
+        throw new AssertionError("dead viewer confirmed");
+    }
+
     @Nested
     @DisplayName("confirm")
     class Confirm {
@@ -142,6 +245,7 @@ class AttachmentSelectorPageTest {
             AtomicReference<ItemStack[]> handed = new AtomicReference<>();
             AttachmentSelectorPage page = page(27, handed::set, () -> { });
 
+            page.confirm(session);
             page.confirm(session);
 
             assertThat(handed.get()).hasSize(2);
@@ -181,6 +285,8 @@ class AttachmentSelectorPageTest {
 
             assertThatThrownBy(() -> page.confirm(session))
                     .isInstanceOf(IllegalStateException.class);
+            page.guiClosed();
+            page.settleOnQuit();
             assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(1);
         }
 

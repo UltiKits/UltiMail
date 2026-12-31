@@ -71,8 +71,9 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      */
     static final int CONTENT_SIZE = 45;
 
-    static final int CONFIRM_SLOT = 48;
-    static final int CANCEL_SLOT = 50;
+    static final int CONFIRM_SLOT = 53;
+    static final int CANCEL_SLOT = 45;
+    static final int COUNT_SLOT = 49;
 
     private final int maxItems;
     private final Messages messages;
@@ -104,7 +105,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     private List<ItemStack> escrow;
     private boolean confirmed;
     private boolean cancelled;
-    private boolean quitSettled;
+    private boolean settled;
 
     /**
      * Creates a new attachment selector page.
@@ -134,6 +135,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         this.container = ui.container(ContainerSpec.storage(CONTENT_SIZE)
                 .baseline(baseline)
                 .policy(this::limitPlacements)
+                .onChange(change -> markNeedsBuild())
                 .disposition(Disposition.COMMIT)
                 .store(this::settle)
                 .undelivered((playerId, items) -> {
@@ -176,13 +178,22 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                 .name(Text.of(messages.key("mail.gui.selector.confirm"))).build();
         root.child(ItemDisplay.builder(confirm).slot(CONFIRM_SLOT)
                 .onClick(click -> confirm(click.session())).build());
-        var cancel = ItemSpec.builder(Material.REDSTONE)
+        var cancel = ItemSpec.builder(Material.BARRIER)
                 .name(Text.of(messages.key("mail.gui.selector.cancel"))).build();
         root.child(ItemDisplay.builder(cancel).slot(CANCEL_SLOT)
                 .onClick(click -> cancel(click.session())).build());
-        var glass = ItemSpec.builder(Material.BLACK_STAINED_GLASS_PANE).name(Text.plain(" ")).build();
+        int stacks = nonEmpty(container.contents()).size();
+        var count = ItemSpec.builder(Material.PAPER)
+                .name(Text.of(messages.key("mail.gui.selector.count"),
+                        Arg.number("stacks", stacks), Arg.number("max", maxItems)));
+        if (stacks > maxItems) {
+            count.addLore(Text.of(messages.key("mail.gui.selector.excess"),
+                    Arg.number("excess", stacks - maxItems)));
+        }
+        root.child(ItemDisplay.builder(count.build()).slot(COUNT_SLOT).build());
+        var glass = ItemSpec.builder(Material.GRAY_STAINED_GLASS_PANE).name(Text.plain(" ")).build();
         for (int slot = CONTENT_SIZE; slot < 54; slot++) {
-            if (slot != CONFIRM_SLOT && slot != CANCEL_SLOT) {
+            if (slot != CONFIRM_SLOT && slot != CANCEL_SLOT && slot != COUNT_SLOT) {
                 root.child(ItemDisplay.builder(glass).slot(slot).build());
             }
         }
@@ -199,6 +210,13 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      * before its failure propagates -- the same rule 6.x enforced by draining slots first.
      */
     void confirm(GridSession session) {
+        if (!canChoose()) {
+            return;
+        }
+        if (viewer().isDead() || onConfirmCallback == null) {
+            session.close();
+            return;
+        }
         List<ItemStack> all = nonEmpty(container.contents());
         List<ItemStack> kept = all;
         if (all.size() > maxItems) {
@@ -210,21 +228,26 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         }
         confirmed = true;
         session.close();
-        if (onConfirmCallback != null) {
-            boolean handedOver = false;
-            try {
-                onConfirmCallback.accept(kept.toArray(new ItemStack[0]));
-                handedOver = true;
-            } finally {
-                if (!handedOver) {
-                    giveBack.accept(viewer(), kept.toArray(new ItemStack[0]));
-                }
+        boolean handedOver = false;
+        try {
+            onConfirmCallback.accept(kept.toArray(new ItemStack[0]));
+            handedOver = true;
+        } finally {
+            if (!handedOver) {
+                giveBack.accept(viewer(), kept.toArray(new ItemStack[0]));
             }
         }
     }
 
+    private boolean canChoose() {
+        return !confirmed && !cancelled && !settled && OPEN_PAGES.get(viewer().getUniqueId()) == this;
+    }
+
     /** Cancel button: records the explicit cancel and ends the screen; settlement returns items. */
     void cancel(GridSession session) {
+        if (!canChoose()) {
+            return;
+        }
         cancelled = true;
         session.close();
     }
@@ -243,11 +266,12 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     @Override
     protected void onGuiClose(UiResult<com.ultikits.ultitools.ui.Ack> result) {
         OPEN_PAGES.remove(viewer().getUniqueId(), this);
-        if (quitSettled) {
+        if (settled) {
             // Quit already handed the items back inside the quit event; the container's COMMIT
             // settlement already swallowed the same stacks, so a second return would duplicate.
             return;
         }
+        settled = true;
         if (!confirmed) {
             List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
             if (!leftover.isEmpty()) {
@@ -265,10 +289,10 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      * record them. The cancel callback does not run — its notice would go to a leaving player.
      */
     void settleOnQuit() {
-        if (quitSettled) {
+        if (settled) {
             return;
         }
-        quitSettled = true;
+        settled = true;
         if (confirmed) {
             return; // The confirm callback already owns the selection; nothing is owed back.
         }

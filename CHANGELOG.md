@@ -5,6 +5,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+- The attachment selector shows selected stacks and the limit on the center paper. Cancel moved to the left edge and Confirm selection to the right. The shorter title uses dark blue. Repeated clicks cannot confirm twice.
+- Default inbox and sent mail dialog buttons use white text. The shared read status in `/mail sent` is also white.
+- 附件选择窗口改用深蓝短标题，左下角取消，右下角确定选择，中间纸张显示已选组数和上限。连点不会重复确认。
+- 收发件箱普通对话框的列表按钮默认使用白字，`/mail sent` 共用的已读和未读状态也改为白字。
+
 ## [5.0.0] - 2026-12-31
 
 Requires UltiTools-API 7.15.0 or later. If upgrading from before 4.0.3, first read the sections newer than your version in this order:
