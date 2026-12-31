@@ -29,6 +29,8 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import com.ultikits.ultitools.ui.layout.Canvas;
+import com.ultikits.ultitools.ui.layout.LayoutPart;
+import com.ultikits.ultitools.ui.layout.UiComponent;
 
 import static com.ultikits.ultitools.ui.layout.Node.Alignment.*;
 import static com.ultikits.ultitools.ui.layout.FontSize.*;
@@ -133,20 +135,25 @@ public class MailboxGUI {
         return list(mails, page, Text.of(messages.key("mail.gui.gone")));
     }
 
+    private static Layout.Builder<Action> stationery(Layout.Builder<Action> layout) {
+        return layout.noTitle().style(LayoutPart.LEAVE, (style, state) ->
+                style.fill(Harbor.CARD).textColor(MUTED).radius(0).border(0x0d1120));
+    }
+
     private Screen list(List<MailData> mails, int requested, Text feedback) {
         if (feedback != null) messages.send(player, feedback);
         Arg name = Arg.string("player", player.getName());
         Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
                 : Text.of(messages.key("mail.gui.inbox.title"), name);
         var layout = Layout.<Action>builder(panel(title)).theme(Theme.DARK).appearance(Layout.Appearance.PANEL);
+        if (!sent) stationery(layout);
         var inbox = sent ? null : Canvas.<Action>builder(288, mails.isEmpty() ? 90 : Math.min(162, 24 + 18 * Math.min(mails.size(), 8)));
         if (!sent && (feedback == null || mails.isEmpty())) {
             ART.header(inbox, msg(messages.key("mail.panel.inbox")), null, true, false);
             Text owner = msg(messages.key("mail.panel.owner"), name, Arg.number("count", mails.size()));
             Text unread = msg(messages.key("mail.panel.unread"), Arg.number("count", mails.stream().filter(m -> !m.isRead()).count()));
-            inbox.at(60, 9, Node.hover(owner, owner, ART.label(owner, 46, SMALL, MUTED, false, START)));
+            inbox.at(54, 9, Node.hover(owner, owner, ART.label(owner, 52, BODY, MUTED, false, START)));
             inbox.at(161, 9, Node.hover(unread, unread, ART.label(unread, 41, SMALL, ACCENT, false, CENTER)));
-            layout.noTitle();
         }
         var nodes = new ArrayList<Node<Action>>();
         if (feedback != null) nodes.add(Node.text(panel(feedback)));
@@ -216,7 +223,6 @@ public class MailboxGUI {
                 ART.rect(result, 0, 0, 288, 22, INK);
                 result.at(1, 0, Node.hover(panel(feedback), feedback, Node.box(Style.builder().width(199)
                         .fontSize(SMALL).textColor(GOLD).maxLines(2).build(), Node.text(panel(feedback)))));
-                layout.noTitle();
                 inbox.at(0, 0, result.build());
             }
             pages(inbox, 9, page, total, Browse::new);
@@ -361,8 +367,18 @@ public class MailboxGUI {
         plain.option(new Browse(listPage), back);
         navigation(plain, page, total, n -> new Turn(id, n));
         if (!sent) {
-            var letter = letter(mail, listPage, requested, lines, textLines, feedback, back, received);
-            return new Screen(listPage, layout.noTitle().root(letter).fallback(plain.build()).build());
+            // Keep the native dialog's five-line pagination independent of panel font metrics.
+            var paragraphs = new ArrayList<String>();
+            if (!title.equals(full)) paragraphs.add(full);
+            Objects.toString(mail.getContent(), "").lines().forEach(paragraphs::add);
+            var copy = paragraphs.stream().map(value -> panel(Text.of(messages.key("mail.detail.content"),
+                    Arg.string("content", value)))).toList();
+            var attachments = lines.subList(textLines, lines.size());
+            UiComponent<Action> letter = scope -> {
+                var sheets = LetterSheets.paginate(scope, copy.stream().map(scope::plain).toList(), mail.hasItems() ? 6 : 8);
+                return letter(mail, listPage, requested, attachments, sheets, feedback, back, received);
+            };
+            return new Screen(listPage, stationery(layout).root(letter).fallback(plain.build()).build());
         }
         if (total > 1) body.add(Controls.pages(page, total, n -> new Turn(id, n)));
         return new Screen(listPage, layout.root(Node.column(1, body)).footer(Node.row(4, buttons))
@@ -370,21 +386,21 @@ public class MailboxGUI {
     }
 
     private Node<Action> letter(MailData mail, int listPage, int requested, List<Line> lines,
-                                int textLines, Text feedback, Text back, boolean success) {
-        int items = lines.size() - textLines;
-        boolean shortNote = textLines <= 3 && mail.hasItems();
-        int sheets = shortNote ? 0 : Math.ceilDiv(textLines, 5);
+                                List<List<String>> content, Text feedback, Text back, boolean success) {
+        int items = lines.size();
+        boolean shortNote = content.size() == 1 && content.getFirst().size() <= 3 && mail.hasItems();
+        int sheets = shortNote ? 0 : content.size();
         int total = Math.max(1, sheets + Math.ceilDiv(items, 3));
         int page = Math.clamp(requested, 1, total);
         boolean gifts = page > sheets;
         boolean action = mail.hasItems();
-        int height = gifts ? 153 : 162;
-        var c = Canvas.<Action>builder(288, height);
+        // Use all 18 client rows so short letters do not gain a centered blank row above the header.
+        var c = Canvas.<Action>builder(288, 162);
         String id = mail.getId();
         Text subject = literal(mail.getSubject());
         ART.header(c, panel(subject), subject, false, !gifts || Objects.toString(mail.getSubject(), "").length() > 10);
         c.at(207, 9, ART.label(Text.plain(formatTime(mail.getSentTime())), 78, SMALL, MUTED, false, END));
-        int paper = gifts ? 56 : action || feedback != null ? 82 : 104;
+        int paper = gifts ? 56 : action ? 82 : feedback != null ? 95 : 104;
         c.at(0, 30, ART.tile(288, paper, 0xd6b692, 2));
         c.at(0, 30, ART.tile(288, paper - 2, 0xffefd1, 2));
         UiIcon icon = UiIcon.item(Material.PAPER);
@@ -404,16 +420,16 @@ public class MailboxGUI {
         ART.rect(c, 278, 30, 3, 7, 0xdbbd97);
         ART.rect(c, 281, 37, 7, 2, 0xdbbd97);
 
-        int from = (page - 1) * 5;
-        int end = Math.min(textLines, from + 5);
-        for (int i = from; i < end; i++) {
-            int row = i - from;
-            int gap = gifts ? end - from == 2 ? 9 * row : 0 : paper == 104 ? (row + 1) / 2 * 9 : 0;
-            Text line = lines.get(i).text();
-            c.at(10, 54 + row * 9 + gap, ART.label(panel(line), 267, BODY, 0x392c36, false, START));
+        if (!gifts || shortNote) {
+            var sheet = content.get(shortNote ? 0 : page - 1);
+            for (int row = 0; row < sheet.size(); row++) {
+                String line = sheet.get(row);
+                if (!line.isEmpty()) c.at(10, 54 + row * 9, ART.label(Text.plain(line),
+                        LetterSheets.WIDTH, BODY, 0x392c36, false, START));
+            }
         }
         if (gifts) {
-            int first = textLines + 3 * (page - sheets - 1);
+            int first = 3 * (page - sheets - 1);
             for (int i = first; i < Math.min(first + 3, lines.size()); i++) {
                 c.at(97 * (i - first), 90, slot(lines.get(i), mail.isClaimed()));
             }
@@ -425,12 +441,12 @@ public class MailboxGUI {
                 ART.rect(c, 4, 121, 1, 2, GREEN);
             }
             int width = total > 1 && action ? 180 : 268;
-            c.at(16, 117, Node.hover(panel(feedback), feedback, Node.box(Style.builder().width(width)
+            c.at(16, action ? 117 : 126, Node.hover(panel(feedback), feedback, Node.box(Style.builder().width(width)
                     .fontSize(SMALL).maxLines(1).textColor(success ? GREEN : GOLD).build(), Node.<Action>text(panel(feedback)).overflow(Node.Overflow.ELLIPSIS))));
         } else if (action) {
             c.at(4, 117, ART.label(msg(messages.key("mail.panel.items"), Arg.number("count", items)), 180, SMALL, MUTED, false, START));
         }
-        int y = height - 18;
+        int y = gifts ? 135 : 144;
         c.at(0, y - 5, ART.button(105, panel(back), new Browse(listPage), "back-" + id, false));
         if (action) {
             boolean claimed = mail.isClaimed();

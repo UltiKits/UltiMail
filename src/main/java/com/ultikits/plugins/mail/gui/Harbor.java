@@ -39,7 +39,7 @@ final class Harbor<A> {
         rect(c, 1, h - 1, 286, 1, ACCENT);
         rect(c, 1, h - 2, 38, 1, ACCENT);
         c.at(6, inbox ? 4 : 5, Node.icon(UiIcon.item(Material.FEATHER), 16));
-        var text = label(title, inbox ? 34 : wide ? 123 : 105, FontSize.TITLE, WHITE, true, START);
+        var text = label(title, inbox ? 27 : wide ? 123 : 105, inbox ? FontSize.BODY : FontSize.TITLE, WHITE, true, START);
         c.at(27, 9, tip == null ? text : Node.hover(title, tip, text));
     }
 

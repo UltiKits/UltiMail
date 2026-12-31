@@ -13,6 +13,9 @@ import com.ultikits.ultitools.testkit.ui.TestLayout;
 import com.ultikits.ultitools.ui.Choice;
 import com.ultikits.ultitools.ui.UiIcon;
 import com.ultikits.ultitools.ui.layout.Node;
+import com.ultikits.ultitools.ui.layout.BuildScope;
+import com.ultikits.ultitools.ui.layout.UiComponent;
+import com.ultikits.ultitools.ui.layout.LayoutPart;
 import com.ultikits.ultitools.ui.layout.Theme;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -135,12 +138,12 @@ class MailboxPageTest {
         var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
         assertThat(TestLayout.plainPages(probe.layout, scope)).isNotEmpty();
         assertThat(probe.layout.noTitle()).isTrue();
-        checkSize(probe.layout, code + " inbox");
+        checkSize(probe.layout, scope, code + " inbox");
         var drawing = TestLayout.record(probe.layout, scope);
         assertThat(drawing.targets()).filteredOn(target -> "read-m0".equals(target.key()))
                 .singleElement().satisfies(target -> assertThat(target.hint()).contains(player.getName(), first.getSubject()));
         probe.select(0);
-        checkSize(probe.layout, code + " long");
+        checkSize(probe.layout, scope, code + " long");
         assertThat(probe.choice.options()).hasSize(2);
         probe.select(1);
         assertThat(probe.choice.options()).hasSize(3);
@@ -228,7 +231,7 @@ class MailboxPageTest {
         assertThat(probe.choice.explicitTheme()).isEqualTo(Theme.DARK);
         var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, resolve);
         var detail = TestLayout.record(probe.layout, scope);
-        checkSize(probe.layout, "gifts");
+        checkSize(probe.layout, scope, "gifts");
         assertThat(probe.layout.noTitle()).isTrue();
         assertThat(resolved).contains(Component.text("Gift Box"), Component.text("Claim attachments"),
                 Component.text("Back to list"), Component.text("My Book × 1"));
@@ -240,9 +243,79 @@ class MailboxPageTest {
                 .anyMatch(line -> line.contains("My\nBook"));
     }
 
+    @Test
+    void panelWidthUsesFallbackEvenAtTheEndOfALine() {
+        var messages = TestMessages.forCode("zh");
+        var item = com.ultikits.ultitools.text.Text.literal(Component.translatable(Material.DIAMOND).fallback("Diamond"));
+        var scope = TestLayout.scope(Layout.builder(item).root(Node.text(item)).build(),
+                Locale.CHINESE, t -> messages.render(t, Locale.CHINESE));
+        assertThat(scope.plain(item)).isEqualTo("Diamond");
+    }
+
+    @Test
+    void snowfieldLetter(ServerMock server) {
+        var player = server.addPlayer("Tester1");
+        player.setOp(true);
+        var messages = TestMessages.forCode("zh");
+        var service = mock(MailService.class);
+        var probe = new DialogProbe();
+        var mail = new MailData();
+        mail.setId("snow");
+        mail.setSubject("从北方雪原寄来的考察手记");
+        mail.setSenderName("Iris");
+        String body = """
+                Maple，见信好。
+                天刚亮，我们就过了北边最后一座桥。河面结了一层厚厚的冰，冰下还能看清石头的纹路。两行小脚印一直通到云杉林深处。
+                中午风停了。我们在山脚找到了地图上那间小屋，推开门时，一只雪狐从壁炉旁探出头来。它嘴里叼着一颗红色的浆果。
+                我们把火生起来，在桌上摊开地图。原本该有村庄的地方，现在只剩下几座蓝冰堆成的小丘。站在屋顶上朝西望，远处倒是有一小缕炊烟，时断时续，像有人在给我们指路。
+                我在小屋门口插了一支火把，又在桥的两头各放了一盏灯。等你下次带着面包来，顺着灯光就能找到我们。
+                午后我们沿着那道烟往西走。山的背面藏着一处温泉，岸边整整齐齐排着四只木船，船底都积了雪。我们清理出一只，在泉眼旁坐了很久，才明白为什么这里的河没有全部冻住。随队的地图师说，春天一到，河水就会绕过山谷，流进新港。原来我们一直在往家走，只是走了一条弯路。
+                写下这几行字的时候，外面又下起雪了。那只狐狸睡在门边，把鼻尖藏在尾巴下面。我把最后一块面包分成了两半，留了一半给明早出发的自己，另一半给途经这里的下一位旅人。要是晚上的烟花也能照到北边的天空，记得替我多放一支。等到河面解冻，我们就带着新地图回去。 Iris""";
+        assertThat(body).hasSize(500);
+        mail.setContent(body);
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var inboxScope = TestLayout.scope(probe.layout, Locale.CHINESE, t -> messages.render(t, Locale.CHINESE));
+        assertThat(inboxScope.width(com.ultikits.ultitools.text.Text.plain("Tester1 10 封"),
+                com.ultikits.ultitools.ui.layout.FontSize.BODY, false)).isLessThanOrEqualTo(52);
+        probe.select(0);
+        var scope = TestLayout.scope(probe.layout, Locale.CHINESE, t -> messages.render(t, Locale.CHINESE));
+        StringBuilder read = new StringBuilder();
+        int pages = 0;
+        do {
+            var drawing = TestLayout.record(probe.layout, scope);
+            assertThat(++pages).isLessThanOrEqualTo(5);
+            int lastY = 0;
+            for (var layer : canvas(probe.layout, scope).layers()) {
+                if (layer.x() != 10 || layer.y() < 54 || !(layer.child() instanceof Node.Box<?> box)
+                        || !(box.child() instanceof Node.Label<?> label)) continue;
+                String line = scope.plain(label.text());
+                assertThat(line).isNotBlank().doesNotMatch("^[，。！？].*");
+                assertThat(scope.width(label.text(), label.size(), false)).isLessThanOrEqualTo(267);
+                if (lastY != 0 && !body.contains("\n" + line)) assertThat(layer.y() - lastY).isEqualTo(9);
+                lastY = layer.y();
+                read.append(line);
+            }
+            if (pages == 1) assertThat(read.toString()).contains("一颗红色的浆果。");
+            if (drawing.targets().stream().noneMatch(t -> "next".equals(t.key()))) break;
+            probe.selectAction(drawing.clickKey("next"));
+        } while (true);
+        assertThat(read.toString()).isEqualTo(body.replace("\n", ""));
+        System.out.println("Snowfield letter pages " + pages);
+    }
+
+    private static Node.Stack<?> canvas(Layout<?> layout, BuildScope scope) {
+        return (Node.Stack<?>) (layout.root() instanceof UiComponent<?> component
+                ? component.build(scope) : layout.root());
+    }
+
     // Public layout input only. TestLayout does not expose the client-side font encoding.
-    private static void checkSize(Layout<?> layout, String page) {
-        var root = (Node.Stack<?>) layout.root();
+    private static void checkSize(Layout<?> layout, BuildScope scope, String page) {
+        var leave = layout.parts().style(layout.theme(), LayoutPart.LEAVE, layout.partState());
+        assertThat(leave.fill()).isEqualTo(0x252c41);
+        assertThat(leave.textColor()).isEqualTo(0xc0c9df);
+        assertThat(leave.topLeftRadius()).isZero();
+        var root = canvas(layout, scope);
         assertThat(root.width()).isEqualTo(288);
         assertThat(root.height()).isLessThanOrEqualTo(162);
         int size = new com.google.gson.GsonBuilder()
