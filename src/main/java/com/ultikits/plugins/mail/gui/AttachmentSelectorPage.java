@@ -107,17 +107,18 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         }
         if (pending == null) return null;
 
-        RuntimeException failure = null;
+        Throwable failure = null;
         for (AttachmentSelectorPage page : pending.pages) {
             try {
                 page.finish(true);
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | Error ex) {
                 // A failed return must not strand the other pages or retry a partial delivery.
                 if (failure == null) failure = ex;
                 else if (failure != ex) failure.addSuppressed(ex);
             }
         }
-        if (failure != null) throw failure;
+        if (failure instanceof RuntimeException exception) throw exception;
+        if (failure instanceof Error error) throw error;
         return pending.current;
     }
 

@@ -266,6 +266,33 @@ class AttachmentSelectorPageTest {
     }
 
     @Test
+    void quitRethrowsFirstErrorOnlyAfterReturningAllPages() {
+        var first = new LinkageError("first return");
+        var second = new IllegalStateException("second return");
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var old = new AttachmentSelectorPage(ui, scheduler, messages, player, 2,
+                items -> failConfirm(), () -> { }, (owner, items) -> {
+                    owner.getInventory().addItem(items);
+                    throw first;
+                });
+        var next = mock(SlotContainer.class);
+        when(ui.container(any())).thenReturn(next);
+        when(next.contents()).thenReturn(contentsWith(item(Material.STONE, 5)));
+        var current = new AttachmentSelectorPage(ui, scheduler, messages, player, 2,
+                items -> failConfirm(), () -> { }, (owner, items) -> {
+                    owner.getInventory().addItem(items);
+                    throw second;
+                });
+
+        assertThatThrownBy(() -> AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isSameAs(first);
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+        assertThat(first.getSuppressed()).containsExactly(second);
+        old.guiClosed();
+        current.guiClosed();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+    }
+
+    @Test
     void deferredCloseAfterQuitCannotRemoveReconnectedPlayersPage() {
         when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
         var old = page(2, items -> failConfirm(), () -> { });
