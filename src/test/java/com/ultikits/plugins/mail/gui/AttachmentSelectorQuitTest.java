@@ -12,7 +12,8 @@ import com.ultikits.ultitools.ui.UiService;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
@@ -47,9 +48,10 @@ class AttachmentSelectorQuitTest {
     @Autowired
     private MailService service;
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @DisplayName("items are back in the inventory while the quit event is still dispatching")
-    void quitReturnsItemsInsideTheQuitEvent(ServerMock server) {
+    void quitReturnsItemsInsideTheQuitEvent(boolean replace, ServerMock server) {
         TestTime time = new TestTime(server);
         PlayerMock player = server.addPlayer("quitting-sender");
 
@@ -65,6 +67,11 @@ class AttachmentSelectorQuitTest {
         page.container().load(contents);
         time.advanceTicks(1);
         assertThat(countType(player, Material.STONE)).isZero(); // still held by the container
+
+        if (replace) {
+            new AttachmentSelectorPage(ui, scheduler, messages, player, 27,
+                    items -> { }, () -> { }, service::giveBack).open();
+        }
 
         // PlayerMock.disconnect() dispatches PlayerQuitEvent synchronously, like
         // PlayerList.remove does on Paper — the player's save is still ahead at this point.

@@ -5,6 +5,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [5.1.1] - 2027-01-01
+
+Requires UltiTools-API 7.15.0 or later. To upgrade from 5.1.0, stop the server, replace the UltiMail JAR and restart. Settings, translations and stored mail need no migration.
+
+- Disconnecting immediately after a second attachment selector replaces the first now returns unconfirmed items from both windows before the player is saved.
+- Only ordinary left and right clicks activate Confirm and Cancel. You can still Shift-click to move items into the selector.
+- Inbox and sent mail panels now align all names on a page and widen the column for long names. Hover over a row to read the full name.
+
+### 中文
+
+需要 UltiTools-API 7.15.0 或更高版本。从 5.1.0 升级时，停服后替换 UltiMail JAR，再启动服务器。配置、翻译和已存邮件无需迁移。
+
+- 第二个附件窗口替换第一个后立即断线，两个窗口中未确认的物品都会在玩家存档前退回。
+- 只有普通左键和右键能触发确认和取消。仍可用 Shift 点击把物品移入附件区。
+- 收件箱和发件箱面板按页对齐玩家名字，有长名字时整列加宽。悬停可看完整名字。
+
 ## [5.1.0] - 2027-01-01
 
 Requires UltiTools-API 7.15.0 or later. To upgrade from 5.0.0, stop the server, back up your settings, translations and mail database, replace the UltiMail JAR and restart. No settings or stored data need migration. For earlier versions, read the 5.0.0 notes first.

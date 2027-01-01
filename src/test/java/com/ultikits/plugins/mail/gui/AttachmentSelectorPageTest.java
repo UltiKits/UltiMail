@@ -5,7 +5,9 @@ import com.ultikits.plugins.mail.utils.TestScheduler;
 import com.ultikits.ultitools.abstracts.gui.declarative.widgets.Container;
 import com.ultikits.ultitools.abstracts.gui.declarative.widgets.ItemDisplay;
 import com.ultikits.ultitools.scheduling.Scheduler;
+import com.ultikits.ultitools.ui.ClickKind;
 import com.ultikits.ultitools.ui.ContainerSnapshot;
+import com.ultikits.ultitools.ui.GridClick;
 import com.ultikits.ultitools.ui.GridSession;
 import com.ultikits.ultitools.ui.SlotContainer;
 import com.ultikits.ultitools.ui.UiService;
@@ -22,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
 import java.util.ArrayList;
@@ -74,6 +78,7 @@ class AttachmentSelectorPageTest {
 
     @AfterEach
     void tearDown() {
+        AttachmentSelectorPage.settleOnQuit(player.getUniqueId());
         MockBukkitHelper.safeUnmock();
     }
 
@@ -195,6 +200,130 @@ class AttachmentSelectorPageTest {
         verify(rebuild).run();
     }
 
+    @ParameterizedTest
+    @EnumSource(ClickKind.class)
+    void confirmRequiresPlainClick(ClickKind kind) {
+        checkButton(kind, 53);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ClickKind.class)
+    void cancelRequiresPlainClick(ClickKind kind) {
+        checkButton(kind, 45);
+    }
+
+    private void checkButton(ClickKind kind, int slot) {
+        boolean plain = kind == ClickKind.LEFT || kind == ClickKind.RIGHT;
+        var click = mock(GridClick.class);
+        when(click.kind()).thenReturn(kind);
+        when(click.session()).thenReturn(session);
+        var sent = new ArrayList<ItemStack>();
+        var cancelled = mock(Runnable.class);
+        var page = page(2, items -> sent.addAll(List.of(items)), cancelled);
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var action = button(page, slot).getClickHandler();
+        action.onClick(click);
+        action.onClick(click);
+        page.guiClosed(); // Esc for ignored clicks
+        page.guiClosed();
+        int submitted = sent.stream().mapToInt(ItemStack::getAmount).sum();
+        assertThat(submitted).as("%s submitted", kind).isEqualTo(plain && slot == 53 ? 3 : 0);
+        assertThat(submitted + countType(player.getInventory(), Material.STONE)).isEqualTo(3);
+        verify(cancelled, times(plain && slot == 45 ? 1 : 0)).run();
+        verify(session, times(plain ? 1 : 0)).close();
+    }
+
+    @Test
+    void closeExceptionBeforeHandoffReturnsSelectionOnce() {
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var page = page(2, items -> failConfirm(), () -> { });
+        doThrow(new IllegalStateException("close failed")).when(session).close();
+        assertThatThrownBy(() -> page.confirm(session)).hasMessage("close failed");
+        page.guiClosed();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(3);
+    }
+
+    @Test
+    void quitDrainsEveryPendingPageEvenWhenOneReturnThrowsAfterDelivery() {
+        var old = new AttachmentSelectorPage(ui, scheduler, messages, player, 2,
+                items -> failConfirm(), () -> { }, (owner, items) -> {
+                    owner.getInventory().addItem(items);
+                    throw new IllegalStateException("after delivery");
+                });
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var next = mock(SlotContainer.class);
+        when(ui.container(any())).thenReturn(next);
+        when(next.contents()).thenReturn(contentsWith(item(Material.STONE, 5)));
+        var current = page(2, items -> failConfirm(), () -> { });
+        current.cancel(session);
+        assertThatThrownBy(() -> AttachmentSelectorPage.settleOnQuit(player.getUniqueId()))
+                .hasMessage("after delivery");
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+        current.guiClosed();
+        old.guiClosed();
+        assertThat(AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isNull();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+    }
+
+    @Test
+    void quitRethrowsFirstErrorOnlyAfterReturningAllPages() {
+        var first = new LinkageError("first return");
+        var second = new IllegalStateException("second return");
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var old = new AttachmentSelectorPage(ui, scheduler, messages, player, 2,
+                items -> failConfirm(), () -> { }, (owner, items) -> {
+                    owner.getInventory().addItem(items);
+                    throw first;
+                });
+        var next = mock(SlotContainer.class);
+        when(ui.container(any())).thenReturn(next);
+        when(next.contents()).thenReturn(contentsWith(item(Material.STONE, 5)));
+        var current = new AttachmentSelectorPage(ui, scheduler, messages, player, 2,
+                items -> failConfirm(), () -> { }, (owner, items) -> {
+                    owner.getInventory().addItem(items);
+                    throw second;
+                });
+
+        assertThatThrownBy(() -> AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isSameAs(first);
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+        assertThat(first.getSuppressed()).containsExactly(second);
+        old.guiClosed();
+        current.guiClosed();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+    }
+
+    @Test
+    void deferredCloseAfterQuitCannotRemoveReconnectedPlayersPage() {
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 3)));
+        var old = page(2, items -> failConfirm(), () -> { });
+        assertThat(AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isSameAs(old);
+        var next = mock(SlotContainer.class);
+        when(ui.container(any())).thenReturn(next);
+        when(next.contents()).thenReturn(contentsWith(item(Material.STONE, 5)));
+        var current = page(2, items -> failConfirm(), () -> { });
+        old.guiClosed();
+        assertThat(AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isSameAs(current);
+        current.guiClosed();
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(8);
+    }
+
+    @Test
+    void lateCloseCannotUnregisterNewPageOrReactivateOldOne() {
+        when(container.contents()).thenReturn(contentsWith(item(Material.STONE, 2)));
+        var oldest = page(2, items -> failConfirm(), () -> { });
+        var middle = page(2, items -> failConfirm(), () -> { });
+        var sent = new ArrayList<ItemStack>();
+        var current = page(2, items -> sent.addAll(List.of(items)), () -> { });
+        middle.guiClosed();
+        current.confirm(session);
+        current.guiClosed();
+        oldest.confirm(session);
+        oldest.guiClosed();
+        assertThat(sent).singleElement().satisfies(stack -> assertThat(stack.getAmount()).isEqualTo(2));
+        assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(4);
+        assertThat(AttachmentSelectorPage.settleOnQuit(player.getUniqueId())).isNull();
+    }
+
     @Test
     void replacedPageCanOnlyRefundItsContents() {
         var old = page(2, items -> { throw new AssertionError("stale confirmation"); },
@@ -232,7 +361,7 @@ class AttachmentSelectorPageTest {
     }
 
     private static void failConfirm() {
-        throw new AssertionError("dead viewer confirmed");
+        throw new AssertionError("unexpected confirmation");
     }
 
     @Nested
@@ -288,7 +417,7 @@ class AttachmentSelectorPageTest {
             assertThatThrownBy(() -> page.confirm(session))
                     .isInstanceOf(IllegalStateException.class);
             page.guiClosed();
-            page.settleOnQuit();
+            AttachmentSelectorPage.settleOnQuit(player.getUniqueId());
             assertThat(countType(player.getInventory(), Material.STONE)).isEqualTo(1);
         }
 

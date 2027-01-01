@@ -176,7 +176,9 @@ public class MailboxGUI {
         Text count = Text.of(mails.size() == 1 ? messages.key("mail.gui.total_one") : messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
         int index = 0;
-        for (MailData mail : mails.subList(start, Math.min(start + SLOTS_PER_PAGE, mails.size()))) {
+        var visible = mails.subList(start, Math.min(start + SLOTS_PER_PAGE, mails.size()));
+        int personX = visible.stream().anyMatch(mail -> person(mail).length() > 7) ? 119 : 167;
+        for (MailData mail : visible) {
             boolean pending = mail.hasItems() && !mail.isClaimed();
             Text status = status(mail);
             Text subject = Text.of(messages.key("mail.gui.mail.name"),
@@ -201,10 +203,9 @@ public class MailboxGUI {
             ART.rect(row, 0, 0, 288, h, seen ? 0x1d2335 : index % 2 == 0 ? 0x2a3146 : Harbor.CARD);
             if (!seen) ART.rect(row, 0, 0, 2, h, ACCENT);
             row.at(6, 4, Node.icon(UiIcon.item(pending ? Material.BUNDLE : Material.PAPER), 8));
-            int senderX = person(mail).length() > 7 ? 119 : 167;
             Text subjectLine = playerText(literal(mail.getSubject()));
-            row.at(19, 4, ART.label(subjectLine, senderX - 23, BODY, seen ? MUTED : WHITE, !seen, START));
-            row.at(senderX, 4, ART.label(playerText(literal(person(mail))), 211 - senderX, BODY, MUTED, false, START));
+            row.at(19, 4, ART.label(subjectLine, personX - 23, BODY, seen ? MUTED : WHITE, !seen, START));
+            row.at(personX, 4, ART.label(playerText(literal(person(mail))), 211 - personX, BODY, MUTED, false, START));
             if (sent && mail.hasItems()) row.at(213, 4, ART.label(mail.isClaimed() ? msg(messages.key("mail.panel.taken"))
                     : msg(messages.key("mail.panel.waiting")), 39, SMALL, mail.isClaimed() ? MUTED : GOLD, false, END));
             else if (pending) row.at(213, 4, ART.label(msg(messages.key("mail.panel.pending")), 39, SMALL, GOLD, true, END));

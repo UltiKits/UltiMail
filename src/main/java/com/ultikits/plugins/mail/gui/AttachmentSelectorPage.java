@@ -12,6 +12,7 @@ import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
 import com.ultikits.ultitools.text.Text;
 import com.ultikits.ultitools.ui.BindingMode;
+import com.ultikits.ultitools.ui.ClickKind;
 import com.ultikits.ultitools.ui.ContainerSnapshot;
 import com.ultikits.ultitools.ui.ContainerSpec;
 import com.ultikits.ultitools.ui.Disposition;
@@ -30,11 +31,12 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -59,7 +61,7 @@ import java.util.function.Consumer;
  * {@code PlayerQuitEvent} dispatch — an item handed back from {@code onGuiClose} would land on an
  * already-saved, removed player and be lost. {@link #settleOnQuit(UUID)} therefore runs from the
  * module's quit listener WITHIN the event: it takes the container's contents back to the player
- * and marks this page settled, so the later {@code onGuiClose} performs no second return.
+ * for every pending page, so the later {@code onGuiClose} performs no second return.
  *
  * @author wisdomme
  * @version 2.0.0
@@ -82,30 +84,47 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     private final BiConsumer<Player, ItemStack[]> giveBack;
     private final SlotContainer container;
 
-    /**
-     * Every selector currently open, by viewer, so the quit listener can settle one within the
-     * quit event. One page per player: opening a second selector closes the first inventory, the
-     * same per-player tracking 6.x's {@code AttachmentGUIListener#openPages} kept.
-     */
-    private static final Map<UUID, AttachmentSelectorPage> OPEN_PAGES = new ConcurrentHashMap<>();
+    // A replaced page still owes its contents until its close result arrives. Removing the
+    // newest page must never make an older one clickable again. Removal claims settlement,
+    // so no callbacks or inventory operations need to run under the registry lock.
+    private static final class PendingPages {
+        final LinkedHashSet<AttachmentSelectorPage> pages = new LinkedHashSet<>();
+        AttachmentSelectorPage current;
+    }
+
+    private static final Map<UUID, PendingPages> OPEN_PAGES = new HashMap<>();
 
     /**
-     * Settles the selector {@code viewerId} may have open, from within {@code PlayerQuitEvent}.
+     * Detach the whole group before callbacks. A late close can only remove its own page,
+     * even if a new group has already been registered for this player.
      *
-     * @return the page that was settled, or {@code null} when this viewer had none open
+     * @return the current page at quit, or null if only displaced pages (or none) remained
      */
     public static AttachmentSelectorPage settleOnQuit(UUID viewerId) {
-        AttachmentSelectorPage page = OPEN_PAGES.remove(viewerId);
-        if (page != null) {
-            page.settleOnQuit();
+        PendingPages pending;
+        synchronized (OPEN_PAGES) {
+            pending = OPEN_PAGES.remove(viewerId);
         }
-        return page;
+        if (pending == null) return null;
+
+        Throwable failure = null;
+        for (AttachmentSelectorPage page : pending.pages) {
+            try {
+                page.finish(true);
+            } catch (RuntimeException | Error ex) {
+                // A failed return must not strand the other pages or retry a partial delivery.
+                if (failure == null) failure = ex;
+                else if (failure != ex) failure.addSuppressed(ex);
+            }
+        }
+        if (failure instanceof RuntimeException exception) throw exception;
+        if (failure instanceof Error error) throw error;
+        return pending.current;
     }
 
     private List<ItemStack> escrow;
     private boolean confirmed;
     private boolean cancelled;
-    private boolean settled;
 
     /**
      * Creates a new attachment selector page.
@@ -143,7 +162,11 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                             "Attachment selector escrow must not refund through the framework");
                 })
                 .build());
-        OPEN_PAGES.put(player.getUniqueId(), this);
+        synchronized (OPEN_PAGES) {
+            PendingPages pending = OPEN_PAGES.computeIfAbsent(player.getUniqueId(), id -> new PendingPages());
+            pending.pages.add(this);
+            pending.current = this;
+        }
     }
 
     /**
@@ -174,6 +197,10 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         return TransferDecision.allow();
     }
 
+    private static boolean plainClick(ClickKind kind) {
+        return kind == ClickKind.LEFT || kind == ClickKind.RIGHT;
+    }
+
     @Override
     public Widget build(BuildContext context) {
         var root = Container.builder().child(ItemSlotArea.builder(container)
@@ -181,11 +208,15 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         var confirm = ItemSpec.builder(Material.EMERALD)
                 .name(Text.of(messages.key("mail.gui.selector.confirm"))).build();
         root.child(ItemDisplay.builder(confirm).slot(CONFIRM_SLOT)
-                .onClick(click -> confirm(click.session())).build());
+                .onClick(click -> {
+                    if (plainClick(click.kind())) confirm(click.session());
+                }).build());
         var cancel = ItemSpec.builder(Material.BARRIER)
                 .name(Text.of(messages.key("mail.gui.selector.cancel"))).build();
         root.child(ItemDisplay.builder(cancel).slot(CANCEL_SLOT)
-                .onClick(click -> cancel(click.session())).build());
+                .onClick(click -> {
+                    if (plainClick(click.kind())) cancel(click.session());
+                }).build());
         int stacks = nonEmpty(container.contents()).size();
         var count = ItemSpec.builder(Material.PAPER)
                 .name(Text.of(messages.key("mail.gui.selector.count"),
@@ -208,10 +239,9 @@ public class AttachmentSelectorPage extends DeclarativeGui {
      * Hands the selection to the confirm callback, keeping at most {@code maxItems} of it and
      * giving the rest back.
      * <p>
-     * The items stay in the container until the screen ends; from {@link #settle(ContainerSnapshot)}
-     * on, this class is their only custodian, and {@link #onGuiClose(UiResult)} returns them for
-     * every ending except a confirm. If the callback itself fails, the kept items are handed back
-     * before its failure propagates -- the same rule 6.x enforced by draining slots first.
+     * After a successful close request, claim the selection before calling out. The later
+     * close result cannot refund it again, even if the confirm callback throws and we
+     * return the kept items here.
      */
     void confirm(GridSession session) {
         if (!canChoose()) {
@@ -222,18 +252,20 @@ public class AttachmentSelectorPage extends DeclarativeGui {
             return;
         }
         List<ItemStack> all = nonEmpty(container.contents());
-        List<ItemStack> kept = all;
-        if (all.size() > maxItems) {
-            messages.send(viewer(), messages.key("mail.gui.selector.limit"),
-                    Arg.number("max", maxItems));
-            List<ItemStack> excess = new ArrayList<>(all.subList(maxItems, all.size()));
-            kept = new ArrayList<>(all.subList(0, maxItems));
-            giveBack.accept(viewer(), excess.toArray(new ItemStack[0]));
+        int limit = Math.min(maxItems, all.size());
+        if (all.size() > limit) {
+            messages.send(viewer(), messages.key("mail.gui.selector.limit"), Arg.number("max", maxItems));
         }
-        confirmed = true;
+        // GridSession completes its result later. If close throws, nothing has changed hands.
         session.close();
+        if (!canChoose()) return;
+        confirmed = true;
+        List<ItemStack> kept = all.subList(0, limit);
         boolean handedOver = false;
         try {
+            if (all.size() > limit) {
+                giveBack.accept(viewer(), all.subList(limit, all.size()).toArray(new ItemStack[0]));
+            }
             onConfirmCallback.accept(kept.toArray(new ItemStack[0]));
             handedOver = true;
         } finally {
@@ -244,7 +276,10 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     }
 
     private boolean canChoose() {
-        return !confirmed && !cancelled && !settled && OPEN_PAGES.get(viewer().getUniqueId()) == this;
+        synchronized (OPEN_PAGES) {
+            PendingPages pending = OPEN_PAGES.get(viewer().getUniqueId());
+            return !confirmed && !cancelled && pending != null && pending.current == this;
+        }
     }
 
     /** Cancel button: records the explicit cancel and ends the screen; settlement returns items. */
@@ -269,40 +304,25 @@ public class AttachmentSelectorPage extends DeclarativeGui {
 
     @Override
     protected void onGuiClose(UiResult<com.ultikits.ultitools.ui.Ack> result) {
-        OPEN_PAGES.remove(viewer().getUniqueId(), this);
-        if (settled) {
-            // Quit already handed the items back inside the quit event; the container's COMMIT
-            // settlement already swallowed the same stacks, so a second return would duplicate.
-            return;
+        UUID id = viewer().getUniqueId();
+        synchronized (OPEN_PAGES) {
+            PendingPages pending = OPEN_PAGES.get(id);
+            if (pending == null || !pending.pages.remove(this)) return;
+            if (pending.current == this) pending.current = null;
+            if (pending.pages.isEmpty()) OPEN_PAGES.remove(id);
         }
-        settled = true;
-        if (!confirmed) {
-            List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
-            if (!leftover.isEmpty()) {
-                giveBack.accept(viewer(), leftover.toArray(new ItemStack[0]));
-            }
-            if (cancelled && onCancelCallback != null) {
-                onCancelCallback.run();
-            }
-        }
+        finish(false);
     }
 
-    /**
-     * Quit settlement, run by {@link #settleOnQuit(UUID)} inside {@code PlayerQuitEvent}: items
-     * still held by an unconfirmed selector go back to the player while their save can still
-     * record them. The cancel callback does not run — its notice would go to a leaving player.
-     */
-    void settleOnQuit() {
-        if (settled) {
-            return;
-        }
-        settled = true;
-        if (confirmed) {
-            return; // The confirm callback already owns the selection; nothing is owed back.
-        }
+    private void finish(boolean quitting) {
+        if (confirmed) return;
+
         List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
         if (!leftover.isEmpty()) {
             giveBack.accept(viewer(), leftover.toArray(new ItemStack[0]));
+        }
+        if (!quitting && cancelled && onCancelCallback != null) {
+            onCancelCallback.run();
         }
     }
 

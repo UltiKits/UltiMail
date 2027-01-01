@@ -27,6 +27,7 @@ import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.ServerMock;
 
@@ -349,6 +350,56 @@ class MailboxPageTest {
         probe.selectAction(result.clickKey("more-result"));
         probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("back"));
         verify(service).claimAttachment(mail, player);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en,false", "zh,false", "en,true", "zh,true"})
+    void nameColumnFitsTheVisiblePage(String code, boolean sent, ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var mails = new ArrayList<MailData>();
+        for (int i = 0; i < 10; i++) {
+            var mail = new MailData();
+            mail.setId("m" + i);
+            mail.setSubject("Welcome");
+            String name = i == 7 ? "LongPlayerName16" : "Player" + i;
+            if (sent) mail.setReceiverName(name);
+            else mail.setSenderName(name);
+            mails.add(mail);
+        }
+        var probe = new DialogProbe();
+        if (sent) {
+            when(service.getSentMails(any())).thenReturn(mails);
+            new SentboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        } else {
+            when(service.getInbox(any())).thenReturn(mails);
+            new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        }
+        var locale = Locale.forLanguageTag(code);
+        var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+        assertNameColumn(probe.layout, scope, 119, 8);
+        assertThat(TestLayout.record(probe.layout, scope).targets())
+                .anyMatch(t -> "read-m7".equals(t.key()) && t.hint().contains("LongPlayerName16"));
+        probe.select(8); // Next page, only seven-character names
+        assertNameColumn(probe.layout, scope, 167, 2);
+    }
+
+    private static void assertNameColumn(Layout<?> layout, BuildScope scope, int x, int rows) {
+        var positions = new ArrayList<Integer>();
+        for (var layer : canvas(layout, scope).layers()) {
+            if (layer.child() instanceof Node.Target<?> target && target.child() instanceof Node.Stack<?> row) {
+                for (var part : row.layers()) {
+                    if (part.child() instanceof Node.Box<?> box && box.child() instanceof Node.Label<?> label
+                            && scope.plain(label.text()).contains("Player")) {
+                        positions.add(part.x());
+                        assertThat(box.style().width()).isEqualTo(211 - part.x());
+                    }
+                }
+            }
+        }
+        assertThat(positions).hasSize(rows).containsOnly(x);
     }
 
     @Test
