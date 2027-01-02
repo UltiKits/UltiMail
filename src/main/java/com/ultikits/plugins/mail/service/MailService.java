@@ -557,7 +557,7 @@ public class MailService {
         // The stored subject is plain text rendered once in the sender's language, as in 6.x --
         // every recipient's copy carries the same subject.
         String subject = PlainTextComponentSerializer.plainText()
-            .serialize(messages.render(messages.key("mail.sendall.sent"), sender));
+            .serialize(messages.render(messages.key("mail.sendall.subject"), sender));
         return new Broadcast(sender, subject, content, recipients, players.length);
     }
 
@@ -1528,10 +1528,17 @@ public class MailService {
     public static final class DeleteResult {
         private final int deleted;
         private final int notRecorded;
+        private final int kept;
 
         public DeleteResult(int deleted, int notRecorded) {
+            this(deleted, notRecorded, 0);
+        }
+
+        /** @param kept the number of mails left alone because their attachments are unclaimed */
+        public DeleteResult(int deleted, int notRecorded, int kept) {
             this.deleted = deleted;
             this.notRecorded = notRecorded;
+            this.kept = kept;
         }
 
         /** @return the number of mails deleted */
@@ -1542,6 +1549,11 @@ public class MailService {
         /** @return the number of mails whose deletion could not be recorded; they are still there */
         public int getNotRecorded() {
             return notRecorded;
+        }
+
+        /** @return the number of mails left alone because their attachments are unclaimed */
+        public int getKept() {
+            return kept;
         }
     }
 
@@ -1557,7 +1569,7 @@ public class MailService {
     /**
      * Deletes every inbox mail of a player that has no unclaimed attachment.
      *
-     * @return how many were deleted and how many could not be recorded
+     * @return how many were deleted, could not be recorded and were kept
      */
     public DeleteResult deleteAllFromInbox(UUID playerUuid) {
         return deleteFromInbox(playerUuid, false);
@@ -1575,7 +1587,7 @@ public class MailService {
     /**
      * Deletes every read inbox mail of a player that has no unclaimed attachment.
      *
-     * @return how many were deleted and how many could not be recorded
+     * @return how many were deleted, could not be recorded and were kept
      */
     public DeleteResult deleteReadFromInbox(UUID playerUuid) {
         return deleteFromInbox(playerUuid, true);
@@ -1585,6 +1597,7 @@ public class MailService {
         List<MailData> mails = getInbox(playerUuid);
         int deleted = 0;
         int notRecorded = 0;
+        int kept = 0;
 
         for (MailData mail : mails) {
             if (readOnly && !mail.isRead()) {
@@ -1592,6 +1605,7 @@ public class MailService {
             }
             // Skip if has unclaimed items
             if (mail.hasItems() && !mail.isClaimed()) {
+                kept++;
                 continue;
             }
             if (recordDeletion(mail, playerUuid)) {
@@ -1601,7 +1615,7 @@ public class MailService {
             }
         }
 
-        return new DeleteResult(deleted, notRecorded);
+        return new DeleteResult(deleted, notRecorded, kept);
     }
 
     /**
