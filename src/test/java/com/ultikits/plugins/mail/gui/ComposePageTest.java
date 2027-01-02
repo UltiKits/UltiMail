@@ -620,11 +620,11 @@ class ComposePageTest {
 
         check(probe, texts, language, code + " message", null, 166, 1);
         press(probe);
-        check(probe, texts, language, code + " address refused", unknown, en ? 200 : 191, 2);
+        check(probe, texts, language, code + " address refused", unknown, 173, 2);
         found[0] = true;
         press(probe);
         press(probe);
-        check(probe, texts, language, code + " message refused", tooLarge, en ? 193 : 184, 1);
+        check(probe, texts, language, code + " message refused", tooLarge, 166, 1);
         if (!overridden) {
             assertThat(labels(probe, texts, language)).contains("字".repeat(50),
                     en ? "Edit subject and attachments (1)" : "改标题和附件（附件 1 组）");
@@ -635,6 +635,38 @@ class ComposePageTest {
             assertThat(labels(probe, texts, language)).contains(en ? "Write mail" : "写信",
                     en ? "Attachments: 1" : "附件 1 组");
         }
+        ComposePage.cancel(sender);
+    }
+
+    /** A refusal takes the place of the scenery, so the button below the form stays in view. */
+    @ParameterizedTest
+    @CsvSource({"en,mail.compose.no_receiver,true", "zh,mail.compose.no_receiver,true",
+            "en,mail.send.player_not_found,true", "zh,mail.send.player_not_found,true",
+            "en,mail.send.cooldown,false", "zh,mail.send.cooldown,false",
+            "en,mail.send.items_too_many,false", "zh,mail.send.items_too_many,false"})
+    void aRefusalNeedsNoScrolling(String code, String key, boolean first) {
+        var texts = TestMessages.forCode(code);
+        var reason = Text.of(texts.key(key), com.ultikits.ultitools.text.Arg.string("player", "Nobody_4821"),
+                com.ultikits.ultitools.text.Arg.number("max", 1));
+        var mail = spy(service);
+        doAnswer(call -> {
+            if (first) call.<Consumer<Text>>getArgument(3).accept(reason);
+            else call.<Consumer<UUID>>getArgument(2).accept(friend.getUniqueId());
+            return null;
+        }).when(mail).resolveReceiver(any(), any(), any(), any());
+        doAnswer(call -> {
+            call.<Consumer<Text>>getArgument(6).accept(reason);
+            return false;
+        }).when(mail).sendMail(any(), any(UUID.class), any(), any(), any(), any(), any());
+        var probe = new DialogProbe();
+        boolean missing = key.endsWith("no_receiver");
+        new ComposePage(probe.ui, new TestScheduler(), texts, sender, mail)
+                .open(new ComposePage.Draft(missing ? "" : "Nobody_4821", "Gift", "text"));
+        check(probe, texts, code, code + " before " + key, null, missing ? 173 : 166, missing ? 2 : 1);
+        press(probe);
+        check(probe, texts, code, code + " " + key, reason, first ? 173 : 166, first ? 2 : 1);
+        assertThat(labels(probe, texts, code)).contains(first ? code.equals("en") ? "Write mail" : "写信"
+                : code.equals("en") ? "To Nobody_4821" : "写给 Nobody_4821");
         ComposePage.cancel(sender);
     }
 
@@ -681,7 +713,7 @@ class ComposePageTest {
         int fields = form.form().inputs().stream().mapToInt(input -> ((com.ultikits.ultitools.ui.TextInput) input).maxLines() > 1
                 ? 79 : 43).sum();
         assertThat(top + fields + 38 + 22).as(page).isEqualTo(height);
-        assertThat(top + fields + 30).as(page + " submit button").isLessThanOrEqualTo(174);
+        assertThat(height).as(page).isLessThanOrEqualTo(174);
 
         // A secondary button is the module's own face: no border around it.
         var face = (com.ultikits.ultitools.ui.layout.Node.Stack<?>) secondary(probe).child();

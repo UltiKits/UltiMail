@@ -94,6 +94,28 @@ final class Harbor<A> {
                 Node.<A>text(text).size(size).color(color).bold(bold).overflow(Node.Overflow.ELLIPSIS));
     }
 
+    /**
+     * A sheet of paper, or a bundle for a mail with a gift, in 8 by 8 pixels. The framework can only draw an item this
+     * small on a text line, and no row height that fits a full page puts every row on one.
+     */
+    Node<A> rowIcon(boolean gift) {
+        var c = Canvas.<A>builder(8, 8);
+        if (gift) {
+            rect(c, 3, 0, 3, 1, 0xa85b3a);
+            rect(c, 2, 1, 4, 1, GOLD);
+            rect(c, 1, 2, 6, 6, 0xa85b3a);
+            rect(c, 2, 3, 2, 2, 0xd48a5f);
+            rect(c, 1, 7, 6, 1, 0x6e3626);
+        } else {
+            rect(c, 2, 1, 6, 4, WHITE);
+            rect(c, 1, 2, 6, 4, WHITE);
+            rect(c, 0, 4, 6, 3, WHITE);
+            rect(c, 3, 3, 3, 1, LOW);
+            rect(c, 2, 5, 3, 1, LOW);
+        }
+        return c.build();
+    }
+
     void header(Canvas.Builder<A> c, Text title, Text tip, boolean inbox, boolean wide) {
         int h = inbox ? 22 : 26;
         c.at(0, 0, tile(288, h, SKY, 2));
@@ -126,6 +148,14 @@ final class Harbor<A> {
         rect(c, 1, 13, 276, 1, 0x283041);
         c.at(3, 4, label(title, 272, FontSize.BODY, WHITE, false, CENTER));
         return Node.target(title, action, c.build());
+    }
+
+    /** A header that only has room for its title. */
+    Node<A> titleBar(int height) {
+        var c = Canvas.<A>builder(288, height);
+        c.at(0, 0, tile(288, height, SKY, 1));
+        rect(c, 1, height - 1, 286, 1, ACCENT);
+        return c.build();
     }
 
     /** The strip that says how an action ended. */

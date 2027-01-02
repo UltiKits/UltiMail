@@ -225,15 +225,19 @@ public class MailboxGUI {
             Text said = panel(feedback);
             inbox.at(0, strip, (UiComponent<Action>) scope -> outcome(scope, said, success, 288, 2));
         }
+        var plain = Choice.<Action>builder(title).theme(Theme.DARK);
         Text compose = Text.of(messages.key("mail.compose.title"));
         if (write) inbox.at(0, height - 18, ART.button(288, panel(compose), new Write(), "write", false));
         if (mails.isEmpty()) {
             Text empty = Text.of(messages.key("mail.gui.empty"));
             inbox.at(136, 29, Node.icon(UiIcon.item(Material.PAPER), 16));
             inbox.at(0, 54, ART.label(panel(empty), 288, BODY, WHITE, false, CENTER));
-            return new Screen(1, layout.root(inbox.build()).build());
+            // Without this the framework turns the drawing into text, and says every text with a tooltip twice.
+            if (feedback != null) plain.addBody(feedback);
+            if (write) plain.addBody(empty).option(new Write(), compose);
+            else plain.emptyMessage(empty);
+            return new Screen(1, layout.root(inbox.build()).fallback(plain.build()).build());
         }
-        var plain = Choice.<Action>builder(title).theme(Theme.DARK);
         Text count = Text.of(mails.size() == 1 ? messages.key("mail.gui.total_one") : messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
         // First, so that it shows without scrolling on a small screen.
@@ -265,7 +269,7 @@ public class MailboxGUI {
             boolean seen = mail.isRead();
             ART.rect(row, 0, 0, 288, h, seen ? 0x1d2335 : index % 2 == 0 ? 0x2a3146 : Harbor.CARD);
             if (!seen) ART.rect(row, 0, 0, 2, h, ACCENT);
-            row.at(6, 4, Node.icon(UiIcon.item(pending ? Material.BUNDLE : Material.PAPER), 8));
+            row.at(6, 4, ART.rowIcon(pending));
             Text subjectLine = playerText(literal(mail.getSubject()));
             row.at(19, 4, ART.label(subjectLine, personX - 23, BODY, seen ? MUTED : WHITE, !seen, START));
             row.at(personX, 4, ART.label(playerText(literal(person(mail))), 211 - personX, BODY, MUTED, false, START));

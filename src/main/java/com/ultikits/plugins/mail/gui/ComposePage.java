@@ -19,6 +19,7 @@ import com.ultikits.ultitools.ui.UiService;
 import com.ultikits.ultitools.ui.UiSession;
 import com.ultikits.ultitools.ui.layout.BuildScope;
 import com.ultikits.ultitools.ui.layout.Canvas;
+import com.ultikits.ultitools.ui.layout.FontSize;
 import com.ultikits.ultitools.ui.layout.FormPage;
 import com.ultikits.ultitools.ui.layout.FormPart;
 import com.ultikits.ultitools.ui.layout.LayoutPart;
@@ -295,8 +296,7 @@ public final class ComposePage {
     // ------------------------------------------------------------------------------------------------ drawing
 
     // At 1280x720 and GUI scale 3 a form has 174 pixels: the header in steps of 9, 43 for a line, 79 for the message,
-    // 38 for the submit button and 22 for a button below it. The pages take 173 and 166 without a refusal. With one
-    // the button below may leave the screen, the submit button may not.
+    // 38 for the submit button and 22 for a button below it. The pages take 173 and 166, with and without a refusal.
     private Layout<Action> draw(State state) {
         return state.message() ? message(state) : address(state);
     }
@@ -365,39 +365,54 @@ public final class ComposePage {
 
     private final class Header implements UiComponent<Action> {
         private final Heading heading;
-        private final boolean two;
 
         Header(Text title, Text detail, Text whole, Text feedback) {
             heading = new Heading(title, detail, whole, feedback);
-            // The form needs the height before the text can be measured, so this takes the widest characters.
-            two = feedback != null && plain(feedback).codePoints().map(cp -> cp < 0x2E80 ? 5 : 8).sum() > 276;
         }
 
+        /** Three rows of 9 with and without a refusal. */
         int height() {
-            return heading.feedback == null ? 26 : two ? 49 : 43;
+            return heading.feedback == null ? 26 : 27;
         }
 
         @Override
         public Node<Action> build(BuildScope scope) {
             var c = Canvas.<Action>builder(288, height());
             Text title = panel(heading.title);
-            ART.header(c, title, heading.whole == null ? null : playerText(heading.whole), false, scope.width(title, TITLE, true) > 105);
+            Text whole = heading.whole == null ? null : playerText(heading.whole);
+            if (heading.feedback != null) {
+                refused(c, scope, title, whole);
+                return c.build();
+            }
+            ART.header(c, title, whole, false, scope.width(title, TITLE, true) > 105);
             if (heading.detail != null) {
-                Text whole = playerText(heading.whole);
                 c.at(216, 9, Node.hover(whole, whole, ART.label(playerText(heading.detail), 68, BODY, GOLD, false, END)));
             }
-            if (heading.feedback == null) return c.build();
+            return c.build();
+        }
+
+        /** The title in one line, without the scenery, and below it a strip with the reason in one line or two. */
+        private void refused(Canvas.Builder<Action> c, BuildScope scope, Text title, Text whole) {
             Text reason = panel(heading.feedback);
             String text = plain(reason);
-            var strip = Canvas.<Action>builder(288, two ? 20 : 14);
-            strip.at(0, 0, ART.strip(288, two ? 20 : 14, false));
-            int end = two ? LetterSheets.fit(scope, text, 0, 276, SMALL) : text.length();
+            int end = LetterSheets.fit(scope, text, 0, 276, SMALL);
+            boolean two = end < text.length();
             int space = text.lastIndexOf(' ', end);
-            if (end < text.length() && space > 0) end = space + 1;
+            if (two && space > 0) end = space + 1;
+            int bar = two ? 9 : 12;
+            FontSize size = two ? SMALL : BODY;
+            c.at(0, 0, ART.titleBar(bar));
+            var name = ART.label(title, 134, size, WHITE, true, START);
+            c.at(6, two ? 0 : 2, whole == null ? name : Node.hover(title, whole, name));
+            if (heading.detail != null) {
+                c.at(146, two ? 0 : 2, Node.hover(whole, whole, ART.label(playerText(heading.detail), 136, size, GOLD, false, END)));
+            }
+            int height = two ? 18 : 14;
+            var strip = Canvas.<Action>builder(288, height);
+            strip.at(0, 0, ART.strip(288, height, false));
             strip.at(6, two ? 1 : 4, ART.label(Text.plain(text.substring(0, end)), 276, SMALL, DANGER, false, START));
-            if (end < text.length()) strip.at(6, 10, ART.label(Text.plain(text.substring(end)), 276, SMALL, DANGER, false, START));
-            c.at(0, 29, Node.hover(reason, reason, strip.build()));
-            return c.build();
+            if (two) strip.at(6, 10, ART.label(Text.plain(text.substring(end)), 276, SMALL, DANGER, false, START));
+            c.at(0, 27 - height, Node.hover(reason, reason, strip.build()));
         }
 
         @Override

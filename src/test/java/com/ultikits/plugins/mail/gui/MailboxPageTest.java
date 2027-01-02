@@ -624,6 +624,77 @@ class MailboxPageTest {
         assertThat(shown).hasSize(1).first().asString().contains(String.valueOf(stacks));
     }
 
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> lists() {
+        return java.util.stream.Stream.of(false, true).flatMap(sent -> java.util.stream.Stream.of(false, true)
+                .flatMap(result -> java.util.stream.IntStream.rangeClosed(sent ? 2 : 1, sent ? 8 : 7)
+                        .mapToObj(rows -> org.junit.jupiter.params.provider.Arguments.of(sent, result, rows))));
+    }
+
+    /** The framework moves an icon below 16 pixels to the nearest text line, which are 9 pixels apart. */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("lists")
+    void rowIconsStayInTheirRows(boolean sent, boolean result, int rows, ServerMock server) {
+        var player = server.addPlayer("Maple");
+        player.setOp(true);
+        var service = mock(MailService.class);
+        var mails = new ArrayList<MailData>();
+        for (int i = 0; i < rows; i++) {
+            var mail = new MailData();
+            mail.setId("m" + i);
+            mail.setSubject("Mail " + i);
+            mail.setSenderName("Luna");
+            mail.setReceiverName("Luna");
+            if (i % 2 == 1) mail.setItems("payload");
+            mails.add(mail);
+        }
+        when(service.getInbox(any())).thenReturn(mails);
+        when(service.getSentMails(any())).thenReturn(mails);
+        var messages = TestMessages.forCode("en");
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service, sent)
+                .open(result ? com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.success")) : null);
+        var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, t -> messages.render(t, Locale.ENGLISH));
+        var offsets = new ArrayList<Integer>();
+        var moved = new java.util.TreeSet<Integer>();
+        for (var layer : canvas(probe.layout, scope).layers()) {
+            if (!(layer.child() instanceof Node.Target<?> target) || !String.valueOf(target.key()).startsWith("read-")) continue;
+            var row = (Node.Stack<?>) target.child();
+            var icon = row.layers().stream().filter(part -> part.x() == 6).findFirst().orElseThrow();
+            offsets.add(icon.y());
+            assertThat(icon.y() + 8).isLessThanOrEqualTo(row.height());
+            if (icon.child() instanceof Node.Icon<?> item && item.size() < 16) moved.add((layer.y() + icon.y()) % 9);
+            else assertThat(((Node.Stack<?>) icon.child()).layers()).isNotEmpty();
+        }
+        assertThat(offsets).hasSize(rows).containsOnly(4);
+        assertThat(moved).as("places in a text line").hasSizeLessThanOrEqualTo(1);
+    }
+
+    /** The automatic conversion of a drawing says the text of every label with a tooltip twice. */
+    @ParameterizedTest
+    @CsvSource({"en,false,false", "zh,false,false", "en,true,false", "zh,true,false", "en,false,true", "zh,false,true"})
+    void plainEmptyListSaysItOnce(String code, boolean sent, boolean result, ServerMock server, TestDialogs dialogs) {
+        var player = server.addPlayer("Steve_Chen");
+        player.setLocale(code.equals("en") ? Locale.US : Locale.SIMPLIFIED_CHINESE);
+        player.setOp(true);
+        dialogs.panelPack(player, false);
+        var service = mock(MailService.class);
+        var messages = TestMessages.forCode(code);
+        var deleted = com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.success"));
+        new MailboxGUI(ui, new TestScheduler(), messages, player, service, sent).open(result ? deleted : null);
+        new TestTime(server).advanceTicks(20);
+        assertThat(dialogs.layout(player)).isEmpty();
+        var shown = dialogs.current(player).orElseThrow();
+        var expected = new ArrayList<String>();
+        if (result) expected.add(TestMessages.plainOf(deleted, messages));
+        expected.add(code.equals("en") ? "No mail to show" : "没有可显示的邮件");
+        assertThat(shown.body()).containsExactlyElementsOf(expected);
+        assertThat(shown.title()).contains("Steve_Chen");
+        String write = code.equals("en") ? "Write mail" : "写信";
+        String leave = code.equals("en") ? "Leave" : "离开";
+        if (sent) assertThat(shown.buttons()).containsExactly(leave);
+        else assertThat(shown.buttons()).containsExactly(write, leave);
+    }
+
     private static java.util.List<Integer> colors(Node<?> node, BuildScope scope) {
         var found = new ArrayList<Integer>();
         if (node instanceof Node.Stack<?> stack) stack.layers().forEach(layer -> found.addAll(colors(layer.child(), scope)));
@@ -742,7 +813,7 @@ class MailboxPageTest {
         assertThat(probe.layout.theme()).isEqualTo(Theme.DARK);
         assertThat(probe.choice.explicitTheme()).isEqualTo(Theme.DARK);
         assertThat(probe.layout.footer()).isNull();
-        assertInboxIcon(probe.layout, Material.BUNDLE);
+        assertInboxIcon(probe.layout, true);
         var resolved = new ArrayList<Component>();
         java.util.function.Function<com.ultikits.ultitools.text.Text, Component> resolve = text -> {
             Component value = messages.render(text, Locale.ENGLISH);
@@ -754,7 +825,7 @@ class MailboxPageTest {
         assertThat(list.targets().stream().filter(t -> "read-a".equals(t.key())).findFirst().orElseThrow().hint()).contains("[Has Items]\nTime:", "&nGift\nBox");
         mail.setItems(null);
         new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
-        assertInboxIcon(probe.layout, Material.PAPER);
+        assertInboxIcon(probe.layout, false);
         mail.setItems("payload");
         probe.select(0);
         assertThat(probe.layout.theme()).isEqualTo(Theme.DARK);
@@ -863,7 +934,7 @@ class MailboxPageTest {
                 .create().toJson(root, Node.class).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
-    private static void assertInboxIcon(Layout<?> layout, Material expected) {
+    private static void assertInboxIcon(Layout<?> layout, boolean gift) {
         var root = (Node.Stack<?>) layout.root();
         assertThat(root.width()).isEqualTo(288);
         assertThat(root.height()).isLessThanOrEqualTo(162);
@@ -871,7 +942,6 @@ class MailboxPageTest {
                 && icon.icon().equals(UiIcon.item(Material.FEATHER)));
         assertThat(root.layers()).anyMatch(layer -> layer.child() instanceof Node.Target<?> target
                 && target.child() instanceof Node.Stack<?> row && row.width() == 288
-                && row.layers().stream().anyMatch(part -> part.child() instanceof Node.Icon<?> icon
-                    && icon.icon().equals(UiIcon.item(expected))));
+                && row.layers().stream().anyMatch(part -> part.child().equals(new Harbor<>().rowIcon(gift))));
     }
 }
