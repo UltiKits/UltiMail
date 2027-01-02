@@ -30,8 +30,8 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 | `/mail delete <编号>` | `ultimail.use` | 删除指定邮件 |
 | `/mail delall` | `ultimail.use` | 删除所有邮件 |
 | `/mail delread` | `ultimail.use` | 删除所有已读邮件 |
-| `/sendmail` | `ultimail.send` | 打开写信页 |
-| `/sendmail <玩家> <标题>` | `ultimail.send` | 打开写信页并填好收件人和标题 |
+| `/sendmail [<玩家>]` | `ultimail.send` | 打开写信页，可先填好收件人 |
+| `/sendmail <玩家> <标题>` | `ultimail.send` | 填好收件人和标题，直接写正文 |
 | `/sendmail <玩家> <标题> attach` | `ultimail.send` | 同上，并附上手中的物品（有 `ultimail.admin.multiattach` 时先打开选择界面） |
 | `/sendmail --chat <玩家> <标题> [attach]` | `ultimail.send` | 在聊天里输入正文，适合打不开窗口的客户端 |
 
@@ -136,6 +136,13 @@ claim pending value from expiry because such mail is never eligible for deletion
 不能恢复已删邮件，正在运行的一轮仍按原设置完成。这里的天数从发送时间计算，每天为 24 小时。
 
 ## ⚠️ Known limitations / 已知限制
+
+**Writing a mail without the panel pack.** On a small screen, such as 1280x720 at GUI scale 3, the page for the
+message has to be scrolled to reach Send, and the button covers about two pixels of the character count below the
+text. The client draws this page itself and gives the text field a fixed height.
+
+**不装面板资源包时写信。** 小屏幕（如 1280x720、界面尺寸 3）上，正文页要往下滚动才能看到「发送」，按钮还会盖住正文下方字数约 2 像素。
+这一页由客户端绘制，输入框高度固定。
 
 **Shared database: older UltiMail versions can undo a sender's deletion.** UltiMail 3.0.0 and earlier store a
 whole mail when its receiver reads it, claims its items or runs its commands. If such a server shares a database
@@ -436,6 +443,7 @@ UltiMail/
 │   │   ├── SentboxGUI.java        # 发件箱 GUI
 │   │   └── AttachmentSelectorPage.java # 附件选择 GUI
 │   ├── listener/
+│   │   ├── ItemNameListener.java          # 提前加载玩家语言的物品名
 │   │   ├── MailNotifyListener.java        # 登录通知
 │   │   └── AttachmentSelectorQuitListener.java # 退出时结算附件选择页
 │   └── service/
