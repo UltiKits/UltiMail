@@ -19,6 +19,7 @@ import com.ultikits.ultitools.interfaces.impl.data.mysql.MysqlDataOperator;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
 import com.ultikits.ultitools.text.Messages;
+import com.ultikits.ultitools.text.Text;
 import com.ultikits.ultitools.ui.Delivery;
 import com.ultikits.ultitools.ui.UiService;
 
@@ -95,7 +96,7 @@ public class MailService {
     /** Sends whose receiver is being looked up, oldest first, per connection. Used on the server thread only. */
     private final Map<Player, Deque<ReceiverLookup>> receiverLookups = new IdentityHashMap<>();
 
-    private record ReceiverLookup(String name, Consumer<UUID> next) {}
+    private record ReceiverLookup(String name, Consumer<UUID> next, Consumer<Text> refused) {}
 
     /** Sends whose sender is asked for the mail's text; they can hold an attachment. Server thread only. */
     private final Set<Conversation> openSends = new LinkedHashSet<>();
@@ -182,7 +183,7 @@ public class MailService {
      */
     public boolean sendMail(Player sender, String receiverName, String subject, String content,
                            ItemStack[] items, List<String> commands) {
-        return send(sender, null, receiverName, subject, content, items, commands);
+        return send(sender, null, receiverName, subject, content, items, commands, text -> sendRaw(sender, text));
     }
 
     /**
@@ -200,12 +201,21 @@ public class MailService {
      */
     public boolean sendMail(Player sender, UUID receiver, String receiverName, String subject, String content,
                            ItemStack[] items) {
-        return send(sender, receiver.toString(), receiverName, subject, content, items, null);
+        return sendMail(sender, receiver, receiverName, subject, content, items, text -> sendRaw(sender, text));
+    }
+
+    /**
+     * {@link #sendMail(Player, UUID, String, String, String, ItemStack[])} that hands the reason for a mail that
+     * was not sent, or could not be confirmed, to {@code refused} instead of the sender's chat.
+     */
+    public boolean sendMail(Player sender, UUID receiver, String receiverName, String subject, String content,
+                           ItemStack[] items, Consumer<Text> refused) {
+        return send(sender, receiver.toString(), receiverName, subject, content, items, null, refused);
     }
 
     private boolean send(Player sender, String knownReceiver, String receiverName, String subject, String content,
-                         ItemStack[] items, List<String> commands) {
-        // Every refusal below uses sendRawMessage rather than Messages#send: this method is called
+                         ItemStack[] items, List<String> commands, Consumer<Text> refused) {
+        // In chat, every refusal below uses sendRawMessage rather than Messages#send: this method is called
         // from SendMailCommand.ContentPrompt.acceptInput while sender is still inside a modal
         // Bukkit conversation, and Player#sendMessage is a documented no-op in that state (only
         // sendRawMessage always delivers). The component is still rendered by the message engine
@@ -213,24 +223,24 @@ public class MailService {
         // outside a conversation the two are behaviourally identical.
         // Check cooldown
         if (isOnCooldown(sender.getUniqueId())) {
-            sendRaw(sender, "mail.send.cooldown");
+            refused.accept(Text.of(messages.key("mail.send.cooldown")));
             return false;
         }
 
         // Validate subject and content
         if (subject.length() > config.getMaxSubjectLength()) {
-            sendRaw(sender, "mail.send.subject_too_long", Arg.number("max", config.getMaxSubjectLength()));
+            refused.accept(Text.of(messages.key("mail.send.subject_too_long"), Arg.number("max", config.getMaxSubjectLength())));
             return false;
         }
         if (content.length() > config.getMaxContentLength()) {
-            sendRaw(sender, "mail.send.content_too_long", Arg.number("max", config.getMaxContentLength()));
+            refused.accept(Text.of(messages.key("mail.send.content_too_long"), Arg.number("max", config.getMaxContentLength())));
             return false;
         }
 
         // Get receiver UUID (may be offline)
         String receiverUuid = knownReceiver != null ? knownReceiver : getPlayerUuid(receiverName);
         if (receiverUuid == null) {
-            sendRaw(sender, "mail.send.player_not_found", Arg.string("player", receiverName));
+            refused.accept(Text.of(messages.key("mail.send.player_not_found"), Arg.string("player", receiverName)));
             return false;
         }
 
@@ -240,22 +250,22 @@ public class MailService {
             mail = createMailData(sender.getUniqueId().toString(), sender.getName(),
                 receiverUuid, receiverName, subject, content, items, commands);
         } catch (AttachmentPreparationFailure failure) {
-            sendRaw(sender, attachmentFailureKey(failure));
+            refused.accept(Text.of(messages.key(attachmentFailureKey(failure))));
             return false;
         }
 
         if (mail.getCommands() != null && exceedsTextCapacity(mail.getCommands())) {
-            sendRaw(sender, "mail.send.commands_too_large");
+            refused.accept(Text.of(messages.key("mail.send.commands_too_large")));
             return false;
         }
 
         try {
             if (!storeMail(mail)) {
-                sendRaw(sender, "mail.sendall.storage_failed");
+                refused.accept(Text.of(messages.key("mail.sendall.storage_failed")));
                 return false;
             }
         } catch (DataAccessException unconfirmed) {
-            sendRaw(sender, "mail.send.storage_unknown", Arg.string("mail", mail.getId()));
+            refused.accept(Text.of(messages.key("mail.send.storage_unknown"), Arg.string("mail", mail.getId())));
             throw unconfirmed;
         }
 
@@ -1695,7 +1705,19 @@ public class MailService {
      * @param next   continues the send; nothing may be taken from the sender before it runs
      */
     public void resolveReceiver(Player sender, String name, Consumer<UUID> next) {
-        ReceiverLookup lookup = new ReceiverLookup(name, next);
+        resolve(sender, new ReceiverLookup(name, next, null));
+    }
+
+    /**
+     * {@link #resolveReceiver(Player, String, Consumer)} that hands the reason for a receiver that was not found
+     * to {@code refused} instead of the sender's chat.
+     */
+    public void resolveReceiver(Player sender, String name, Consumer<UUID> next, Consumer<Text> refused) {
+        resolve(sender, new ReceiverLookup(name, next, refused));
+    }
+
+    private void resolve(Player sender, ReceiverLookup lookup) {
+        String name = lookup.name();
         Deque<ReceiverLookup> earlier = receiverLookups.get(sender);
         if (earlier != null) {
             earlier.add(lookup);
@@ -1712,7 +1734,9 @@ public class MailService {
     }
 
     private void startLookup(Player sender, ReceiverLookup lookup) {
-        messages.send(sender, messages.key("mail.send.looking_up"), Arg.string("player", lookup.name()));
+        if (lookup.refused() == null) {
+            messages.send(sender, messages.key("mail.send.looking_up"), Arg.string("player", lookup.name()));
+        }
         scheduler.async().run(() -> {
             Runnable answer;
             try {
@@ -1720,8 +1744,8 @@ public class MailService {
                 answer = () -> continueSend(sender, lookup, uuid);
             } catch (RuntimeException failure) {
                 plugin.getLogger().error(failure, "Looking up the player " + lookup.name() + " failed");
-                answer = () -> messages.send(sender, messages.key("mail.send.lookup_failed"),
-                    Arg.string("player", lookup.name()));
+                answer = () -> refuse(sender, lookup, Text.of(messages.key("mail.send.lookup_failed"),
+                    Arg.string("player", lookup.name())));
             }
             Runnable next = answer;
             try {
@@ -1756,9 +1780,18 @@ public class MailService {
 
     private void continueSend(Player sender, ReceiverLookup lookup, String uuid) {
         if (uuid == null) {
-            messages.send(sender, messages.key("mail.send.player_not_found"), Arg.string("player", lookup.name()));
+            refuse(sender, lookup, Text.of(messages.key("mail.send.player_not_found"),
+                Arg.string("player", lookup.name())));
         } else {
             lookup.next().accept(UUID.fromString(uuid));
+        }
+    }
+
+    private void refuse(Player sender, ReceiverLookup lookup, Text reason) {
+        if (lookup.refused() == null) {
+            messages.send(sender, reason);
+        } else {
+            lookup.refused().accept(reason);
         }
     }
 
@@ -1767,7 +1800,7 @@ public class MailService {
         Map<Player, Deque<ReceiverLookup>> cancelled = new IdentityHashMap<>(receiverLookups);
         receiverLookups.clear();
         cancelled.forEach((sender, waiting) ->
-            waiting.forEach(lookup -> messages.send(sender, messages.key("mail.send.cancelled"))));
+            waiting.forEach(lookup -> refuse(sender, lookup, Text.of(messages.key("mail.send.cancelled")))));
     }
 
     /** Begins a send that asks for the mail's text, so that {@link #cancelOpenSends()} can end it. */
@@ -1862,8 +1895,12 @@ public class MailService {
      * {@code ChatColor.RED + ...} strings this replaces.
      */
     private void sendRaw(Player player, String key, Arg... args) {
+        sendRaw(player, Text.of(messages.key(key), args));
+    }
+
+    private void sendRaw(Player player, Text text) {
         player.sendRawMessage(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
-            .legacySection().serialize(messages.render(messages.key(key), player, args)));
+            .legacySection().serialize(messages.render(text, player)));
     }
 
     private void logError(String key, Arg... args) {

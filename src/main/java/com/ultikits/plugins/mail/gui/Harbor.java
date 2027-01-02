@@ -20,7 +20,7 @@ import static com.ultikits.ultitools.ui.layout.Node.Alignment.*;
 /** Immutable scenery and drawing primitives for the harbor stationery. */
 final class Harbor<A> {
     static final int INK = 0x151929, CARD = 0x252c41, MUTED = 0xc0c9df, WHITE = 0xfff9ee,
-            ACCENT = 0xffca80, GOLD = 0xffdb87, GREEN = 0x91edb4, LOW = 0xafbcd4;
+            ACCENT = 0xffca80, GOLD = 0xffdb87, GREEN = 0x91edb4, LOW = 0xafbcd4, DANGER = 0xffa39b;
     private static final int SKY = 0x463444, FAR = 0x82505a, SUN = 0xffba78;
     private final Node<A> compact = vista(55, 21);
     private final Node<A> full = vista(66, 25);
@@ -126,6 +126,17 @@ final class Harbor<A> {
         rect(c, 1, 15, width - 2, 1, primary ? 0xb58f5b : 0x283041);
         c.at(3, 5, label(title, width - 6, FontSize.BODY, action == null ? MUTED : primary ? INK : WHITE, primary, CENTER));
         return action == null ? c.build() : Node.target(title, action, c.build()).key(key);
+    }
+
+    /** Opens a question about something that cannot be undone, or with {@code confirm} answers it. */
+    Node<A> danger(int width, Text title, A action, String key, boolean confirm) {
+        if (action == null) return button(width, title, null, key, false);
+        var c = Canvas.<A>builder(width, 18);
+        c.at(0, 0, tile(width, 18, 0x0d1120, 1)).at(0, 0, tile(width, 16, confirm ? 0x60333f : 0x4a2a38, 1));
+        rect(c, 2, 0, width - 4, 1, confirm ? DANGER : 0x6b3d4c);
+        rect(c, 1, 15, width - 2, 1, 0x35202a);
+        c.at(3, 5, label(title, width - 6, FontSize.BODY, confirm ? 0xffcbc4 : DANGER, false, CENTER));
+        return Node.target(title, action, c.build()).key(key);
     }
 
     Node<A> arrow(boolean next, A action, Text title) {

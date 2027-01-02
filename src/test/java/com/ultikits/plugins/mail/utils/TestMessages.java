@@ -65,7 +65,7 @@ public final class TestMessages implements Messages {
 
     public void overridePanelLabels(String value) {
         catalogue.replaceAll((key, old) -> key.startsWith("mail.panel.") || key.startsWith("mail.gui.")
-                || key.startsWith("mail.claim.") ? value : old);
+                || key.startsWith("mail.claim.") || key.startsWith("mail.compose.") || key.startsWith("mail.delete.") ? value : old);
     }
 
     public String code() {

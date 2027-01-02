@@ -25,6 +25,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -179,6 +180,7 @@ class FreeTextTrailingFlagTest {
 
         @BeforeEach
         void setUp() throws Exception {
+            lenient().when(sender.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
             UltiToolsPlugin plugin = TestHelper.mockUltiToolsPlugin();
             command = spy(new SendMailCommand(mailService, bukkitPlugin));
             TestHelper.injectField(command, "messages",
@@ -208,17 +210,17 @@ class FreeTextTrailingFlagTest {
         }
 
         @Test
-        @DisplayName("a multi-word subject without the flag word starts a text mail")
+        @DisplayName("a multi-word subject without the flag word starts a text mail in chat")
         void multiWordSubject() {
-            command.sendMailFreeText(sender, "Alex", new String[]{"meeting", "at", "spawn"});
+            command.sendMailFreeText(sender, "--chat", new String[]{"Alex", "meeting", "at", "spawn"});
             verify(command).sendMail(sender, "Alex", "meeting at spawn");
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
         }
 
         @Test
-        @DisplayName("a multi-word subject ending with attach starts the attachment path with the words before it")
+        @DisplayName("a multi-word subject ending with attach starts the chat attachment path with the words before it")
         void multiWordSubjectWithAttach() {
-            command.sendMailFreeText(sender, "Alex", new String[]{"meeting", "at", "spawn", "attach"});
+            command.sendMailFreeText(sender, "--chat", new String[]{"Alex", "meeting", "at", "spawn", "attach"});
             verify(command).sendMailWithItems(sender, "Alex", "meeting at spawn");
             verify(command, never()).sendMail(any(), anyString(), anyString());
         }
@@ -227,18 +229,20 @@ class FreeTextTrailingFlagTest {
         @DisplayName("attach alone has no subject: nothing starts and the sendmail help is shown")
         void flagWordAlone() {
             command.sendMailFreeText(sender, "Alex", new String[]{"attach"});
+            command.sendMailFreeText(sender, "--chat", new String[]{"Alex", "attach"});
             verify(command, never()).sendMail(any(), anyString(), anyString());
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
+            verify(sender, times(2)).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
         }
 
         @Test
         @DisplayName("an empty subject: nothing starts and the sendmail help is shown")
         void emptySubject() {
             command.sendMailFreeText(sender, "Alex", new String[0]);
+            command.sendMailFreeText(sender, "--chat", new String[]{"Alex"});
             verify(command, never()).sendMail(any(), anyString(), anyString());
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
-            verify(sender).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
+            verify(sender, times(2)).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("mail.help.sendmail.header")));
         }
     }
 }

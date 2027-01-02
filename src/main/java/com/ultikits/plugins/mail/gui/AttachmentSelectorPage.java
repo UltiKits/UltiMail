@@ -13,6 +13,7 @@ import com.ultikits.ultitools.text.Messages;
 import com.ultikits.ultitools.text.Text;
 import com.ultikits.ultitools.ui.BindingMode;
 import com.ultikits.ultitools.ui.ClickKind;
+import com.ultikits.ultitools.ui.CloseReason;
 import com.ultikits.ultitools.ui.ContainerSnapshot;
 import com.ultikits.ultitools.ui.ContainerSpec;
 import com.ultikits.ultitools.ui.Disposition;
@@ -81,6 +82,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
     private final Messages messages;
     private final Consumer<ItemStack[]> onConfirmCallback;
     private final Runnable onCancelCallback;
+    private final Consumer<CloseReason> onReturned;
     private final BiConsumer<Player, ItemStack[]> giveBack;
     private final SlotContainer container;
 
@@ -110,7 +112,7 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         Throwable failure = null;
         for (AttachmentSelectorPage page : pending.pages) {
             try {
-                page.finish(true);
+                page.finish(true, null);
             } catch (RuntimeException | Error ex) {
                 // A failed return must not strand the other pages or retry a partial delivery.
                 if (failure == null) failure = ex;
@@ -143,16 +145,39 @@ public class AttachmentSelectorPage extends DeclarativeGui {
                                   Consumer<ItemStack[]> onConfirmCallback,
                                   Runnable onCancelCallback,
                                   BiConsumer<Player, ItemStack[]> giveBack) {
+        this(ui, scheduler, messages, player, maxItems, List.of(), onConfirmCallback, onCancelCallback, null, giveBack);
+    }
+
+    /**
+     * @param attached   items the sender has attached already; from here on they are the page's to hand over or return
+     * @param onReturned called after the items were returned for any reason but a quit, with
+     *                   {@link CloseReason#PLAYER} if the sender cancelled or closed the page
+     */
+    AttachmentSelectorPage(UiService ui, Scheduler scheduler, Messages messages, Player player, int maxItems,
+                           List<ItemStack> attached, Consumer<ItemStack[]> onConfirmCallback,
+                           Consumer<CloseReason> onReturned, BiConsumer<Player, ItemStack[]> giveBack) {
+        this(ui, scheduler, messages, player, maxItems, attached, onConfirmCallback, null, onReturned, giveBack);
+    }
+
+    private AttachmentSelectorPage(UiService ui, Scheduler scheduler, Messages messages, Player player, int maxItems,
+                                   List<ItemStack> attached, Consumer<ItemStack[]> onConfirmCallback,
+                                   Runnable onCancelCallback, Consumer<CloseReason> onReturned,
+                                   BiConsumer<Player, ItemStack[]> giveBack) {
         super(ui, scheduler, player, "attachment-selector",
               Text.of(messages.key("mail.gui.selector.title"), Arg.number("max", selectionLimit(maxItems))), 6);
         this.maxItems = selectionLimit(maxItems);
         this.messages = messages;
         this.onConfirmCallback = onConfirmCallback;
         this.onCancelCallback = onCancelCallback;
+        this.onReturned = onReturned;
         this.giveBack = giveBack;
-        List<ItemStack> baseline = new ArrayList<>(Collections.nCopies(CONTENT_SIZE, ItemStack.empty()));
+        List<ItemStack> initial = new ArrayList<>(Collections.nCopies(CONTENT_SIZE, ItemStack.empty()));
+        for (int slot = 0; slot < attached.size(); slot++) {
+            initial.set(slot, attached.get(slot));
+        }
         this.container = ui.container(ContainerSpec.storage(CONTENT_SIZE)
-                .baseline(baseline)
+                // Not a baseline: a container that differs in nothing from its baseline ends without calling the store.
+                .initial(player.getUniqueId(), initial)
                 .policy(this::limitPlacements)
                 .onChange(change -> markNeedsBuild())
                 .disposition(Disposition.COMMIT)
@@ -311,10 +336,10 @@ public class AttachmentSelectorPage extends DeclarativeGui {
             if (pending.current == this) pending.current = null;
             if (pending.pages.isEmpty()) OPEN_PAGES.remove(id);
         }
-        finish(false);
+        finish(false, result instanceof UiResult.Closed<?> closed ? closed.reason() : null);
     }
 
-    private void finish(boolean quitting) {
+    private void finish(boolean quitting, CloseReason reason) {
         if (confirmed) return;
 
         List<ItemStack> leftover = nonEmpty(escrow != null ? escrow : container.contents());
@@ -323,6 +348,9 @@ public class AttachmentSelectorPage extends DeclarativeGui {
         }
         if (!quitting && cancelled && onCancelCallback != null) {
             onCancelCallback.run();
+        }
+        if (!quitting && onReturned != null) {
+            onReturned.accept(cancelled ? CloseReason.PLAYER : reason);
         }
     }
 

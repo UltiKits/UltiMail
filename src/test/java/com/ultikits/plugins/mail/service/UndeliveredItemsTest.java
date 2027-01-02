@@ -165,7 +165,7 @@ class UndeliveredItemsTest {
         mailCommand.claim(player, 1);
         time.advanceTicks(2);
 
-        assertThat(messages()).anyMatch(line -> line.contains("Inventory full! Need 1 empty slots"));
+        assertThat(messages()).anyMatch(line -> line.contains("Inventory full! Need 1 empty slot"));
         assertThat(held() + dropped()).isZero();
         assertThat(mailed()).isEqualTo(5);
         assertThat(inbox()).hasSize(1);
