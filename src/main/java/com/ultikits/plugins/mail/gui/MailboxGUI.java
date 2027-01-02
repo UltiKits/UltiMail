@@ -11,7 +11,9 @@ import com.ultikits.ultitools.ui.Choice;
 import com.ultikits.ultitools.ui.ChoiceOption;
 import com.ultikits.ultitools.ui.Layout;
 import com.ultikits.ultitools.ui.UiIcon;
+import com.ultikits.ultitools.ui.Tone;
 import com.ultikits.ultitools.ui.UiPage;
+import com.ultikits.ultitools.ui.UiResult;
 import com.ultikits.ultitools.ui.UiService;
 import com.ultikits.ultitools.ui.UiSession;
 import com.ultikits.ultitools.ui.layout.Node;
@@ -46,6 +48,7 @@ import java.util.function.IntFunction;
 public class MailboxGUI {
     private static final Harbor<Action> ART = new Harbor<>();
     static final int SLOTS_PER_PAGE = 8;
+    private static final int SLOTS_ABOVE_WRITE = 7;
     private sealed interface Action {}
     private record More(Text message, int offset, int color) implements Action {}
     private record Browse(int page) implements Action {}
@@ -53,7 +56,14 @@ public class MailboxGUI {
     private record Read(String id) implements Letter {}
     private record Turn(String id, int page) implements Letter {}
     private record Claim(String id) implements Letter {}
-    private record Screen(int listPage, Layout<Action> layout) {}
+    private record Reply(String id) implements Letter {}
+    private record Delete(String id) implements Letter {}
+    private record Erase(String id) implements Letter {}
+    private record Write() implements Action {}
+    /** One page, or with a draft the end of this flow and the start of the page that writes it. */
+    private record Screen(int listPage, Layout<Action> layout, ComposePage.Draft draft) {
+        Screen(int listPage, Layout<Action> layout) { this(listPage, layout, null); }
+    }
 
     private final UiService ui;
     private final Scheduler scheduler;
@@ -87,10 +97,15 @@ public class MailboxGUI {
     }
 
     public void open() {
+        open(null);
+    }
+
+    /** @param result what the sender was told in chat already, shown above the list */
+    void open(Text result) {
         var world = player.getWorld();
         visible().thenAcceptAsync(mails -> {
             if (!allowed(world)) return;
-            new Session(world).start(list(mails, 1, null));
+            new Session(world).start(show(mails, 1, result));
         }, scheduler.entity(player)).exceptionally(error -> {
             if (!(error.getCause() instanceof java.util.concurrent.RejectedExecutionException)) {
                 org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING, "UltiMail dialog", error);
@@ -109,6 +124,7 @@ public class MailboxGUI {
     private final class Session {
         private final World world;
         private UiSession<Ack> session;
+        private ComposePage.Draft draft;
 
         Session(World world) { this.world = world; }
 
@@ -116,18 +132,34 @@ public class MailboxGUI {
             session = UiPage.of(first).<Action>view(Screen::layout).onAsync((state, action) ->
                     visible().thenApplyAsync(mails -> {
                         if (!session.isOpen() || !allowed(world)) return UiPage.end();
-                        return UiPage.next(select(state.listPage(), action, mails));
+                        Screen next = select(state.listPage(), action, mails);
+                        if (next.draft() == null) return UiPage.next(next);
+                        draft = next.draft();
+                        return UiPage.end();
                     }, scheduler.entity(player))).show(ui, player);
+            session.result().thenAccept(result -> {
+                if (draft == null || !(result instanceof UiResult.Completed<Ack>)) return;
+                new ComposePage(ui, scheduler, messages, player, mailService, true).open(draft);
+            });
         }
     }
 
     private Screen select(int page, Action action, List<MailData> mails) {
         if (action instanceof More more) return remainder(page, more);
         if (action instanceof Browse(int target)) return list(mails, target, null);
+        if (action instanceof Write) return new Screen(page, null, ComposePage.Draft.BLANK);
         String id = ((Letter) action).id();
         for (MailData mail : mails) {
             if (id == null || !id.equals(mail.getId())) continue;
-            if (!sent && action instanceof Claim) return claim(mail, mails, page);
+            if (!sent) {
+                switch (action) {
+                    case Claim _ -> { return claim(mail, mails, page); }
+                    case Reply _ -> { return new Screen(page, null, reply(mail)); }
+                    case Delete _ -> { return deletePrompt(mail, page); }
+                    case Erase _ -> { return erase(mail, mails, page); }
+                    default -> { }
+                }
+            }
             Text feedback = action instanceof Read ? handleMailClick(mail) : null;
             return detail(mail, page, action instanceof Turn turn ? turn.page() : 1, feedback, false);
         }
@@ -141,13 +173,26 @@ public class MailboxGUI {
 
     private Screen list(List<MailData> mails, int requested, Text feedback) {
         if (feedback != null) messages.send(player, feedback);
+        return show(mails, requested, feedback);
+    }
+
+    private boolean canWrite() {
+        return !sent && player.hasPermission("ultimail.send");
+    }
+
+    private Screen show(List<MailData> mails, int requested, Text feedback) {
         Arg name = Arg.string("player", player.getName());
         Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
                 : Text.of(messages.key("mail.gui.inbox.title"), name);
         var layout = Layout.<Action>builder(panel(title)).theme(Theme.DARK).appearance(Layout.Appearance.PANEL);
         stationery(layout);
         boolean single = sent && mails.size() == 1;
-        int height = single || mails.isEmpty() ? 90 : Math.min(162, 24 + 18 * Math.min(mails.size(), SLOTS_PER_PAGE));
+        boolean write = canWrite();
+        int perPage = write ? SLOTS_ABOVE_WRITE : SLOTS_PER_PAGE;
+        int pitch = write ? 17 : 18;
+        int rows = Math.min(mails.size(), perPage);
+        int height = single || mails.isEmpty() ? 90 : Math.min(162, 24 + pitch * rows);
+        if (write) height = mails.isEmpty() ? 108 : 43 + pitch * rows;
         var inbox = Canvas.<Action>builder(288, height);
         if (feedback == null || mails.isEmpty()) {
             Arg count = Arg.number("count", mails.size());
@@ -164,6 +209,8 @@ public class MailboxGUI {
                 inbox.at(161, 9, Node.hover(unread, unread, ART.label(unread, 41, SMALL, ACCENT, false, CENTER)));
             }
         }
+        Text compose = Text.of(messages.key("mail.compose.title"));
+        if (write) inbox.at(0, height - 18, ART.button(288, panel(compose), new Write(), "write", false));
         if (mails.isEmpty()) {
             Text empty = Text.of(messages.key("mail.gui.empty"));
             inbox.at(136, 29, Node.icon(UiIcon.item(Material.PAPER), 16));
@@ -171,14 +218,16 @@ public class MailboxGUI {
             if (feedback != null) inbox.at(1, 66, result(panel(feedback), 285, 2, GOLD));
             return new Screen(1, layout.root(inbox.build()).build());
         }
-        int total = Math.ceilDiv(mails.size(), SLOTS_PER_PAGE);
+        int total = Math.ceilDiv(mails.size(), perPage);
         int page = Math.clamp(requested, 1, total);
-        int start = (page - 1) * SLOTS_PER_PAGE;
+        int start = (page - 1) * perPage;
         var plain = Choice.<Action>builder(title).theme(Theme.DARK);
         Text count = Text.of(mails.size() == 1 ? messages.key("mail.gui.total_one") : messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
+        // First, so that it shows without scrolling on a small screen.
+        if (write) plain.option(new Write(), compose);
         int index = 0;
-        var visible = mails.subList(start, Math.min(start + SLOTS_PER_PAGE, mails.size()));
+        var visible = mails.subList(start, Math.min(start + perPage, mails.size()));
         int personX = visible.stream().anyMatch(mail -> person(mail).length() > 7) ? 119 : 167;
         for (MailData mail : visible) {
             boolean pending = mail.hasItems() && !mail.isClaimed();
@@ -215,7 +264,7 @@ public class MailboxGUI {
                     ? msg(messages.key("mail.panel.sent.unread")) : msg(messages.key("mail.panel.new"));
             row.at(255, 4, ART.label(readState, 29, SMALL,
                     seen ? LOW : ACCENT, false, END));
-            inbox.at(0, 23 + 18 * index++, Node.target(subjectLine, read, row.build()).key("read-" + mail.getId()).hint(tip));
+            inbox.at(0, 23 + pitch * index++, Node.target(subjectLine, read, row.build()).key("read-" + mail.getId()).hint(tip));
         }
         navigation(plain, page, total, Browse::new);
         pages(inbox, 9, page, total, Browse::new);
@@ -271,8 +320,11 @@ public class MailboxGUI {
     }
 
     private Text clean(Text value, String prefix) {
-        String plain = PlainTextComponentSerializer.plainText().serialize(messages.render(value, player));
-        return Text.plain(plain.replaceAll("(?i)" + prefix + "(?:#[0-9a-f]{6}|[0-9a-fk-orx])", "").replaceAll("\\R", " "));
+        return Text.plain(plain(value).replaceAll("(?i)" + prefix + "(?:#[0-9a-f]{6}|[0-9a-fk-orx])", "").replaceAll("\\R", " "));
+    }
+
+    private String plain(Text value) {
+        return PlainTextComponentSerializer.plainText().serialize(messages.render(value, player));
     }
 
     private Text literal(String value) {
@@ -376,8 +428,11 @@ public class MailboxGUI {
             Text claim = Text.of(messages.key("mail.gui.claim"));
             plain.option(new Claim(id), claim);
         }
+        if (canReply(mail)) plain.option(new Reply(id), Text.of(messages.key("mail.gui.reply")));
         plain.option(new Browse(listPage), back);
         navigation(plain, page, total, n -> new Turn(id, n));
+        if (!sent) plain.option(ChoiceOption.<Action>builder(new Delete(id), Text.of(messages.key("mail.gui.delete")))
+                .tone(Tone.DANGER).build());
         var copy = paragraphs.stream().map(value -> playerText(Text.of(messages.key("mail.detail.content"),
                 Arg.string("content", value)))).toList();
         UiComponent<Action> letter = scope -> {
@@ -455,14 +510,107 @@ public class MailboxGUI {
             c.at(4, 117, ART.label(sent ? sentItems(mail) : msg(items == 1 ? messages.key("mail.panel.items_one") : messages.key("mail.panel.items"), Arg.number("count", items)), 180, SMALL, MUTED, false, START));
         }
         int y = multiline ? 148 : gifts ? 135 : 144;
-        c.at(0, y - 5, ART.button(105, panel(back), new Browse(listPage), "back-" + id, false));
-        if (hasAttachments && !sent) {
-            boolean claimed = mail.isClaimed();
-            c.at(110, y - 5, ART.button(178, claimed ? msg(messages.key("mail.panel.claimed")) : msg(messages.key("mail.gui.claim")),
-                    claimed ? null : new Claim(id), "claim-" + id, !claimed));
-        }
+        if (sent) c.at(0, y - 5, ART.button(105, panel(back), new Browse(listPage), "back-" + id, false));
+        // Page arrows share the row with the buttons of a letter without attachments.
+        else letterButtons(scope, c, y - 5, hasAttachments || total == 1 ? 288 : 198, mail, listPage, panel(back));
         pages(c, hasAttachments ? 117 : y, page, total, n -> new Turn(id, n));
         return c.build();
+    }
+
+    private void letterButtons(BuildScope scope, Canvas.Builder<Action> c, int y, int room, MailData mail,
+                               int listPage, Text back) {
+        String id = mail.getId();
+        boolean claimable = mail.hasItems() && !mail.isClaimed();
+        Text delete = msg(messages.key("mail.gui.delete"));
+        Text reply = canReply(mail) ? msg(messages.key("mail.gui.reply")) : null;
+        Text claim = !mail.hasItems() ? null : claimable ? msg(messages.key("mail.gui.claim"))
+                : msg(messages.key("mail.panel.claimed"));
+        // Every button fits its text and the last one takes the rest. Overlong texts share the row evenly.
+        var texts = new ArrayList<Text>(List.of(back, delete));
+        if (reply != null) texts.add(reply);
+        if (claim != null) texts.add(claim);
+        int count = texts.size();
+        int free = room - 4 * (count - 1);
+        var widths = new int[count];
+        int used = 0;
+        for (int i = 0; i < count; i++) {
+            widths[i] = Math.max(44, Math.min(room, scope.width(texts.get(i), BODY, i == count - 1)) + 8);
+            used += widths[i];
+        }
+        if (used > free) java.util.Arrays.fill(widths, free / count);
+        else if (count > 2) widths[count - 1] += free - used;
+        int x = 0;
+        for (int i = 0; i < count; i++) {
+            Text text = texts.get(i);
+            c.at(x, y, i == 0 ? ART.button(widths[i], text, new Browse(listPage), "back-" + id, false)
+                    : i == 1 ? ART.danger(widths[i], text, new Delete(id), "delete-" + id, false)
+                    : text == reply ? ART.button(widths[i], text, new Reply(id), "reply-" + id, claim == null)
+                    : ART.button(widths[i], text, claimable ? new Claim(id) : null, "claim-" + id, claimable));
+            x += widths[i] + 4;
+        }
+    }
+
+    /** Only mail from a player can be answered. */
+    private boolean canReply(MailData mail) {
+        if (!canWrite() || mail.getSenderUuid() == null || mail.getSenderName() == null) return false;
+        try {
+            java.util.UUID.fromString(mail.getSenderUuid());
+            return true;
+        } catch (IllegalArgumentException system) {
+            return false;
+        }
+    }
+
+    private ComposePage.Draft reply(MailData mail) {
+        String subject = Objects.toString(mail.getSubject(), "");
+        String prefix = plain(Text.of(messages.key("mail.compose.reply_subject"), Arg.string("subject", "")));
+        if (!subject.startsWith(prefix)) {
+            subject = plain(Text.of(messages.key("mail.compose.reply_subject"), Arg.string("subject", subject)));
+        }
+        int limit = mailService.getConfig().getMaxSubjectLength();
+        if (subject.length() > limit) {
+            subject = subject.substring(0, Character.isHighSurrogate(subject.charAt(limit - 1)) ? limit - 1 : limit);
+        }
+        return new ComposePage.Draft(mail.getSenderName(), subject, "");
+    }
+
+    private Screen deletePrompt(MailData mail, int listPage) {
+        String id = mail.getId();
+        boolean blocked = mail.hasItems() && !mail.isClaimed();
+        Text title = Text.of(messages.key("mail.delete.title"));
+        Text consequence = Text.of(blocked ? messages.key("mail.delete.claim_first") : messages.key("mail.delete.final"));
+        Text from = Text.of(messages.key("mail.lore.from"), Arg.string("sender", person(mail)));
+        Text cancel = Text.of(messages.key("mail.delete.cancel"));
+        Text delete = Text.of(messages.key("mail.gui.delete"));
+        var plain = Choice.<Action>builder(title).theme(Theme.DARK).addBody(literal(mail.getSubject())).addBody(from)
+                .addBody(time(mail)).addBody(consequence).cancel(Text.of(messages.key("mail.gui.leave")))
+                .option(new Turn(id, 1), cancel);
+        if (!blocked) {
+            plain.option(ChoiceOption.<Action>builder(new Erase(id), delete).tone(Tone.DANGER).build());
+        }
+        var c = Canvas.<Action>builder(288, 108);
+        ART.header(c, panel(title), null, false, false);
+        c.at(207, 9, ART.label(Text.plain(formatTime(mail.getSentTime())), 78, SMALL, MUTED, false, END));
+        c.at(0, 30, ART.tile(288, 32, CARD, 2));
+        c.at(8, 38, Node.icon(UiIcon.item(mail.hasItems() ? Material.BUNDLE : Material.PAPER), 16));
+        Text subject = playerText(literal(mail.getSubject()));
+        c.at(32, 35, Node.hover(subject, literal(mail.getSubject()), ART.label(subject, 250, TITLE, WHITE, true, START)));
+        c.at(32, 49, ART.label(playerText(from), 250, BODY, MUTED, false, START));
+        c.at(6, 67, result(panel(consequence), 276, 2, blocked ? DANGER : MUTED));
+        c.at(0, 90, ART.button(141, panel(cancel), new Turn(id, 1), "cancel-" + id, false));
+        c.at(147, 90, ART.danger(141, panel(delete), blocked ? null : new Erase(id), "erase-" + id, true));
+        return new Screen(listPage, stationery(Layout.<Action>builder(panel(title)).theme(Theme.DARK)
+                .appearance(Layout.Appearance.PANEL)).root(c.build()).fallback(plain.build()).build());
+    }
+
+    private Screen erase(MailData mail, List<MailData> mails, int page) {
+        // The same rule as /mail delete, checked again at the click.
+        if (mail.hasItems() && !mail.isClaimed()) return deletePrompt(mail, page);
+        if (!mailService.recordDeletion(mail, player.getUniqueId())) {
+            return list(mails, page, Text.of(messages.key("mail.delete.not_recorded")));
+        }
+        return list(mails.stream().filter(other -> other != mail).toList(), page,
+                Text.of(messages.key("mail.delete.success")));
     }
 
     // Each visible line is measured at the same font size as the label. Extra-long

@@ -396,6 +396,30 @@ class ComposePageTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void replyGoesBackToTheInbox(boolean pack) {
+        dialogs.panelPack(sender, pack);
+        assertThat(service.sendMail(friend, sender.getUniqueId(), sender.getName(), "Hi", "How are you?", null)).isTrue();
+        String id = service.getInbox(sender.getUniqueId()).getFirst().getId();
+        run("mail read");
+        await(() -> everything().contains("Hi"));
+        if (pack) dialogs.clickKey(sender, "read-" + id);
+        else dialogs.clickName(sender, dialogs.current(sender).orElseThrow().buttons().stream()
+                .filter(name -> name.contains("Hi")).findFirst().orElseThrow());
+        await(() -> everything().contains("How are you?"));
+        if (pack) dialogs.clickKey(sender, "reply-" + id);
+        else dialogs.clickName(sender, "Reply");
+        await(() -> everything().contains("Write mail") && everything().contains("Add attachments"));
+        if (!pack) assertThat(dialogs.current(sender).orElseThrow().values()).isEqualTo(typed(friend.getName(), "Re: Hi", ""));
+        told();
+        submit(friend.getName(), "Re: Hi", "Fine");
+        await(() -> everything().contains("Mail sent to " + friend.getName()));
+        assertThat(service.getInbox(friend.getUniqueId())).singleElement()
+                .satisfies(mail -> assertThat(mail.getContent()).isEqualTo("Fine"));
+        assertThat(told()).containsExactly("Mail sent to " + friend.getName() + "!");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"en", "zh", "long"})
     void drawsEveryStateWithinTheLimits(String code) {
         String language = code.equals("zh") ? "zh" : "en";
@@ -415,6 +439,9 @@ class ComposePageTest {
             var scope = TestLayout.scope(probe.layout, locale, text -> texts.render(text, locale));
             var drawing = TestLayout.record(probe.layout, scope);
             var form = (FormPage<?>) probe.layout.root();
+            int bytes = MailboxPageTest.jsonBytes(probe.layout.root(), scope);
+            System.out.println(code + " write mail layout JSON bytes " + bytes);
+            assertThat(bytes).isGreaterThan(2000).isLessThan(120 * 1024);
             assertThat(form.form().inputs()).hasSize(3);
             if (!code.equals("long")) {
                 assertThat(drawing.lines()).contains(language.equals("en") ? "Write mail" : "写信",

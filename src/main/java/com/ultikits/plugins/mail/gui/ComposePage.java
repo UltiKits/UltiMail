@@ -76,6 +76,7 @@ public final class ComposePage {
     private final Messages messages;
     private final Player player;
     private final MailService mailService;
+    private final boolean fromInbox;
 
     private ItemStack[] held = NOTHING;
     private boolean over;
@@ -83,11 +84,17 @@ public final class ComposePage {
     private Runnable next;
 
     public ComposePage(UiService ui, Scheduler scheduler, Messages messages, Player player, MailService mailService) {
+        this(ui, scheduler, messages, player, mailService, false);
+    }
+
+    ComposePage(UiService ui, Scheduler scheduler, Messages messages, Player player, MailService mailService,
+                boolean fromInbox) {
         this.ui = ui;
         this.scheduler = scheduler;
         this.messages = messages;
         this.player = player;
         this.mailService = mailService;
+        this.fromInbox = fromInbox;
     }
 
     /** Ends the sender's open page, if any, and gives its items back. */
@@ -198,6 +205,7 @@ public final class ComposePage {
         release();
         Text done = Text.of(messages.key("mail.sent.confirmation"), Arg.string("receiver", name));
         messages.send(player, done);
+        if (fromInbox) next = () -> new MailboxGUI(ui, scheduler, messages, player, mailService).open(done);
         return UiPage.end();
     }
 

@@ -161,11 +161,12 @@ class MailboxPageTest {
                 .singleElement().satisfies(target -> assertThat(target.hint()).contains(player.getName(), first.getSubject()));
         probe.select(0);
         checkSize(probe.layout, scope, code + " long");
-        assertThat(probe.choice.options()).hasSize(2);
-        probe.select(1);
+        // Back, next, delete; then also previous.
         assertThat(probe.choice.options()).hasSize(3);
+        probe.select(1);
+        assertThat(probe.choice.options()).hasSize(4);
         probe.select(0);
-        assertThat(probe.choice.options()).hasSize(9);
+        assertThat(probe.options()).hasSize(8);
     }
 
     @ParameterizedTest
@@ -375,7 +376,7 @@ class MailboxPageTest {
             var mail = new MailData();
             mail.setId("m" + i);
             mail.setSubject("Welcome");
-            String name = i == 7 ? "LongPlayerName16" : "Player" + i;
+            String name = i == 6 ? "LongPlayerName16" : "Player" + i;
             if (sent) mail.setReceiverName(name);
             else mail.setSenderName(name);
             mails.add(mail);
@@ -390,11 +391,11 @@ class MailboxPageTest {
         }
         var locale = Locale.forLanguageTag(code);
         var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
-        assertNameColumn(probe.layout, scope, 119, 8);
+        assertNameColumn(probe.layout, scope, 119, sent ? 8 : 7);
         assertThat(TestLayout.record(probe.layout, scope).targets())
-                .anyMatch(t -> "read-m7".equals(t.key()) && t.hint().contains("LongPlayerName16"));
-        probe.select(8); // Next page, only seven-character names
-        assertNameColumn(probe.layout, scope, 167, 2);
+                .anyMatch(t -> "read-m6".equals(t.key()) && t.hint().contains("LongPlayerName16"));
+        probe.select(sent ? 8 : 7);
+        assertNameColumn(probe.layout, scope, 167, sent ? 2 : 3);
     }
 
     private static void assertNameColumn(Layout<?> layout, BuildScope scope, int x, int rows) {
@@ -448,6 +449,148 @@ class MailboxPageTest {
             else assertThat(lines).contains("金苹果", "附魔金苹果", "×64");
             checkSize(probe.layout, scope, code + " attachment names");
         }
+    }
+
+    private static MailData letterFrom(String senderUuid) {
+        var mail = new MailData();
+        mail.setId("a");
+        mail.setSenderUuid(senderUuid);
+        mail.setSenderName("W".repeat(16));
+        mail.setSubject("W".repeat(20));
+        mail.setContent("Hello");
+        return mail;
+    }
+
+    private static java.util.List<String> keys(DialogProbe probe, BuildScope scope) {
+        return TestLayout.record(probe.layout, scope).targets().stream().filter(TestLayout.Target::clickable)
+                .map(TestLayout.Target::key).toList();
+    }
+
+    private static java.util.List<String> labels(DialogProbe probe, TestMessages messages) {
+        return probe.choice.options().stream().map(option -> TestMessages.plainOf(option.label(), messages)).toList();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en,false", "zh,false", "en,true", "zh,true"})
+    void deletesOnlyAfterTheQuestion(String code, boolean plain, ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class, RETURNS_DEEP_STUBS);
+        when(service.getConfig().getMaxSubjectLength()).thenReturn(50);
+        var mail = letterFrom(java.util.UUID.randomUUID().toString());
+        mail.setItems("payload");
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{item(Material.DIAMOND, 1)});
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var locale = Locale.forLanguageTag(code);
+        var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+        boolean en = code.equals("en");
+        probe.select(0);
+        assertThat(keys(probe, scope)).contains("back-a", "delete-a", "reply-a", "claim-a");
+        checkSize(probe.layout, scope, code + " letter with four buttons");
+        var shown = new ArrayList<String>();
+        collectFittingLabels(canvas(probe.layout, scope), scope, shown);
+        assertThat(shown).contains(en ? "Delete" : "删除", en ? "Reply" : "回复",
+                en ? "Back to list" : "返回列表", en ? "Claim attachments" : "领取附件");
+        assertThat(labels(probe, messages)).containsExactly(en ? "Claim attachments" : "领取附件", en ? "Reply" : "回复",
+                en ? "Back to list" : "返回列表", en ? "Delete" : "删除");
+
+        // Unclaimed items: the question says to claim first and offers no deletion.
+        press(probe, scope, plain, "delete-a", 3);
+        checkSize(probe.layout, scope, code + " delete refused");
+        assertThat(canvas(probe.layout, scope).height()).isEqualTo(108);
+        assertThat(keys(probe, scope)).containsExactly("cancel-a");
+        assertThat(probe.choice.options()).hasSize(1);
+        String first = scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.claim_first")));
+        assertThat(String.join("", TestLayout.record(probe.layout, scope).lines())).contains(first);
+        assertThat(TestMessages.plainOf(probe.choice.body().getLast(), messages)).isEqualTo(first);
+        press(probe, scope, plain, "cancel-a", 0);
+        assertThat(keys(probe, scope)).contains("claim-a");
+
+        mail.setClaimed(true);
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("delete-a"));
+        checkSize(probe.layout, scope, code + " delete question");
+        assertThat(keys(probe, scope)).containsExactly("cancel-a", "erase-a");
+        assertThat(String.join("", TestLayout.record(probe.layout, scope).lines()))
+                .contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.final"))));
+        verify(service, never()).recordDeletion(any(), any());
+
+        // Claimed state is read again at the click.
+        mail.setClaimed(false);
+        press(probe, scope, plain, "erase-a", 1);
+        verify(service, never()).recordDeletion(any(), any());
+        assertThat(keys(probe, scope)).containsExactly("cancel-a");
+
+        mail.setClaimed(true);
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("cancel-a"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("delete-a"));
+        press(probe, scope, plain, "erase-a", 1);
+        verify(service).recordDeletion(mail, player.getUniqueId());
+        assertThat(keys(probe, scope)).contains("read-a");
+        assertThat(String.join("", TestLayout.record(probe.layout, scope).lines()))
+                .contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.not_recorded"))));
+
+        when(service.recordDeletion(mail, player.getUniqueId())).thenReturn(true);
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("read-a"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("delete-a"));
+        press(probe, scope, plain, "erase-a", 1);
+        assertThat(keys(probe, scope)).containsExactly("write");
+        assertThat(String.join("", TestLayout.record(probe.layout, scope).lines()))
+                .contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.success"))));
+        checkSize(probe.layout, scope, code + " empty inbox");
+        verify(service, times(2)).recordDeletion(mail, player.getUniqueId());
+    }
+
+    private static void press(DialogProbe probe, BuildScope scope, boolean plain, String key, int option) {
+        probe.selectAction(plain ? probe.choice.options().get(option).value()
+                : TestLayout.record(probe.layout, scope).clickKey(key));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"player,true,true", "system,true,false", "player,false,false"})
+    void onlyAnswersPlayersAndOnlyWithThePermission(String sender, boolean mayWrite, boolean reply, ServerMock server) {
+        var player = server.addPlayer("reader");
+        var api = server.getPluginManager().getPlugin("UltiTools");
+        player.addAttachment(api, "ultimail.use", true);
+        player.addAttachment(api, "ultimail.send", mayWrite);
+        var messages = TestMessages.forCode("en");
+        var service = mock(MailService.class);
+        when(service.getInbox(any())).thenReturn(java.util.List.of(letterFrom(sender.equals("player")
+                ? java.util.UUID.randomUUID().toString() : "SYSTEM")));
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, t -> messages.render(t, Locale.ENGLISH));
+        assertThat(keys(probe, scope).contains("write")).isEqualTo(mayWrite);
+        assertThat(labels(probe, messages).contains("Write mail")).isEqualTo(mayWrite);
+        probe.select(0);
+        assertThat(keys(probe, scope).contains("reply-a")).isEqualTo(reply);
+        assertThat(labels(probe, messages).contains("Reply")).isEqualTo(reply);
+        assertThat(keys(probe, scope)).contains("back-a", "delete-a");
+    }
+
+    @Test
+    void longOverridesKeepReplyAndDelete(ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode("en");
+        messages.overridePanelLabels("&n" + "Long label ".repeat(32));
+        var service = mock(MailService.class);
+        var mail = letterFrom(java.util.UUID.randomUUID().toString());
+        mail.setContent("word ".repeat(400));
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, t -> messages.render(t, Locale.ENGLISH));
+        checkSize(probe.layout, scope, "long overrides inbox");
+        probe.select(0);
+        // Without attachments the page arrows share the row with the buttons.
+        assertThat(keys(probe, scope)).contains("back-a", "delete-a", "reply-a", "next");
+        checkSize(probe.layout, scope, "long overrides letter");
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("delete-a"));
+        assertThat(keys(probe, scope)).contains("cancel-a", "erase-a");
+        checkSize(probe.layout, scope, "long overrides delete question");
     }
 
     /** Labels that are drawn whole. A wider one would end in an ellipsis. */
@@ -589,12 +732,17 @@ class MailboxPageTest {
         var root = canvas(layout, scope);
         assertThat(root.width()).isEqualTo(288);
         assertThat(root.height()).isLessThanOrEqualTo(162);
-        int size = new com.google.gson.GsonBuilder()
-                .registerTypeAdapter(Node.class, (com.google.gson.JsonSerializer<Node<?>>)
-                        (node, type, context) -> context.serialize(node, node.getClass()))
-                .create().toJson(root).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int size = jsonBytes(root, scope);
         System.out.println(page + " layout JSON bytes " + size);
         assertThat(size).isGreaterThan(2000).isLessThan(120 * 1024);
+    }
+
+    static int jsonBytes(Node<?> root, BuildScope scope) {
+        return new com.google.gson.GsonBuilder()
+                .registerTypeAdapter(Node.class, (com.google.gson.JsonSerializer<Node<?>>)
+                        (node, type, context) -> node instanceof UiComponent<?> component
+                                ? context.serialize(component.build(scope), Node.class) : context.serialize(node, node.getClass()))
+                .create().toJson(root, Node.class).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
     private static void assertInboxIcon(Layout<?> layout, Material expected) {
