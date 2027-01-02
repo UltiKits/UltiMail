@@ -82,6 +82,18 @@ This lets each help page show its own route if another plugin owns the other com
 /upm install UltiMail
 ```
 
+### Upgrading from 5.1.x / 从 5.1.x 升级
+
+- Update UltiTools-API to 7.17.0 or later first, then stop the server, replace the UltiMail JAR and start it. Settings and stored mail need no migration.
+- `/sendmail <player> <subject>` now opens a window. Scripts, macros and bots that answer the chat prompt need `/sendmail --chat <player> <subject> [attach]`, which asks for the message in chat as before.
+- Bare `/sendmail` opens an empty page. `/sendmail help` shows the help.
+- Broadcast mail takes its subject from `mail.sendall.subject`. If you changed `mail.sendall.sent` to set the subject, set the new key.
+
+- 先把 UltiTools-API 更新到 7.17.0 或更高版本，再停服替换 UltiMail JAR 并启动。配置和已存邮件无需迁移。
+- `/sendmail <玩家> <标题>` 现在会打开窗口。靠聊天输入正文的脚本、宏和机器人要改用 `/sendmail --chat <玩家> <标题> [attach]`，之后的聊天输入和以前一样。
+- 单独输入 `/sendmail` 会打开空白的写信页，查看帮助用 `/sendmail help`。
+- 群发邮件的标题改由 `mail.sendall.subject` 决定。如果用 `mail.sendall.sent` 改过标题，请改设新键。
+
 ## ⚙️ 配置文件
 
 ### 主配置 (`config/mail.yml`)
@@ -243,16 +255,23 @@ subject that should itself end with that word cannot be sent as written; reword 
 
 ### 收件箱和发件箱
 
-- 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封。面板中同一页的玩家名字左对齐，有长名字时整列加宽。悬停可看完整名字、时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，列表按钮使用白字，用 ✉ 标记待领附件。
+- 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封，有「写信」按钮时 7 封。面板中同一页的玩家名字左对齐，有长名字时整列加宽。悬停可看完整名字、时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，列表按钮使用白字，用 ✉ 标记待领附件。
 - 选中邮件可在对话框中分页查看全文和附件明细，点「返回列表」回到原页。发件箱只供查看。
 - 打开收件箱中的邮件会标为已读并触发待执行的命令。需要物品时另点「领取附件」，请预留背包空位。
-- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
+- 有 `ultimail.send` 权限时，收件箱有「写信」，玩家来信有「回复」。「删除」会先确认；附件没领取的信要先领取才能删除。
 
-### 附件选择 GUI（管理员）
+### 写信页
 
-- 管理员发送邮件时可打开多物品选择界面
+- 第一页填收件人和标题，也可以点「添加附件」放入物品；点「下一步」写正文。「改标题和附件」回到第一页，已写的内容都会保留。
+- 没有 `ultimail.admin.multiattach` 时可附 1 组物品，有则最多 `max-items` 组。
+- 发送被拒时页面会说明原因，文字和附件都还在。关闭页面、断线或死亡会退回附件，但不保留文字。
+- 客户端无法显示对话框时，写信用 `/sendmail --chat`；收信先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
+
+### 附件选择 GUI
+
+- 从写信页点「添加附件」打开，确定或取消后都回到写信页。有 `ultimail.admin.multiattach` 时，`/sendmail <玩家> <标题> attach` 会先打开它。
 - 上方 45 格都能放物品。底栏中央的纸张显示已选组数和实际可放上限（最多 45 组），每个非空格算一组。
-- 用普通左键或右键点击左侧屏障取消并退回物品，点击右侧绿宝石确定选择。Shift 点击、数字键等操作不会触发这两个按钮。单人邮件接着输入正文，群发则继续处理已输入的内容。
+- 用普通左键或右键点击左侧屏障取消并退回物品，点击右侧绿宝石确定选择。Shift 点击、数字键等操作不会触发这两个按钮。用 `--chat` 写信时接着输入正文，群发则继续处理已输入的内容。
 - 如果新窗口替换了旧窗口，紧接着断线，两个窗口里尚未确认的物品都会退回一次。
 
 ## 🔌 API 使用
