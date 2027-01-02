@@ -1,6 +1,7 @@
 package com.ultikits.plugins.mail.gui;
 
 import com.ultikits.plugins.mail.service.MailService;
+import com.ultikits.plugins.mail.util.ItemReturns;
 import com.ultikits.ultitools.exceptions.DataAccessException;
 import com.ultikits.ultitools.scheduling.Scheduler;
 import com.ultikits.ultitools.text.Arg;
@@ -177,6 +178,8 @@ public final class ComposePage {
         OPEN.remove(player.getUniqueId(), this);
         ItemStack[] items = held;
         held = NOTHING;
+        // Into the hand they came from, where /sendmail --chat ... attach takes them.
+        items = ItemReturns.toMainHand(player, items);
         if (items.length > 0) mailService.giveBack(player, items);
         if (tell) messages.send(player, messages.key("mail.send.cancelled"));
     }
