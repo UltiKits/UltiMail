@@ -13,6 +13,7 @@ Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop th
 - `/mail inbox` puts a space after the attachment marker.
 - `/mail delall` and `/mail delread` say how many mails were kept because their attachments are unclaimed.
 - Broadcast mail has its own subject, `Server announcement` (`mail.sendall.subject`), instead of the sender's confirmation text. If you changed `mail.sendall.sent` to set the subject, set the new key.
+- The unread mail reminder now waits for the player's first step to another block as well as for `notify-delay`. Login plugins hold a player in place until they log in, so the reminder no longer appears before the login.
 
 ### 中文
 
@@ -22,6 +23,7 @@ Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop th
 - `/mail inbox` 的附件标记后补上空格。
 - `/mail delall` 和 `/mail delread` 会说明有多少封邮件因附件未领取而保留。
 - 群发邮件有了自己的标题「全服公告」（`mail.sendall.subject`），不再使用发件人看到的确认提示。如果用 `mail.sendall.sent` 改过标题，请改设新键。
+- 未读邮件提示除了等 `notify-delay`，还会等玩家走出第一步。登录插件在登录前不让玩家走动，所以提示不再出现在登录之前。
 
 ## [5.1.1] - 2027-01-01
 

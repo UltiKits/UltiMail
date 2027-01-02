@@ -113,6 +113,26 @@ class MailNotifyListenerTest {
     }
 
 
+    private void joinAndWalk(PlayerJoinEvent event) {
+        listener.onPlayerJoin(event);
+        var from = new org.bukkit.Location(null, 0, 64, 0);
+        listener.onPlayerMove(new org.bukkit.event.player.PlayerMoveEvent(player, from, from.clone().add(1, 0, 0)));
+    }
+
+    @Test
+    void onlyAStepToAnotherColumnAfterJoiningCounts() {
+        listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
+        var from = new org.bukkit.Location(null, 0.2, 64, 0.2);
+        for (var to : java.util.List.of(from.clone().add(0, -3, 0), from.clone().add(0.5, 0, 0.5))) {
+            listener.onPlayerMove(new org.bukkit.event.player.PlayerMoveEvent(player, from, to));
+        }
+        verify(mockMailService, never()).getUnreadCount(any());
+        listener.onPlayerQuit(new org.bukkit.event.player.PlayerQuitEvent(player,
+                net.kyori.adventure.text.Component.empty(), org.bukkit.event.player.PlayerQuitEvent.QuitReason.DISCONNECTED));
+        listener.onPlayerMove(new org.bukkit.event.player.PlayerMoveEvent(player, from, from.clone().add(0, 0, 1)));
+        verify(mockMailService, never()).getUnreadCount(any());
+    }
+
     // ==================== Notification Toggle Tests ====================
 
     @Nested
@@ -125,7 +145,7 @@ class MailNotifyListenerTest {
             config.setNotifyOnJoin(false);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(mockMailService, never()).getUnreadCount(any());
         }
@@ -137,7 +157,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(0);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(mockMailService).getUnreadCount(playerUuid);
         }
@@ -156,7 +176,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(5);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             // 7.x: the notification goes out as one adventure Component on the player.
             verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
@@ -169,7 +189,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(0);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(player, never()).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
@@ -188,7 +208,7 @@ class MailNotifyListenerTest {
             when(player.isOnline()).thenReturn(false);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(mockMailService, never()).getUnreadCount(any());
         }
@@ -208,7 +228,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             // 7.x: the listener schedules through the injected Scheduler, in real time units.
             assertThat(testScheduler.laterDelays)
@@ -223,7 +243,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             assertThat(testScheduler.laterDelays)
                     .containsExactly(java.time.Duration.ZERO);
@@ -249,7 +269,7 @@ class MailNotifyListenerTest {
             config.setNotifyOnJoin(true);
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(3);
 
-            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
+            joinAndWalk(new PlayerJoinEvent(player, "joined"));
 
             ArgumentCaptor<net.kyori.adventure.text.Component> sent =
                     ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
@@ -272,7 +292,7 @@ class MailNotifyListenerTest {
 
             TestHelper.injectField(listener, "messages",
                     com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
-            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
+            joinAndWalk(new PlayerJoinEvent(player, "joined"));
 
             ArgumentCaptor<net.kyori.adventure.text.Component> sent =
                     ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
@@ -296,7 +316,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(3);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
@@ -308,10 +328,10 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(2);
 
             PlayerJoinEvent event1 = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event1);
+            joinAndWalk(event1);
 
             PlayerJoinEvent event2 = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event2);
+            joinAndWalk(event2);
 
             verify(player, times(2)).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
@@ -323,7 +343,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
@@ -335,7 +355,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(999);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             verify(player).sendMessage(any(net.kyori.adventure.text.Component.class));
         }
@@ -361,7 +381,7 @@ class MailNotifyListenerTest {
             config.setNotifyOnJoin(true);
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
-            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
+            joinAndWalk(new PlayerJoinEvent(player, "joined"));
 
             assertThat(testScheduler.laterDelays).hasSize(1);
             mockedBukkit.verifyNoInteractions();
@@ -373,8 +393,8 @@ class MailNotifyListenerTest {
             config.setNotifyOnJoin(true);
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
-            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
-            listener.onPlayerJoin(new PlayerJoinEvent(player, "joined"));
+            joinAndWalk(new PlayerJoinEvent(player, "joined"));
+            joinAndWalk(new PlayerJoinEvent(player, "joined"));
 
             assertThat(testScheduler.laterDelays).hasSize(2);
         }
@@ -394,7 +414,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(1);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             assertThat(testScheduler.laterDelays)
                     .containsExactly(java.time.Duration.ofSeconds(3));
@@ -420,7 +440,7 @@ class MailNotifyListenerTest {
             when(mockMailService.getUnreadCount(playerUuid)).thenReturn(5);
 
             PlayerJoinEvent event = new PlayerJoinEvent(player, "joined");
-            listener.onPlayerJoin(event);
+            joinAndWalk(event);
 
             // 7.x: notification text is sent through the message service as a component.
             verify(player, atLeast(1)).sendMessage(any(net.kyori.adventure.text.Component.class));

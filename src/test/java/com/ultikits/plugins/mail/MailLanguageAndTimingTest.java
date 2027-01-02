@@ -178,6 +178,7 @@ class MailLanguageAndTimingTest {
                 .isNull();
 
         time.advanceTicks(1);
+        walk(server, reader);
         // The listener sends one combined component (prefix + new_mail + the clickable part),
         // so the check is against the new_mail text rendered IN THIS VIEWER'S LANGUAGE.
         Component received = reader.nextComponentMessage();
@@ -187,6 +188,48 @@ class MailLanguageAndTimingTest {
                 messages.render(messages.key("mail.notify.new_mail"), reader, Arg.number("count", 1))));
         assertThat(reader.nextComponentMessage())
                 .as("the notification is sent once, not twice").isNull();
+    }
+
+    /** Login plugins refuse a step by cancelling it or by sending the player back to where it started. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void joinNotificationWaitsUntilALoginPluginLetsThePlayerWalk(boolean cancels, ServerMock server) {
+        TestTime time = new TestTime(server);
+        PlayerMock reader = server.addPlayer(cancels ? "LockedReader" : "ReturnedReader");
+        reader.setLocale(Locale.ENGLISH);
+        time.advanceTicks(20);
+        walk(server, reader);
+        assertThat(gameMail.sendSystemMail(reader.getName(), "subj", "body")).isTrue();
+        drain(reader);
+        var login = new org.bukkit.event.Listener() {
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+            public void onMove(org.bukkit.event.player.PlayerMoveEvent event) {
+                if (cancels) event.setCancelled(true);
+                else event.setTo(event.getFrom());
+            }
+        };
+        server.getPluginManager().registerEvents(login, server.getPluginManager().getPlugin("UltiTools"));
+        try {
+            notifyListener.onPlayerJoin(new PlayerJoinEvent(reader, (String) null));
+            walk(server, reader);
+            time.advanceTicks(60);
+            walk(server, reader);
+            assertThat(reader.nextComponentMessage()).as("nothing before the login").isNull();
+        } finally {
+            org.bukkit.event.HandlerList.unregisterAll(login);
+        }
+        walk(server, reader);
+        Component received = reader.nextComponentMessage();
+        assertThat(received).as("the first free step brings the reminder").isNotNull();
+        assertThat(PlainTextComponentSerializer.plainText().serialize(received)).contains("You have 1 unread mail(s)!");
+        walk(server, reader);
+        assertThat(reader.nextComponentMessage()).as("once per join").isNull();
+    }
+
+    private static void walk(ServerMock server, PlayerMock player) {
+        var from = player.getLocation();
+        server.getPluginManager().callEvent(
+                new org.bukkit.event.player.PlayerMoveEvent(player, from, from.clone().add(1, 0, 0)));
     }
 
     private String plainRendered(PlayerMock player, String key) {
