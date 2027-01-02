@@ -218,6 +218,11 @@ public final class ComposePage {
     }
 
     private Optional<State> deliver(Draft draft, UUID receiver, String name) {
+        // The permission for several stacks may be gone since they were attached.
+        if (held.length > allowance()) {
+            return UiPage.next(new State(draft, true,
+                    Text.of(messages.key("mail.send.items_too_many"), Arg.number("max", allowance()))));
+        }
         var refusal = new Text[1];
         boolean sent;
         try {
@@ -237,6 +242,11 @@ public final class ComposePage {
         return UiPage.end();
     }
 
+    /** The same as for /sendmail ... attach: one stack, or the configured limit with the permission. */
+    private int allowance() {
+        return player.hasPermission("ultimail.admin.multiattach") ? mailService.getConfig().getMaxItems() : 1;
+    }
+
     /** The mail has the items, so nothing is left to return. */
     private void release() {
         held = NOTHING;
@@ -247,8 +257,7 @@ public final class ComposePage {
     /** @param message whether the second page follows */
     private void select(Draft draft, boolean message) {
         if (over) return;
-        // The same allowance as /sendmail ... attach: one stack, or the configured limit with the permission.
-        int limit = player.hasPermission("ultimail.admin.multiattach") ? mailService.getConfig().getMaxItems() : 1;
+        int limit = allowance();
         List<ItemStack> attached = List.of(held);
         messages.send(player, messages.key("mail.gui.selector.hint"));
         var selector = new AttachmentSelectorPage(ui, scheduler, messages, player, limit, attached, items -> {
