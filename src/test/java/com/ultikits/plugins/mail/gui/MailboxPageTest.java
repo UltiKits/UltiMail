@@ -41,6 +41,17 @@ import static org.mockito.Mockito.*;
 class MailboxPageTest {
     @Autowired private UiService ui;
 
+    /** MockBukkit does not implement effectiveName(), which aborts a test instead of failing it. */
+    static ItemStack item(Material material, int amount) {
+        return new ItemStack(material, amount) {
+            @Override
+            public Component effectiveName() {
+                String name = material.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+                return Component.translatable(material).fallback(Character.toUpperCase(name.charAt(0)) + name.substring(1));
+            }
+        };
+    }
+
     // The test server always has the panel pack. Present the explicit fallback through the
     // real page driver so plain buttons have to survive the same dialog/session checks.
     @Test
@@ -62,10 +73,10 @@ class MailboxPageTest {
         mail.setContent("Hello");
         mail.setItems("payload");
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
-        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{item(Material.DIAMOND, 1)});
         when(service.claimAttachment(mail, player)).thenAnswer(call -> {
             mail.setClaimed(true);
-            return MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+            return MailService.ClaimResult.claimed(new ItemStack[]{item(Material.DIAMOND, 1)});
         });
         new MailboxGUI(plain, new TestScheduler(), TestMessages.forCode("en"), player, service).open();
         time.advanceTicks(20);
@@ -110,10 +121,10 @@ class MailboxPageTest {
             return null;
         }).when(service).executeMailCommandsDeferred(eq(player), eq(first), any());
         when(service.getInbox(any())).thenReturn(mails);
-        when(service.attachmentPreview(first)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+        when(service.attachmentPreview(first)).thenReturn(new ItemStack[]{item(Material.DIAMOND, 1)});
         when(service.claimAttachment(first, player)).thenAnswer(call -> {
             first.setClaimed(true);
-            return MailService.ClaimResult.claimed(new ItemStack[]{new ItemStack(Material.DIAMOND)});
+            return MailService.ClaimResult.claimed(new ItemStack[]{item(Material.DIAMOND, 1)});
         });
         new MailboxGUI(ui, new TestScheduler(), messages, player, service).open();
         time.advanceTicks(20);
@@ -171,8 +182,8 @@ class MailboxPageTest {
         mail.setSubject("Harbor");
         mail.setContent("Welcome!\nEnjoy the festival.");
         mail.setItems("payload");
-        var gifts = new ItemStack[]{new ItemStack(Material.DIAMOND, 2), new ItemStack(Material.EMERALD, 5),
-                new ItemStack(Material.BREAD, 8), new ItemStack(Material.BOOK, 4)};
+        var gifts = new ItemStack[]{item(Material.DIAMOND, 2), item(Material.EMERALD, 5),
+                item(Material.BREAD, 8), item(Material.BOOK, 4)};
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
         when(service.attachmentPreview(mail)).thenReturn(gifts);
         when(service.claimAttachment(mail, player)).thenAnswer(call -> {
@@ -224,7 +235,7 @@ class MailboxPageTest {
         var shortName = server.addPlayer("Maple");
         shortName.setOp(true);
         var first = mails.getFirst();
-        when(service.attachmentPreview(first)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND, 3)});
+        when(service.attachmentPreview(first)).thenReturn(new ItemStack[]{item(Material.DIAMOND, 3)});
         sent.open();
         checkSize(probe.layout, scope, code + " sent list");
         new SentboxGUI(probe.ui, new TestScheduler(), messages, shortName, service).open();
@@ -282,7 +293,7 @@ class MailboxPageTest {
         mail.setContent("<blue>".repeat(85));
         mail.setCommands("[\"reward\"]");
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
-        var gifts = new ItemStack[]{new ItemStack(Material.BOOK)};
+        var gifts = new ItemStack[]{item(Material.BOOK, 1)};
         when(service.attachmentPreview(mail)).thenReturn(gifts);
         doAnswer(call -> {
             call.<Runnable>getArgument(2).run();
@@ -336,7 +347,7 @@ class MailboxPageTest {
         mail.setContent("Hello");
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
         when(service.getSentMails(any())).thenReturn(java.util.List.of(mail));
-        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{new ItemStack(Material.BOOK)});
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{item(Material.BOOK, 1)});
         when(service.claimAttachment(mail, player)).thenReturn(MailService.ClaimResult.notRecorded());
         new SentboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
         var scope = TestLayout.scope(probe.layout, Locale.ENGLISH, t -> messages.render(t, Locale.ENGLISH));
@@ -402,6 +413,54 @@ class MailboxPageTest {
         assertThat(positions).hasSize(rows).containsOnly(x);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "zh"})
+    void attachmentNamesFollowThePageLanguageAndFit(String code, ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var probe = new DialogProbe();
+        var mail = new MailData();
+        mail.setId("names");
+        mail.setSubject("Gift");
+        mail.setContent("Hello");
+        mail.setItems("payload");
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{item(Material.GOLDEN_APPLE, 64),
+                item(Material.ENCHANTED_GOLDEN_APPLE, 64), item(Material.STICK, 1)});
+        try (var names = mockStatic(com.ultikits.ultitools.ui.layout.ItemNames.class)) {
+            names.when(() -> com.ultikits.ultitools.ui.layout.ItemNames.of(any(), any(BuildScope.class))).thenAnswer(call -> {
+                boolean chinese = call.<BuildScope>getArgument(1).locale().getLanguage().equals("zh");
+                return com.ultikits.ultitools.text.Text.plain(switch (call.<ItemStack>getArgument(0).getType()) {
+                    case GOLDEN_APPLE -> chinese ? "金苹果" : "Golden Apple";
+                    case ENCHANTED_GOLDEN_APPLE -> chinese ? "附魔金苹果" : "Enchanted Golden Apple";
+                    default -> "W".repeat(80);
+                });
+            });
+            new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+            probe.select(0);
+            var locale = Locale.forLanguageTag(code);
+            var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+            var lines = new ArrayList<String>();
+            collectFittingLabels(canvas(probe.layout, scope), scope, lines);
+            if (code.equals("en")) assertThat(lines).contains("Golden Apple", "Enchanted", "Golden Apple", "×64");
+            else assertThat(lines).contains("金苹果", "附魔金苹果", "×64");
+            checkSize(probe.layout, scope, code + " attachment names");
+        }
+    }
+
+    /** Labels that are drawn whole. A wider one would end in an ellipsis. */
+    private static void collectFittingLabels(Node<?> node, BuildScope scope, java.util.List<String> lines) {
+        if (node instanceof Node.Stack<?> stack) stack.layers().forEach(l -> collectFittingLabels(l.child(), scope, lines));
+        else if (node instanceof Node.Target<?> target) collectFittingLabels(target.child(), scope, lines);
+        else if (node instanceof Node.Box<?> box) {
+            if (box.child() instanceof Node.Label<?> label) {
+                if (scope.width(label.text(), label.size(), label.bold()) <= box.style().width()) lines.add(scope.plain(label.text()));
+            } else collectFittingLabels(box.child(), scope, lines);
+        }
+    }
+
     @Test
     void readablePanel(ServerMock server) {
         var player = server.addPlayer("reader");
@@ -414,12 +473,12 @@ class MailboxPageTest {
         mail.setSubject("&nGift\nBox");
         mail.setContent("Q&A body R&D <blue> surprise §aok");
         mail.setItems("payload");
-        var custom = new ItemStack(Material.SHIELD);
+        var custom = item(Material.SHIELD, 1);
         var meta = custom.getItemMeta();
         meta.displayName(Component.text("Q&A\nB", NamedTextColor.BLACK, TextDecoration.UNDERLINED));
         custom.setItemMeta(meta);
         when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
-        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{new ItemStack(Material.DIAMOND, 3), custom});
+        when(service.attachmentPreview(mail)).thenReturn(new ItemStack[]{item(Material.DIAMOND, 3), custom});
         new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
         assertThat(probe.layout.theme()).isEqualTo(Theme.DARK);
         assertThat(probe.choice.explicitTheme()).isEqualTo(Theme.DARK);

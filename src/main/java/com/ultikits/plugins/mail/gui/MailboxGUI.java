@@ -22,8 +22,10 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 import com.ultikits.ultitools.ui.layout.Canvas;
+import com.ultikits.ultitools.ui.layout.ItemNames;
 import com.ultikits.ultitools.ui.layout.LayoutPart;
 import com.ultikits.ultitools.ui.layout.UiComponent;
 
@@ -307,8 +309,7 @@ public class MailboxGUI {
         return Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
-    private record Line(Text text, Material item, Text name, int amount) {
-    }
+    private record Line(Text text, ItemStack item) {}
 
     // Native dialogs add spacing between bodies. Let the client wrap each paragraph.
     private List<List<Text>> plainPages(List<String> paragraphs, List<Line> attachments) {
@@ -352,7 +353,7 @@ public class MailboxGUI {
                 var meta = item.getItemMeta();
                 Component name = meta.hasDisplayName() ? meta.displayName() : Component.translatable(item.getType()).fallback(materialName(item.getType()));
                 attachments.add(new Line(Text.of(messages.key("mail.gui.item"),
-                        Arg.text("item", Text.literal(name)), Arg.number("count", item.getAmount())), item.getType(), Text.literal(name), item.getAmount()));
+                        Arg.text("item", Text.literal(name)), Arg.number("count", item.getAmount())), item));
             }
         }
         var paragraphs = new ArrayList<String>();
@@ -436,7 +437,7 @@ public class MailboxGUI {
         if (gifts) {
             int first = 3 * (page - sheets - 1);
             for (int i = first; i < Math.min(first + 3, lines.size()); i++) {
-                c.at(97 * (i - first), 90, slot(lines.get(i), mail.isClaimed()));
+                c.at(97 * (i - first), 90, slot(scope, lines.get(i), mail.isClaimed()));
             }
             if (!shortNote && !sent) c.at(10, 54, ART.label(panel(attachmentStatus(mail)), 267, BODY, 0x392c36, false, START));
         }
@@ -502,12 +503,23 @@ public class MailboxGUI {
                 .appearance(Layout.Appearance.PANEL)).root(content).build());
     }
 
-    private Node<Action> slot(Line line, boolean claimed) {
+    private Node<Action> slot(BuildScope scope, Line line, boolean claimed) {
         var c = Canvas.<Action>builder(94, 22);
         c.at(0, 0, ART.tile(94, 22, Harbor.CARD, 1));
-        c.at(6, 3, ART.attachmentIcon(line.item()));
-        c.at(27, 9, ART.label(playerText(line.name()), 42, BODY, WHITE, false, START));
-        c.at(69, 9, ART.label(Text.plain("×" + line.amount()), 21, BODY, claimed ? MUTED : GOLD, true, END));
+        c.at(5, 2, ART.attachmentIcon(line.item().getType()));
+        // The count sits on the corner of the icon, as in an inventory, so the name gets the whole width.
+        Text count = Text.plain("×" + line.item().getAmount());
+        int w = scope.width(count, SMALL, true);
+        ART.rect(c, 22 - w, 13, w + 2, 8, INK);
+        c.at(23 - w, 13, ART.label(count, w, SMALL, claimed ? MUTED : GOLD, true, START));
+        String name = scope.plain(playerText(ItemNames.of(line.item(), scope)));
+        int end = LetterSheets.fit(scope, name, 0, 66, BODY);
+        if (end < name.length()) {
+            int space = name.lastIndexOf(' ', end);
+            if (space > 0) end = space;
+            c.at(27, 12, ART.label(Text.plain(name.substring(end).strip()), 66, BODY, WHITE, false, START));
+        }
+        c.at(27, end < name.length() ? 2 : 7, ART.label(Text.plain(name.substring(0, end)), 66, BODY, WHITE, false, START));
         return Node.hover(playerText(line.text()), line.text(), c.build());
     }
 
