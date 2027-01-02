@@ -221,7 +221,10 @@ public class MailboxGUI {
             inbox.at(54, 9, Node.hover(owner, owner, ART.label(owner, longName ? 107 : 52, BODY, MUTED, false, START)));
             inbox.at(161, 9, Node.hover(unread, unread, ART.label(unread, 41, SMALL, ACCENT, false, CENTER)));
         }
-        if (feedback != null) inbox.at(0, strip, outcome(panel(feedback), success));
+        if (feedback != null) {
+            Text said = panel(feedback);
+            inbox.at(0, strip, (UiComponent<Action>) scope -> outcome(scope, said, success, 288, 2));
+        }
         Text compose = Text.of(messages.key("mail.compose.title"));
         if (write) inbox.at(0, height - 18, ART.button(288, panel(compose), new Write(), "write", false));
         if (mails.isEmpty()) {
@@ -518,14 +521,11 @@ public class MailboxGUI {
         }
         boolean multiline = false;
         if (feedback != null) {
-            if (success) {
-                for (int i = 0; i < 5; i++) ART.rect(c, 9 - i, 119 + i, 2, 1, GREEN);
-                ART.rect(c, 4, 121, 1, 2, GREEN);
-            }
-            int width = total > 1 && hasAttachments ? 180 : 268;
+            // The page arrows of a letter with attachments stand beside it.
+            int width = total > 1 && hasAttachments ? 198 : 288;
             Text message = panel(feedback);
-            multiline = scope.width(message, SMALL, false) > width;
-            c.at(16, multiline ? 114 : 117, resultLines(scope, message, 0, width, multiline ? 3 : 1, success ? GREEN : GOLD));
+            multiline = scope.width(message, SMALL, false) > width - 12;
+            c.at(0, 114, outcome(scope, message, success, width, 3));
         } else if (hasAttachments) {
             c.at(4, 117, ART.label(sent ? sentItems(mail) : msg(items == 1 ? messages.key("mail.panel.items_one") : messages.key("mail.panel.items"), Arg.number("count", items)), 180, SMALL, MUTED, false, START));
         }
@@ -644,15 +644,17 @@ public class MailboxGUI {
         return scope -> resultLines(scope, message, 0, width, rows, color);
     }
 
-    /** One or two lines on a strip. The page keeps 20 pixels for it. */
-    private UiComponent<Action> outcome(Text message, boolean success) {
-        return scope -> {
-            boolean two = scope.width(message, SMALL, false) > 276;
-            var c = Canvas.<Action>builder(288, 20);
-            c.at(0, 0, ART.strip(two ? 20 : 14, success));
-            c.at(6, two ? 1 : 4, resultLines(scope, message, 0, 276, two ? 2 : 1, success ? GREEN : DANGER));
-            return c.build();
-        };
+    /** The strip that says how an action ended: 14 pixels high for one line, else 2 and 9 for each line. */
+    private Node<Action> outcome(BuildScope scope, Text message, boolean success, int width, int most) {
+        String text = scope.plain(message);
+        int rows = 0;
+        for (int end = 0; rows < most && (rows == 0 || end < text.length()); rows++) {
+            end = LetterSheets.fit(scope, text, end, width - 12, SMALL);
+        }
+        var c = Canvas.<Action>builder(width, rows == 1 ? 14 : 2 + 9 * rows);
+        c.at(0, 0, ART.strip(width, rows == 1 ? 14 : 2 + 9 * rows, success));
+        c.at(6, rows == 1 ? 4 : 1, resultLines(scope, message, 0, width - 12, rows, success ? GREEN : DANGER));
+        return c.build();
     }
 
     private Node<Action> resultLines(BuildScope scope, Text message, int start, int width, int rows,

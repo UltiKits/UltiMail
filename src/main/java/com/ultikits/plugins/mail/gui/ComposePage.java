@@ -390,7 +390,7 @@ public final class ComposePage {
             Text reason = panel(heading.feedback);
             String text = plain(reason);
             var strip = Canvas.<Action>builder(288, two ? 20 : 14);
-            strip.at(0, 0, ART.strip(two ? 20 : 14, false));
+            strip.at(0, 0, ART.strip(288, two ? 20 : 14, false));
             int end = two ? LetterSheets.fit(scope, text, 0, 276, SMALL) : text.length();
             int space = text.lastIndexOf(' ', end);
             if (end < text.length() && space > 0) end = space + 1;

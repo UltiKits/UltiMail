@@ -17,7 +17,7 @@ Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop th
 - `/mail delall` and `/mail delread` say how many mails were kept because their attachments are unclaimed.
 - Broadcast mail has its own subject, `Server announcement` (`mail.sendall.subject`), instead of the sender's confirmation text. If you changed `mail.sendall.sent` to set the subject, set the new key.
 - The letter panel shows attachment names in the player's language instead of always in English, and wraps long names instead of cutting them. The names are loaded when the player joins or changes the language.
-- The result of claiming or deleting appears in a strip below the inbox, and the header stays. Without the panel pack, letters no longer need scrolling to reach their buttons, and the exit button says Leave.
+- The result of claiming or deleting appears in a strip below the inbox or the letter, and the header stays. Without the panel pack, letters no longer need scrolling to reach their buttons, and the exit button says Leave.
 - The unread mail reminder now waits for the player's first step to another block as well as for `notify-delay`. Login plugins hold a player in place until they log in, so the reminder no longer appears before the login.
 
 ### 中文
@@ -32,7 +32,7 @@ Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop th
 - `/mail delall` 和 `/mail delread` 会说明有多少封邮件因附件未领取而保留。
 - 群发邮件有了自己的标题「全服公告」（`mail.sendall.subject`），不再使用发件人看到的确认提示。如果用 `mail.sendall.sent` 改过标题，请改设新键。
 - 信件面板用玩家的语言显示附件名，不再固定显示英文；长名字改为换行，不再截断。玩家进服或切换语言时就会加载名称。
-- 领取和删除的结果显示在收件箱下方的横条里，页眉保持不变。不装面板资源包时，信件页不用滚动就能看到按钮，退出按钮统一为「离开」。
+- 领取和删除的结果显示在收件箱或信件下方的横条里，页眉保持不变。不装面板资源包时，信件页不用滚动就能看到按钮，退出按钮统一为「离开」。
 - 未读邮件提示除了等 `notify-delay`，还会等玩家走出第一步。登录插件在登录前不让玩家走动，所以提示不再出现在登录之前。
 
 ## [5.1.1] - 2027-01-01

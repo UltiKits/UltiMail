@@ -129,8 +129,8 @@ final class Harbor<A> {
     }
 
     /** The strip that says how an action ended. */
-    Node<A> strip(int height, boolean success) {
-        return tile(288, height, success ? SKY : 0x4a2a35, 1);
+    Node<A> strip(int width, int height, boolean success) {
+        return tile(width, height, success ? SKY : 0x4a2a35, 1);
     }
 
     Node<A> button(int width, Text title, A action, String key, boolean primary) {

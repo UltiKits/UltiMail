@@ -587,6 +587,43 @@ class MailboxPageTest {
         assertThat(String.join("", shown).replace(" ", "")).contains(said.replace(" ", ""));
     }
 
+    /** In a letter too the result is a strip: 14 pixels for one line, beside the page arrows and above the buttons. */
+    @ParameterizedTest
+    @CsvSource({"en,1", "zh,1", "en,9", "zh,9"})
+    void claimResultIsAStripInTheLetter(String code, int stacks, ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var mail = letterFrom(java.util.UUID.randomUUID().toString());
+        mail.setItems("payload");
+        var items = new ItemStack[stacks];
+        java.util.Arrays.setAll(items, i -> item(Material.DIAMOND, 64));
+        when(service.getInbox(any())).thenReturn(java.util.List.of(mail));
+        when(service.attachmentPreview(mail)).thenReturn(items);
+        when(service.claimAttachment(mail, player)).thenAnswer(call -> {
+            mail.setClaimed(true);
+            return MailService.ClaimResult.claimed(items);
+        });
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var locale = Locale.forLanguageTag(code);
+        var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+        probe.select(0);
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("claim-a"));
+        checkSize(probe.layout, scope, code + " letter with a result");
+        var root = canvas(probe.layout, scope);
+        var strip = root.layers().stream().filter(layer -> layer.child() instanceof Node.Stack<?> stack
+                && stack.height() == 14).findFirst().orElseThrow();
+        assertThat(strip.x()).isZero();
+        assertThat(strip.y()).isBetween(112, 116);
+        assertThat(((Node.Stack<?>) strip.child()).width()).isEqualTo(stacks > 3 ? 198 : 288);
+        assertThat(colors(strip.child(), scope)).contains(0x463444).doesNotContain(0x4a2a35);
+        var shown = new ArrayList<String>();
+        collectFittingLabels(strip.child(), scope, shown);
+        assertThat(shown).hasSize(1).first().asString().contains(String.valueOf(stacks));
+    }
+
     private static java.util.List<Integer> colors(Node<?> node, BuildScope scope) {
         var found = new ArrayList<Integer>();
         if (node instanceof Node.Stack<?> stack) stack.layers().forEach(layer -> found.addAll(colors(layer.child(), scope)));

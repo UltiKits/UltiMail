@@ -311,8 +311,12 @@ class ComposePageTest {
     }
 
     private void openSelector() {
+        openSelector("bob");
+    }
+
+    private void openSelector(String receiver) {
         if (onSecondPage()) edit("My text");
-        dialogs.clickKey(sender, "attach", address("bob", "My subject"));
+        dialogs.clickKey(sender, "attach", address(receiver, "My subject"));
         time.advanceTicks(5);
         assertThat(sender.getOpenInventory().getTopInventory().getSize()).isEqualTo(54);
     }
@@ -498,6 +502,93 @@ class ComposePageTest {
         assertThat(service.getInbox(friend.getUniqueId())).singleElement()
                 .satisfies(mail -> assertThat(mail.getContent()).isEqualTo("Fine"));
         assertThat(told()).containsExactly("Mail sent to " + friend.getName() + "!");
+    }
+
+    /** The sender of the letter was renamed, and another player has the old name now. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void replyReachesTheSenderOfTheLetterUnlessTheNameIsChanged(boolean changed) {
+        var renamed = server.addPlayer("renamed" + players);
+        var former = spy(renamed);
+        doReturn(friend.getName()).when(former).getName();
+        assertThat(service.sendMail(former, sender.getUniqueId(), sender.getName(), "Hi", "How are you?", null)).isTrue();
+        String id = service.getInbox(sender.getUniqueId()).getFirst().getId();
+        holdDiamonds();
+        run("mail read");
+        await(() -> everything().contains("Hi"));
+        dialogs.clickKey(sender, "read-" + id);
+        await(() -> everything().contains("How are you?"));
+        dialogs.clickKey(sender, "reply-" + id);
+        await(this::onSecondPage);
+        // Going through the first page and the attachments keeps the receiver.
+        openSelector(friend.getName());
+        place(1);
+        click(AttachmentSelectorPage.CONFIRM_SLOT, ClickType.LEFT);
+        time.advanceTicks(10);
+        // A changed name is looked up, also when it is the same player's.
+        next(changed ? friend.getName().toUpperCase(Locale.ROOT) : friend.getName(), "Re: Hi");
+        clear(renamed);
+        clear(friend);
+        send("Fine");
+        await(() -> everything().contains("Mail sent to"));
+        var receiver = changed ? friend : renamed;
+        var other = changed ? renamed : friend;
+        assertThat(service.getInbox(receiver.getUniqueId())).singleElement().satisfies(mail -> assertThat(mail.hasItems()).isTrue());
+        assertThat(service.getInbox(other.getUniqueId())).isEmpty();
+        // Only the receiver is told that mail has arrived.
+        assertThat(receiver.nextComponentMessage()).isNotNull();
+        assertThat(other.nextComponentMessage()).isNull();
+    }
+
+    private static void clear(PlayerMock player) {
+        while (player.nextComponentMessage() != null) { }
+    }
+
+    @Test
+    void itemsBeyondTheCurrentPermissionAreNotSent() {
+        var permission = sender.addAttachment(server.getPluginManager().getPlugin("UltiTools"),
+                "ultimail.admin.multiattach", true);
+        new ComposePage(ui, scheduler, messages, sender, service).open(
+                new ComposePage.Draft(friend.getName(), "Gift", ""),
+                new ItemStack(Material.DIAMOND, 1), new ItemStack(Material.DIAMOND, 2));
+        time.advanceTicks(10);
+        permission.remove();
+        refused(message("text"), "Too many attachments! Stack limit: 1", true, false);
+        assertThat(mailed()).isZero();
+        assertThat(everything()).contains("(2)");
+        allow("ultimail.admin.multiattach");
+        send("text");
+        assertThat(mailed()).isEqualTo(3);
+        assertThat(carried()).isZero();
+    }
+
+    /** The command that chat offers takes the item from the main hand, so that is where it has to be again. */
+    @Test
+    void changingToChatTakesTheAttachmentAlong() {
+        for (int slot = 0; slot < 4; slot++) sender.getInventory().setItem(slot, new ItemStack(Material.STONE, 64));
+        sender.getInventory().setHeldItemSlot(6);
+        holdDiamonds();
+        run("sendmail " + friend.getName() + " Gift attach");
+        assertThat(carried()).isZero();
+        run("sendmail --chat " + friend.getName() + " Gift attach");
+        assertThat(sender.isConversing()).isTrue();
+        assertThat(carried()).isZero();
+        sender.acceptConversationInput("text");
+        time.advanceTicks(10);
+        assertThat(mailed()).isEqualTo(3);
+        assertThat(carried()).isZero();
+    }
+
+    /** A hand that holds something else by now is left alone. */
+    @Test
+    void returnedItemsDoNotReplaceTheHeldItem() {
+        holdDiamonds();
+        run("sendmail " + friend.getName() + " Gift attach");
+        sender.getInventory().setItemInMainHand(new ItemStack(Material.STONE));
+        dialogs.close(sender);
+        time.advanceTicks(5);
+        assertThat(sender.getInventory().getItemInMainHand().getType()).isEqualTo(Material.STONE);
+        assertThat(carried()).isEqualTo(3);
     }
 
     /** Both pages without and with a refusal, at 1280x720 and GUI scale 3, where a form has 174 pixels. */
