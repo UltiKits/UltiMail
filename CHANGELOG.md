@@ -9,6 +9,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop the server, replace the UltiMail JAR and restart. Settings and stored mail need no migration.
 
+- `/sendmail` opens a page for the receiver, subject and message, with a button for attachments. `/sendmail <player> <subject>` opens it filled in, and a refused mail keeps its text. Any sender can attach one stack there, or several with `ultimail.admin.multiattach`.
+- `/sendmail --chat <player> <subject> [attach]` asks for the message in chat as before, for clients that cannot show windows. Scripts that answer the chat prompt need `--chat`. `/sendmail help` shows the help that bare `/sendmail` used to show.
+- The inbox has a Write mail button, and letters have Reply and Delete. Deleting asks first, and a letter with unclaimed attachments has to be claimed before. With the button, a page of the inbox shows seven mails instead of eight.
 - `/mail claim` uses the singular for one item or one missing slot.
 - `/mail inbox` puts a space after the attachment marker.
 - `/mail delall` and `/mail delread` say how many mails were kept because their attachments are unclaimed.
@@ -20,6 +23,9 @@ Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop th
 
 需要 UltiTools-API 7.17.0 或更高版本。先更新 UltiTools-API，再停服替换 UltiMail JAR 并启动。配置和已存邮件无需迁移。
 
+- `/sendmail` 打开写信页，可填收件人、标题和正文，并有添加附件的按钮。`/sendmail <玩家> <标题>` 打开时已填好这两项；发送被拒时文字会保留。所有发件人都能在这里附上一组物品，有 `ultimail.admin.multiattach` 的可附多组。
+- `/sendmail --chat <玩家> <标题> [attach]` 仍像以前一样在聊天里输入正文，适合打不开窗口的客户端。依赖聊天输入的脚本需要加上 `--chat`。原来单独输入 `/sendmail` 显示的帮助改用 `/sendmail help` 查看。
+- 收件箱新增「写信」按钮，信件页新增「回复」和「删除」。删除前会先确认；附件未领取的信要先领取。有写信按钮时，收件箱每页显示七封，原来是八封。
 - 领取一个物品或只缺一个空位时，英文 `/mail claim` 使用单数。
 - `/mail inbox` 的附件标记后补上空格。
 - `/mail delall` 和 `/mail delread` 会说明有多少封邮件因附件未领取而保留。

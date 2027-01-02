@@ -30,8 +30,10 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 | `/mail delete <编号>` | `ultimail.use` | 删除指定邮件 |
 | `/mail delall` | `ultimail.use` | 删除所有邮件 |
 | `/mail delread` | `ultimail.use` | 删除所有已读邮件 |
-| `/sendmail <玩家> <标题>` | `ultimail.send` | 发送邮件（进入内容输入模式） |
-| `/sendmail <玩家> <标题> attach` | `ultimail.send` | 发送带附件的邮件 |
+| `/sendmail` | `ultimail.send` | 打开写信页 |
+| `/sendmail <玩家> <标题>` | `ultimail.send` | 打开写信页并填好收件人和标题 |
+| `/sendmail <玩家> <标题> attach` | `ultimail.send` | 同上，并附上手中的物品（有 `ultimail.admin.multiattach` 时先打开选择界面） |
+| `/sendmail --chat <玩家> <标题> [attach]` | `ultimail.send` | 在聊天里输入正文，适合打不开窗口的客户端 |
 
 ### 管理员命令
 
@@ -429,7 +431,8 @@ UltiMail/
 │   ├── entity/
 │   │   └── MailData.java          # 邮件数据实体
 │   ├── gui/
-│   │   ├── MailboxGUI.java        # 收件箱 GUI
+│   │   ├── MailboxGUI.java        # 收件箱 GUI（含回复和删除）
+│   │   ├── ComposePage.java       # 写信页
 │   │   ├── SentboxGUI.java        # 发件箱 GUI
 │   │   └── AttachmentSelectorPage.java # 附件选择 GUI
 │   ├── listener/
