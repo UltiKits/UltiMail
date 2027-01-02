@@ -273,7 +273,8 @@ public class MailService {
         sendCooldowns.put(sender.getUniqueId(), clock.millis());
 
         // Notify receiver if online
-        notifyReceiver(receiverName, sender.getName());
+        notifyReceiver(knownReceiver == null ? Bukkit.getPlayerExact(receiverName)
+            : Bukkit.getPlayer(UUID.fromString(knownReceiver)), sender.getName());
 
         return true;
     }
@@ -852,7 +853,10 @@ public class MailService {
      * {@code &} colour codes and {@code {SENDER}} placeholder included.
      */
     private void notifyReceiver(String receiverName, String senderName) {
-        Player receiver = Bukkit.getPlayerExact(receiverName);
+        notifyReceiver(Bukkit.getPlayerExact(receiverName), senderName);
+    }
+
+    private void notifyReceiver(Player receiver, String senderName) {
         if (receiver != null && receiver.isOnline()) {
             String configured = config.getMailReceivedMessage();
             if (BuiltInTexts.isBuiltIn(MAIL_RECEIVED_PATH, configured)) {

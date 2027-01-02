@@ -591,7 +591,8 @@ public class MailboxGUI {
         if (subject.length() > limit) {
             subject = subject.substring(0, Character.isHighSurrogate(subject.charAt(limit - 1)) ? limit - 1 : limit);
         }
-        return new ComposePage.Draft(mail.getSenderName(), subject, "");
+        return new ComposePage.Draft(mail.getSenderName(), subject, "", new ComposePage.Correspondent(
+                java.util.UUID.fromString(mail.getSenderUuid()), mail.getSenderName()));
     }
 
     private Screen deletePrompt(MailData mail, int listPage) {

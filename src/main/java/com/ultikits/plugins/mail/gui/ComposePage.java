@@ -61,11 +61,18 @@ public final class ComposePage {
     private static final int LOOKUP_SECONDS = 8;
 
     /** What the sender has typed. */
-    public record Draft(String receiver, String subject, String content) {
+    public record Draft(String receiver, String subject, String content, Correspondent answered) {
+        public Draft(String receiver, String subject, String content) {
+            this(receiver, subject, content, null);
+        }
+
         public static final Draft BLANK = new Draft("", "", "");
 
         boolean addressed() { return !receiver.isBlank() && !subject.isBlank(); }
     }
+
+    /** The player a reply goes to, as long as the receiver is not changed. Another player may have the name by now. */
+    record Correspondent(UUID id, String name) {}
 
     /** @param message whether this is the second page */
     private record State(Draft draft, boolean message, Text feedback) {}
@@ -195,7 +202,9 @@ public final class ComposePage {
         }
 
         var answer = new CompletableFuture<Object>();
-        mailService.resolveReceiver(player, receiver, answer::complete, answer::complete);
+        var answered = draft.answered();
+        if (answered != null && answered.name().equals(receiver)) answer.complete(answered.id());
+        else mailService.resolveReceiver(player, receiver, answer::complete, answer::complete);
         return answer.orTimeout(LOOKUP_SECONDS, TimeUnit.SECONDS).handleAsync((found, late) -> {
             // The sender may have left the page, changed or died while the name was looked up.
             if (over || !allowed()) return UiPage.end();
@@ -290,7 +299,7 @@ public final class ComposePage {
         var form = Form.builder(panel(title)).theme(Theme.DARK).input(receiver).input(subject)
                 .submit(panel(Text.of(messages.key("mail.compose.next")))).build();
         java.util.function.Function<FormResponse, Draft> typed = values ->
-                new Draft(values.get(receiver), values.get(subject), draft.content());
+                new Draft(values.get(receiver), values.get(subject), draft.content(), draft.answered());
         Text attach = held.length == 0 ? Text.of(messages.key("mail.compose.attach"))
                 : Text.of(messages.key("mail.compose.attached"), Arg.number("count", held.length));
         return page(form, values -> new Next(typed.apply(values)), new Header(title, null, null, state.feedback()),
@@ -304,7 +313,7 @@ public final class ComposePage {
         var form = Form.builder(panel(Text.of(messages.key("mail.compose.title")))).theme(Theme.DARK).input(content)
                 .submit(panel(Text.of(messages.key("mail.compose.send")))).build();
         java.util.function.Function<FormResponse, Draft> typed = values ->
-                new Draft(draft.receiver(), draft.subject(), values.get(content));
+                new Draft(draft.receiver(), draft.subject(), values.get(content), draft.answered());
         Text edit = held.length == 0 ? Text.of(messages.key("mail.compose.edit"))
                 : Text.of(messages.key("mail.compose.edit_attached"), Arg.number("count", held.length));
         var header = new Header(Text.of(messages.key("mail.compose.to"), Arg.string("receiver", draft.receiver().strip())),
