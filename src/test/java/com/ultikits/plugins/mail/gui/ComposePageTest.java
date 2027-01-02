@@ -38,10 +38,9 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-/** The page that writes a mail, on the framework's real sessions and storage. Attached items exist exactly once. */
+/** The two pages that write a mail, on the framework's real sessions and storage. Attached items exist exactly once. */
 @UltiToolsTest(UltiMail.class)
 class ComposePageTest {
     private static final String SEND = "ultimail.send";
@@ -85,13 +84,48 @@ class ComposePageTest {
         sender.getInventory().setItemInMainHand(new ItemStack(Material.DIAMOND, 3));
     }
 
-    private Map<String, String> typed(String receiver, String subject, String content) {
-        return Map.of("receiver", receiver, "subject", subject, "content", content);
+    private static Map<String, String> address(String receiver, String subject) {
+        return Map.of("receiver", receiver, "subject", subject);
     }
 
-    private void submit(String receiver, String subject, String content) {
-        dialogs.submit(sender, typed(receiver, subject, content));
+    private static Map<String, String> message(String content) {
+        return Map.of("content", content);
+    }
+
+    private boolean onFirstPage() {
+        return everything().contains("Next");
+    }
+
+    private boolean onSecondPage() {
+        return everything().contains("Edit subject and attachments");
+    }
+
+    private void next(String receiver, String subject) {
+        assertThat(onFirstPage()).as(this::everything).isTrue();
+        dialogs.submit(sender, address(receiver, subject));
+        await(this::onSecondPage);
+    }
+
+    private void send(String content) {
+        assertThat(onSecondPage()).as(this::everything).isTrue();
+        dialogs.submit(sender, message(content));
         time.advanceTicks(10);
+    }
+
+    /** From either page, as a sender would: back to the first one if needed, then both. */
+    private void submit(String receiver, String subject, String content) {
+        if (onSecondPage()) edit(content);
+        next(receiver, subject);
+        send(content);
+    }
+
+    private void edit(String content) {
+        dialogs.clickKey(sender, "edit", message(content));
+        await(this::onFirstPage);
+    }
+
+    private Map<String, Object> values() {
+        return dialogs.current(sender).orElseThrow().values();
     }
 
     private int carried() {
@@ -107,7 +141,7 @@ class ComposePageTest {
     @ValueSource(strings = {"sendmail help", "sendmail --chat", "sendmail --chat someone"})
     void explainsTheCommand(String command) {
         run(command);
-        assertThat(told()).contains("/sendmail - Write a mail in a window",
+        assertThat(told()).contains("/sendmail [<player>] - Write a mail in a window",
                 "/sendmail --chat <player> <subject> - Write the message in chat");
         assertThat(dialogs.current(sender)).isEmpty();
     }
@@ -136,10 +170,17 @@ class ComposePageTest {
         run("sendmail " + friend.getName() + " Hello there");
         assertThat(told()).contains("No window? Click to write in chat.");
         if (!pack) {
-            assertThat(dialogs.current(sender).orElseThrow().values())
-                    .isEqualTo(typed(friend.getName(), "Hello there", ""));
-            assertThat(dialogs.current(sender).orElseThrow().buttons()).contains("Send", "Add attachments");
+            assertThat(values()).isEqualTo(message(""));
+            assertThat(shown()).contains("To " + friend.getName() + ": Hello there");
+            assertThat(dialogs.current(sender).orElseThrow().buttons()).contains("Send", "Edit subject and attachments");
         }
+        edit("Draft text");
+        if (!pack) {
+            assertThat(values()).isEqualTo(address(friend.getName(), "Hello there"));
+            assertThat(dialogs.current(sender).orElseThrow().buttons()).contains("Next", "Add attachments");
+        }
+        next(friend.getName(), "Hello there");
+        if (!pack) assertThat(values()).isEqualTo(message("Draft text"));
         submit(friend.getName(), "Hello again", "First line\nSecond line");
 
         assertThat(dialogs.current(sender)).isEmpty();
@@ -148,6 +189,19 @@ class ComposePageTest {
             assertThat(mail.getSubject()).isEqualTo("Hello again");
             assertThat(mail.getContent()).isEqualTo("First line\nSecond line");
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void receiverFromTheCommandIsFilledIn(boolean pack) {
+        dialogs.panelPack(sender, pack);
+        run("sendmail " + friend.getName());
+        assertThat(onFirstPage()).isTrue();
+        if (!pack) assertThat(values()).isEqualTo(address(friend.getName(), ""));
+        sender.nextComponentMessage();
+        submit(friend.getName(), "Hello", "text");
+        assertThat(service.getInbox(friend.getUniqueId())).singleElement()
+                .satisfies(mail -> assertThat(mail.getSubject()).isEqualTo("Hello"));
     }
 
     @ParameterizedTest
@@ -162,33 +216,48 @@ class ComposePageTest {
         assertThat(carried()).isZero();
         String friendName = friend.getName();
         String longText = "x".repeat(501);
-        var refusals = new java.util.LinkedHashMap<Map<String, String>, String>();
-        refusals.put(typed(" ", "Gift", "text"), "Enter a player name.");
-        refusals.put(typed(friendName, "", "text"), "Enter a subject.");
-        refusals.put(typed(friendName, "Gift", " \n "), "Enter a message.");
-        refusals.put(typed("NeverJoined", "Gift", "text"), "Player NeverJoined not found!");
-        refusals.put(typed(friendName, "s".repeat(51), "text"), "Subject too long! Maximum 50 characters");
-        refusals.put(typed(friendName, "Gift", longText), "Content too long! Maximum 500 characters");
-        refusals.forEach((values, reason) -> {
-            dialogs.submit(sender, values);
-            // The panel wraps a long reason.
-            await(() -> shown().replaceAll("\\s", "").contains(reason.replace(" ", "")));
-            if (!pack) assertThat(dialogs.current(sender).orElseThrow().values()).isEqualTo(values);
-            assertThat(carried()).isZero();
-        });
-        submit(friendName, "Gift", "text");
+        // The command does not check the receiver, so the send does, and the name can be corrected.
+        dialogs.submit(sender, message("text"));
+        await(() -> explained("Player nobody not found!"));
+        assertThat(onFirstPage()).isTrue();
+
+        var addresses = new java.util.LinkedHashMap<Map<String, String>, String>();
+        addresses.put(address(" ", "Gift"), "Enter a player name.");
+        addresses.put(address(friendName, ""), "Enter a subject.");
+        addresses.put(address("NeverJoined", "Gift"), "Player NeverJoined not found!");
+        addresses.put(address(friendName, "s".repeat(51)), "Subject too long! Maximum 50 characters");
+        addresses.forEach((values, reason) -> refused(values, reason, pack, true));
+        next(friendName, "Gift");
+        if (!pack) assertThat(values()).isEqualTo(message("text"));
+
+        refused(message(" \n "), "Enter a message.", pack, false);
+        refused(message(longText), "Content too long! Maximum 500 characters", pack, false);
+        send("text");
         assertThat(mailed()).isEqualTo(3);
         assertThat(carried()).isZero();
 
         // The cooldown after that mail.
         sender.getInventory().setItemInMainHand(new ItemStack(Material.DIAMOND, 2));
         run("sendmail " + friendName + " Again attach");
-        submit(friendName, "Again", "text");
-        await(() -> shown().replaceAll("\\s", "").contains("toofrequently"));
+        refused(message("text"), "Sending mail too frequently, please wait!", pack, false);
         dialogs.close(sender);
         time.advanceTicks(5);
         assertThat(carried()).isEqualTo(2);
         assertThat(mailed()).isEqualTo(3);
+    }
+
+    private boolean explained(String reason) {
+        // The panel wraps a long reason.
+        return shown().replaceAll("\\s", "").contains(reason.replace(" ", ""));
+    }
+
+    private void refused(Map<String, String> values, String reason, boolean pack, boolean first) {
+        dialogs.submit(sender, values);
+        await(() -> explained(reason));
+        assertThat(onFirstPage()).isEqualTo(first);
+        assertThat(onSecondPage()).isEqualTo(!first);
+        if (!pack) assertThat(values()).isEqualTo(values);
+        assertThat(carried()).isZero();
     }
 
     /**
@@ -230,7 +299,7 @@ class ComposePageTest {
             case "stop" -> ComposePage.settleAll();
             default -> {
                 sender.addAttachment(server.getPluginManager().getPlugin("UltiTools"), SEND, false);
-                submit(friend.getName(), "Gift", "text");
+                send("text");
             }
         }
         time.advanceTicks(10);
@@ -242,7 +311,8 @@ class ComposePageTest {
     }
 
     private void openSelector() {
-        dialogs.clickKey(sender, "attach", typed("bob", "My subject", "My text"));
+        if (onSecondPage()) edit("My text");
+        dialogs.clickKey(sender, "attach", address("bob", "My subject"));
         time.advanceTicks(5);
         assertThat(sender.getOpenInventory().getTopInventory().getSize()).isEqualTo(54);
     }
@@ -295,9 +365,12 @@ class ComposePageTest {
             assertThat(carried()).isEqualTo(3);
             return;
         }
-        assertThat(dialogs.current(sender).orElseThrow().values()).isEqualTo(typed("bob", "My subject", "My text"));
+        assertThat(values()).isEqualTo(address("bob", "My subject"));
         assertThat(carried()).isEqualTo(end.equals("confirm") ? 0 : 3);
-        assertThat(shown().contains("Attachments: 1")).isEqualTo(end.equals("confirm"));
+        assertThat(everything().contains("Attachments: 1")).isEqualTo(end.equals("confirm"));
+        next(friend.getName(), "My subject");
+        assertThat(values()).isEqualTo(message("My text"));
+        assertThat(everything().contains("Edit subject and attachments (1)")).isEqualTo(end.equals("confirm"));
         dialogs.close(sender);
         time.advanceTicks(5);
         assertThat(carried()).isEqualTo(3);
@@ -339,12 +412,16 @@ class ComposePageTest {
         assertThat(carried()).isEqualTo(3);
         click(AttachmentSelectorPage.CANCEL_SLOT, ClickType.LEFT);
         time.advanceTicks(5);
-        assertThat(dialogs.current(sender)).isPresent();
+        assertThat(onSecondPage()).isTrue();
     }
 
     private void openWith(MailService mail) {
+        openWith(mail, ComposePage.Draft.BLANK);
+    }
+
+    private void openWith(MailService mail, ComposePage.Draft draft) {
         ItemStack gift = new ItemStack(Material.DIAMOND, 3);
-        new ComposePage(ui, scheduler, messages, sender, mail).open(ComposePage.Draft.BLANK, gift);
+        new ComposePage(ui, scheduler, messages, sender, mail).open(draft, gift);
         time.advanceTicks(5);
     }
 
@@ -378,14 +455,18 @@ class ComposePageTest {
         assertThat(carried()).isEqualTo(3);
     }
 
-    @Test
-    void nameFoundAfterThePageClosedSendsNothing() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nameFoundAfterThePageClosedSendsNothing(boolean sending) {
         var slow = spy(service);
         var found = new ArrayList<Consumer<UUID>>();
         doAnswer(call -> found.add(call.getArgument(2))).when(slow)
                 .resolveReceiver(any(), any(), any(), any());
-        openWith(slow);
-        submit(friend.getName(), "Gift", "text");
+        openWith(slow, sending ? new ComposePage.Draft(friend.getName(), "Gift", "") : ComposePage.Draft.BLANK);
+        if (sending) send("text");
+        else dialogs.submit(sender, address(friend.getName(), "Gift"));
+        time.advanceTicks(10);
+        assertThat(found).hasSize(1);
         sender.disconnect();
         assertThat(carried()).isEqualTo(3);
         found.getFirst().accept(friend.getUniqueId());
@@ -409,51 +490,120 @@ class ComposePageTest {
         await(() -> everything().contains("How are you?"));
         if (pack) dialogs.clickKey(sender, "reply-" + id);
         else dialogs.clickName(sender, "Reply");
-        await(() -> everything().contains("Write mail") && everything().contains("Add attachments"));
-        if (!pack) assertThat(dialogs.current(sender).orElseThrow().values()).isEqualTo(typed(friend.getName(), "Re: Hi", ""));
+        await(this::onSecondPage);
+        if (!pack) assertThat(shown()).contains("To " + friend.getName() + ": Re: Hi");
         told();
-        submit(friend.getName(), "Re: Hi", "Fine");
+        send("Fine");
         await(() -> everything().contains("Mail sent to " + friend.getName()));
         assertThat(service.getInbox(friend.getUniqueId())).singleElement()
                 .satisfies(mail -> assertThat(mail.getContent()).isEqualTo("Fine"));
         assertThat(told()).containsExactly("Mail sent to " + friend.getName() + "!");
     }
 
+    /** Both pages without and with a refusal, at 1280x720 and GUI scale 3, where a form has 174 pixels. */
     @ParameterizedTest
     @ValueSource(strings = {"en", "zh", "long"})
     void drawsEveryStateWithinTheLimits(String code) {
         String language = code.equals("zh") ? "zh" : "en";
+        boolean overridden = code.equals("long");
         var texts = TestMessages.forCode(language);
-        if (code.equals("long")) texts.overridePanelLabels("&n" + "Long label ".repeat(32));
+        if (overridden) texts.overridePanelLabels("&n" + "Long label ".repeat(32));
+        var name = com.ultikits.ultitools.text.Arg.string("player", "W".repeat(16));
+        var unknown = Text.of(texts.key("mail.send.lookup_failed"), name);
+        var tooLarge = Text.of(texts.key("mail.send.attachments_too_large"));
         var mail = spy(service);
+        var found = new boolean[1];
         doAnswer(call -> {
-            call.<Consumer<Text>>getArgument(3).accept(Text.of(texts.key("mail.send.lookup_failed"),
-                    com.ultikits.ultitools.text.Arg.string("player", "W".repeat(16))));
+            if (found[0]) call.<Consumer<UUID>>getArgument(2).accept(friend.getUniqueId());
+            else call.<Consumer<Text>>getArgument(3).accept(unknown);
             return null;
         }).when(mail).resolveReceiver(any(), any(), any(), any());
+        doAnswer(call -> {
+            call.<Consumer<Text>>getArgument(6).accept(tooLarge);
+            return false;
+        }).when(mail).sendMail(any(), any(UUID.class), any(), any(), any(), any(), any());
         var probe = new DialogProbe();
         new ComposePage(probe.ui, new TestScheduler(), texts, sender, mail)
                 .open(new ComposePage.Draft("W".repeat(16), "字".repeat(50), "字".repeat(500)), new ItemStack(Material.DIAMOND));
-        var locale = Locale.forLanguageTag(language);
-        for (boolean refused : new boolean[]{false, true}) {
-            var scope = TestLayout.scope(probe.layout, locale, text -> texts.render(text, locale));
-            var drawing = TestLayout.record(probe.layout, scope);
-            var form = (FormPage<?>) probe.layout.root();
-            int bytes = MailboxPageTest.jsonBytes(probe.layout.root(), scope);
-            System.out.println(code + " write mail layout JSON bytes " + bytes);
-            assertThat(bytes).isGreaterThan(2000).isLessThan(120 * 1024);
-            assertThat(form.form().inputs()).hasSize(3);
-            if (!code.equals("long")) {
-                assertThat(drawing.lines()).contains(language.equals("en") ? "Write mail" : "写信",
-                        language.equals("en") ? "Attachments: 1" : "附件 1 组");
-                assertThat(String.join("", drawing.lines()).contains(language.equals("en") ? "could not be looked up" : "无法查询"))
-                        .isEqualTo(refused);
-            }
-            if (!refused) {
-                probe.selectAction(form.submit(com.ultikits.ultitools.ui.FormResponse.of(form.form(), values(form))));
-            }
+        boolean en = language.equals("en");
+
+        check(probe, texts, language, code + " message", null, 166, 1);
+        press(probe);
+        check(probe, texts, language, code + " address refused", unknown, en ? 200 : 191, 2);
+        found[0] = true;
+        press(probe);
+        press(probe);
+        check(probe, texts, language, code + " message refused", tooLarge, en ? 193 : 184, 1);
+        if (!overridden) {
+            assertThat(labels(probe, texts, language)).contains("字".repeat(50),
+                    en ? "Edit subject and attachments (1)" : "改标题和附件（附件 1 组）");
+        }
+        probe.selectAction(secondary(probe).action());
+        check(probe, texts, language, code + " address", null, 173, 2);
+        if (!overridden) {
+            assertThat(labels(probe, texts, language)).contains(en ? "Write mail" : "写信",
+                    en ? "Attachments: 1" : "附件 1 组");
         }
         ComposePage.cancel(sender);
+    }
+
+    private static com.ultikits.ultitools.ui.layout.BuildScope scope(DialogProbe probe, TestMessages texts, String language) {
+        var locale = Locale.forLanguageTag(language);
+        return TestLayout.scope(probe.layout, locale, text -> texts.render(text, locale));
+    }
+
+    /** What the header and the button below the form say. */
+    private static List<String> labels(DialogProbe probe, TestMessages texts, String language) {
+        var scope = scope(probe, texts, language);
+        var found = new ArrayList<String>();
+        for (var part : List.of(((FormPage<?>) probe.layout.root()).header(), secondary(probe))) {
+            MailboxPageTest.collectLabels(part, scope, found);
+        }
+        return found;
+    }
+
+    private static com.ultikits.ultitools.ui.layout.Node.Target<?> secondary(DialogProbe probe) {
+        return (com.ultikits.ultitools.ui.layout.Node.Target<?>) ((FormPage<?>) probe.layout.root()).controls().values()
+                .iterator().next();
+    }
+
+    private static void press(DialogProbe probe) {
+        var form = (FormPage<?>) probe.layout.root();
+        probe.selectAction(form.submit(com.ultikits.ultitools.ui.FormResponse.of(form.form(), values(form))));
+    }
+
+    private static void check(DialogProbe probe, TestMessages texts, String language, String page, Text refusal,
+                              int height, int inputs) {
+        var scope = scope(probe, texts, language);
+        var form = (FormPage<?>) probe.layout.root();
+        int bytes = MailboxPageTest.jsonBytes(probe.layout.root(), scope);
+        System.out.println(page + " layout JSON bytes " + bytes);
+        assertThat(bytes).isGreaterThan(2000).isLessThan(120 * 1024);
+        assertThat(form.form().inputs()).hasSize(inputs);
+        assertThat(probe.leave(texts)).isEqualTo(TestMessages.plainOf(Text.of(texts.key("mail.gui.leave")), texts));
+        assertThat(probe.layout.parts().style(probe.layout.theme(), com.ultikits.ultitools.ui.layout.LayoutPart.PLATE,
+                probe.layout.partState()).fill()).isEqualTo(0x151929);
+
+        // The framework rounds the header up to rows of 9 and puts 10 pixels above every field.
+        var header = ((com.ultikits.ultitools.ui.layout.UiComponent<?>) form.header()).build(scope);
+        int top = 9 * Math.ceilDiv(((com.ultikits.ultitools.ui.layout.Node.Stack<?>) header).height(), 9);
+        int fields = form.form().inputs().stream().mapToInt(input -> ((com.ultikits.ultitools.ui.TextInput) input).maxLines() > 1
+                ? 79 : 43).sum();
+        assertThat(top + fields + 38 + 22).as(page).isEqualTo(height);
+        assertThat(top + fields + 30).as(page + " submit button").isLessThanOrEqualTo(174);
+
+        // A secondary button is the module's own face: no border around it.
+        var face = (com.ultikits.ultitools.ui.layout.Node.Stack<?>) secondary(probe).child();
+        assertThat(face.width()).isEqualTo(278);
+        assertThat(face.layers()).noneMatch(layer -> layer.child() instanceof com.ultikits.ultitools.ui.layout.Node.Box<?> box
+                && box.style().border() != null);
+
+        var shown = new ArrayList<String>();
+        MailboxPageTest.collectFittingLabels(header, scope, shown);
+        if (refusal != null) {
+            String reason = scope.plain(refusal).replace(" ", "");
+            assertThat(String.join("", shown).replace(" ", "")).as(page).contains(reason);
+        }
     }
 
     private static Map<com.ultikits.ultitools.ui.FormInput<?>, Object> values(FormPage<?> page) {

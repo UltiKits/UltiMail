@@ -118,6 +118,21 @@ final class Harbor<A> {
                 compact ? FontSize.SMALL : FontSize.BODY, ACCENT, false, END)));
     }
 
+    /** The face of a secondary button in the 278 by 15 pixels that a form leaves for it. */
+    Node<A> formButton(Text title, A action) {
+        var c = Canvas.<A>builder(278, 15);
+        c.at(0, 0, tile(278, 15, 0x0d1120, 1)).at(0, 0, tile(278, 14, 0x38435c, 1));
+        rect(c, 2, 0, 274, 1, 0x57647d);
+        rect(c, 1, 13, 276, 1, 0x283041);
+        c.at(3, 4, label(title, 272, FontSize.BODY, WHITE, false, CENTER));
+        return Node.target(title, action, c.build());
+    }
+
+    /** The strip that says how an action ended. */
+    Node<A> strip(int height, boolean success) {
+        return tile(288, height, success ? SKY : 0x4a2a35, 1);
+    }
+
     Node<A> button(int width, Text title, A action, String key, boolean primary) {
         int bg = action == null ? 0x242b40 : primary ? ACCENT : 0x38435c;
         var c = Canvas.<A>builder(width, 18);
@@ -146,10 +161,9 @@ final class Harbor<A> {
     Node<A> arrow(boolean next, A action, Text title, String key) {
         var c = Canvas.<A>builder(27, 16);
         c.at(0, 0, tile(27, 16, action == null ? CARD : 0x30394f, 1));
-        for (int i = 0; i < 5; i++) {
-            int w = i == 0 || i == 4 ? 1 : 2;
-            int dx = i == 2 ? 1 : 0;
-            rect(c, 12 + (next ? dx : 3 - w - dx), 6 + i, w, 1, action == null ? LOW : ACCENT);
+        for (int i = 0; i < 7; i++) {
+            int tip = Math.min(i, 6 - i);
+            rect(c, 11 + (next ? tip : 3 - tip), 4 + i, 2, 1, action == null ? LOW : ACCENT);
         }
         return action == null ? c.build() : Node.target(title, action, c.build()).key(key);
     }

@@ -91,7 +91,7 @@ public class SendMailCommand extends BaseCommandExecutor {
     private static final String CHAT = "--chat";
 
     /**
-     * {@code /sendmail <player> <subject> [attach]} opens the page that writes a mail, with these values filled in.
+     * {@code /sendmail <player> [<subject> [attach]]} opens the page that writes a mail, with these values filled in.
      * {@code /sendmail --chat <player> <subject> [attach]} asks for the text in chat. The subject may hold several words. A final word
      * {@code attach} takes the attachment path and the words before it are the subject (see
      * {@link TrailingFlag}); an empty subject starts nothing and shows the help.
@@ -107,6 +107,10 @@ public class SendMailCommand extends BaseCommandExecutor {
             }
             receiver = words[0];
             words = Arrays.copyOfRange(words, 1, words.length);
+        }
+        if (!chat && (words == null || words.length == 0)) {
+            compose(sender, new ComposePage.Draft(receiver, "", ""), false);
+            return;
         }
         TrailingFlag parsed = TrailingFlag.split(words, "attach");
         if (parsed.getText().isEmpty()) {
@@ -144,7 +148,7 @@ public class SendMailCommand extends BaseCommandExecutor {
         }
         // The server cannot tell whether a client shows dialogs when a proxy or plugin translates its version.
         String command = "/sendmail " + CHAT + " " + (draft.receiver().isEmpty() ? ""
-            : draft.receiver() + " " + draft.subject() + (attach ? " attach" : ""));
+            : draft.receiver() + " " + (draft.subject().isEmpty() ? "" : draft.subject() + (attach ? " attach" : "")));
         sender.sendMessage(messages.render(messages.key("mail.compose.chat_hint"), sender)
             .clickEvent(ClickEvent.suggestCommand(command)));
     }

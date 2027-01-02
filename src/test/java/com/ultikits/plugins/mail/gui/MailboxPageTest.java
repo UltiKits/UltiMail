@@ -85,7 +85,7 @@ class MailboxPageTest {
                 .filter(label -> label.contains("Gift")).findFirst().orElseThrow();
         dialogs.clickName(player, button);
         time.advanceTicks(20);
-        assertThat(dialogs.current(player).orElseThrow().body()).contains("Hello");
+        assertThat(String.join("\n", dialogs.current(player).orElseThrow().body()).lines()).contains("Hello");
         verify(service, never()).claimAttachment(any(), any());
         dialogs.clickName(player, "Claim attachments");
         time.advanceTicks(20);
@@ -324,7 +324,9 @@ class MailboxPageTest {
             if (result.equals("gone")) {
                 assertThat(display.lines()).contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.gui.gone"))));
             } else {
-                String expected = TestMessages.plainOf(probe.choice.body().getFirst(), messages);
+                String body = TestMessages.plainOf(probe.choice.body().getFirst(), messages);
+                if (probe.choice.columns() == 2) MailboxGUIClaimTest.assertPlainFits(probe.choice, body);
+                String expected = body.lines().findFirst().orElseThrow();
                 assertThat(String.join("", display.lines())).as(result).contains(expected);
             }
             if (!mail.isCommandsExecuted()) {
@@ -500,12 +502,12 @@ class MailboxPageTest {
         // Unclaimed items: the question says to claim first and offers no deletion.
         press(probe, scope, plain, "delete-a", 3);
         checkSize(probe.layout, scope, code + " delete refused");
-        assertThat(canvas(probe.layout, scope).height()).isEqualTo(108);
+        assertThat(canvas(probe.layout, scope).height()).isEqualTo(117);
         assertThat(keys(probe, scope)).containsExactly("cancel-a");
         assertThat(probe.choice.options()).hasSize(1);
         String first = scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.claim_first")));
         assertThat(String.join("", TestLayout.record(probe.layout, scope).lines())).contains(first);
-        assertThat(TestMessages.plainOf(probe.choice.body().getLast(), messages)).isEqualTo(first);
+        assertThat(TestMessages.plainOf(probe.choice.body().getLast(), messages)).endsWith("\n" + first);
         press(probe, scope, plain, "cancel-a", 0);
         assertThat(keys(probe, scope)).contains("claim-a");
 
@@ -541,6 +543,74 @@ class MailboxPageTest {
                 .contains(scope.plain(com.ultikits.ultitools.text.Text.of(messages.key("mail.delete.success"))));
         checkSize(probe.layout, scope, code + " empty inbox");
         verify(service, times(2)).recordDeletion(mail, player.getUniqueId());
+    }
+
+    /** The result of an action is a strip of its own. The header, the mails and the page arrows stay. */
+    @ParameterizedTest
+    @CsvSource({"en,true", "zh,true", "en,false", "zh,false"})
+    void resultKeepsTheHeaderAndTheMails(String code, boolean success, ServerMock server) {
+        var player = server.addPlayer("reader");
+        player.setOp(true);
+        var messages = TestMessages.forCode(code);
+        var service = mock(MailService.class);
+        var mails = new ArrayList<MailData>();
+        for (int i = 0; i < 9; i++) {
+            var mail = letterFrom("SYSTEM");
+            mail.setId("m" + i);
+            mails.add(mail);
+        }
+        when(service.getInbox(any())).thenAnswer(call -> java.util.List.copyOf(mails));
+        when(service.recordDeletion(any(), any())).thenReturn(success);
+        var probe = new DialogProbe();
+        new MailboxGUI(probe.ui, new TestScheduler(), messages, player, service).open();
+        var locale = Locale.forLanguageTag(code);
+        var scope = TestLayout.scope(probe.layout, locale, t -> messages.render(t, locale));
+        assertThat(probe.leave(messages)).isEqualTo(code.equals("en") ? "Leave" : "离开");
+        var before = TestLayout.record(probe.layout, scope);
+        assertThat(colors(canvas(probe.layout, scope), scope)).doesNotContain(0x4a2a35);
+        int rows = (int) keys(probe, scope).stream().filter(key -> key.startsWith("read-")).count();
+
+        probe.selectAction(before.clickKey("read-m0"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("delete-m0"));
+        probe.selectAction(TestLayout.record(probe.layout, scope).clickKey("erase-m0"));
+        checkSize(probe.layout, scope, code + " inbox with a result");
+        var after = TestLayout.record(probe.layout, scope);
+        assertThat(after.lines()).contains(code.equals("en") ? "Inbox" : "收件箱", "1 / 2");
+        assertThat(keys(probe, scope).stream().filter(key -> key.startsWith("read-"))).hasSize(rows);
+        assertThat(keys(probe, scope)).contains("next", "write");
+        var drawn = colors(canvas(probe.layout, scope), scope);
+        assertThat(drawn.contains(0x4a2a35)).isEqualTo(!success);
+        var shown = new ArrayList<String>();
+        collectFittingLabels(canvas(probe.layout, scope), scope, shown);
+        String said = scope.plain(com.ultikits.ultitools.text.Text.of(
+                messages.key(success ? "mail.delete.success" : "mail.delete.not_recorded")));
+        assertThat(String.join("", shown).replace(" ", "")).contains(said.replace(" ", ""));
+    }
+
+    private static java.util.List<Integer> colors(Node<?> node, BuildScope scope) {
+        var found = new ArrayList<Integer>();
+        if (node instanceof Node.Stack<?> stack) stack.layers().forEach(layer -> found.addAll(colors(layer.child(), scope)));
+        else if (node instanceof Node.Target<?> target) found.addAll(colors(target.child(), scope));
+        else if (node instanceof UiComponent<?> component) found.addAll(colors(component.build(scope), scope));
+        else if (node instanceof Node.Box<?> box) {
+            if (box.style().fill() != null) found.add(box.style().fill());
+            found.addAll(colors(box.child(), scope));
+        }
+        return found;
+    }
+
+    /** A page arrow is 5 by 7 pixels in the middle of a 27 by 16 key. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void arrowsAreDrawnInPixels(boolean next) {
+        var target = (Node.Target<Object>) new Harbor<Object>().arrow(next, new Object(), com.ultikits.ultitools.text.Text.plain("x"));
+        var key = (Node.Stack<Object>) target.child();
+        assertThat(key.width()).isEqualTo(27);
+        assertThat(key.height()).isEqualTo(16);
+        var dots = key.layers().stream().skip(1).toList();
+        assertThat(dots).extracting(layer -> layer.y()).containsExactly(4, 5, 6, 7, 8, 9, 10);
+        assertThat(dots).extracting(layer -> layer.x())
+                .containsExactly(next ? new Integer[]{11, 12, 13, 14, 13, 12, 11} : new Integer[]{14, 13, 12, 11, 12, 13, 14});
     }
 
     private static void press(DialogProbe probe, BuildScope scope, boolean plain, String key, int option) {
@@ -593,10 +663,19 @@ class MailboxPageTest {
         checkSize(probe.layout, scope, "long overrides delete question");
     }
 
+    static void collectLabels(Node<?> node, BuildScope scope, java.util.List<String> lines) {
+        if (node instanceof Node.Stack<?> stack) stack.layers().forEach(l -> collectLabels(l.child(), scope, lines));
+        else if (node instanceof Node.Target<?> target) collectLabels(target.child(), scope, lines);
+        else if (node instanceof UiComponent<?> component) collectLabels(component.build(scope), scope, lines);
+        else if (node instanceof Node.Box<?> box) collectLabels(box.child(), scope, lines);
+        else if (node instanceof Node.Label<?> label) lines.add(scope.plain(label.text()));
+    }
+
     /** Labels that are drawn whole. A wider one would end in an ellipsis. */
-    private static void collectFittingLabels(Node<?> node, BuildScope scope, java.util.List<String> lines) {
+    static void collectFittingLabels(Node<?> node, BuildScope scope, java.util.List<String> lines) {
         if (node instanceof Node.Stack<?> stack) stack.layers().forEach(l -> collectFittingLabels(l.child(), scope, lines));
         else if (node instanceof Node.Target<?> target) collectFittingLabels(target.child(), scope, lines);
+        else if (node instanceof UiComponent<?> component) collectFittingLabels(component.build(scope), scope, lines);
         else if (node instanceof Node.Box<?> box) {
             if (box.child() instanceof Node.Label<?> label) {
                 if (scope.width(label.text(), label.size(), label.bold()) <= box.style().width()) lines.add(scope.plain(label.text()));
@@ -726,6 +805,8 @@ class MailboxPageTest {
     // Public layout input only. TestLayout does not expose the client-side font encoding.
     private static void checkSize(Layout<?> layout, BuildScope scope, String page) {
         var leave = layout.parts().style(layout.theme(), LayoutPart.LEAVE, layout.partState());
+        var plate = layout.parts().style(layout.theme(), LayoutPart.PLATE, layout.partState());
+        assertThat(plate.fill()).isEqualTo(0x151929);
         assertThat(leave.fill()).isEqualTo(0x252c41);
         assertThat(leave.textColor()).isEqualTo(0xc0c9df);
         assertThat(leave.topLeftRadius()).isZero();

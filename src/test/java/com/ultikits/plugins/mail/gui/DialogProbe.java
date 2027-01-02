@@ -41,6 +41,11 @@ final class DialogProbe {
         return choice.options().stream().filter(option -> !option.value().toString().startsWith("Write[")).toList();
     }
 
+    /** The button that leaves the plain dialog. */
+    String leave(com.ultikits.plugins.mail.utils.TestMessages messages) {
+        return com.ultikits.plugins.mail.utils.TestMessages.plainOf(flow.labels().cancel(), messages);
+    }
+
     void select(int index) {
         selectAction(((com.ultikits.ultitools.ui.ChoiceOption<?>) options().get(index)).value());
     }

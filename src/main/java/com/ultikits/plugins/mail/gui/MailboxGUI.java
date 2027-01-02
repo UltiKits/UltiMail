@@ -105,7 +105,7 @@ public class MailboxGUI {
         var world = player.getWorld();
         visible().thenAcceptAsync(mails -> {
             if (!allowed(world)) return;
-            new Session(world).start(show(mails, 1, result));
+            new Session(world).start(show(mails, 1, result, true));
         }, scheduler.entity(player)).exceptionally(error -> {
             if (!(error.getCause() instanceof java.util.concurrent.RejectedExecutionException)) {
                 org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING, "UltiMail dialog", error);
@@ -136,7 +136,8 @@ public class MailboxGUI {
                         if (next.draft() == null) return UiPage.next(next);
                         draft = next.draft();
                         return UiPage.end();
-                    }, scheduler.entity(player))).show(ui, player);
+                    }, scheduler.entity(player)))
+                    .labels(UiPage.Labels.DEFAULT.withCancel(Text.of(messages.key("mail.gui.leave")))).show(ui, player);
             session.result().thenAccept(result -> {
                 if (draft == null || !(result instanceof UiResult.Completed<Ack>)) return;
                 new ComposePage(ui, scheduler, messages, player, mailService, true).open(draft);
@@ -167,20 +168,25 @@ public class MailboxGUI {
     }
 
     private static Layout.Builder<Action> stationery(Layout.Builder<Action> layout) {
-        return layout.noTitle().style(LayoutPart.LEAVE, (style, state) ->
+        return layout.noTitle().style(LayoutPart.PLATE, (style, state) -> style.fill(INK).border(0x57647d))
+                .style(LayoutPart.LEAVE, (style, state) ->
                 style.fill(Harbor.CARD).textColor(MUTED).radius(0).border(0x0d1120));
     }
 
     private Screen list(List<MailData> mails, int requested, Text feedback) {
+        return list(mails, requested, feedback, false);
+    }
+
+    private Screen list(List<MailData> mails, int requested, Text feedback, boolean success) {
         if (feedback != null) messages.send(player, feedback);
-        return show(mails, requested, feedback);
+        return show(mails, requested, feedback, success);
     }
 
     private boolean canWrite() {
         return !sent && player.hasPermission("ultimail.send");
     }
 
-    private Screen show(List<MailData> mails, int requested, Text feedback) {
+    private Screen show(List<MailData> mails, int requested, Text feedback, boolean success) {
         Arg name = Arg.string("player", player.getName());
         Text title = sent ? Text.of(messages.key("mail.gui.sent.title"), name)
                 : Text.of(messages.key("mail.gui.inbox.title"), name);
@@ -189,38 +195,41 @@ public class MailboxGUI {
         boolean single = sent && mails.size() == 1;
         boolean write = canWrite();
         int perPage = write ? SLOTS_ABOVE_WRITE : SLOTS_PER_PAGE;
-        int pitch = write ? 17 : 18;
+        // Closer rows leave room for the result, so a page shows the same mails with and without one.
+        int pitch = feedback != null ? 14 : write ? 17 : 18;
+        int total = Math.max(1, Math.ceilDiv(mails.size(), perPage));
+        int page = Math.clamp(requested, 1, total);
+        int start = (page - 1) * perPage;
         int rows = Math.min(mails.size(), perPage);
+        int strip = mails.isEmpty() ? 66 : single ? 86 : 24 + pitch * rows;
         int height = single || mails.isEmpty() ? 90 : Math.min(162, 24 + pitch * rows);
-        if (write) height = mails.isEmpty() ? 108 : 43 + pitch * rows;
+        if (feedback != null && !mails.isEmpty()) height = strip + 20;
+        if (write) height = mails.isEmpty() ? 108 : height + 19;
+        // The client centers a page that does not fill its last text row.
+        if (write || feedback != null) height = 9 * Math.ceilDiv(height, 9);
         var inbox = Canvas.<Action>builder(288, height);
-        if (feedback == null || mails.isEmpty()) {
-            Arg count = Arg.number("count", mails.size());
-            if (sent) {
-                boolean compact = mails.size() > 1;
-                Text owner = msg(messages.key("mail.panel.sent.owner"), name, count);
-                ART.sentHeader(inbox, msg(messages.key("mail.panel.sent.title")), owner, compact, player.getName().length() > 9);
-            } else {
-                boolean longName = player.getName().length() > 7;
-                ART.header(inbox, msg(messages.key("mail.panel.inbox")), null, true, longName);
-                Text owner = msg(messages.key("mail.panel.owner"), name, count);
-                Text unread = msg(messages.key("mail.panel.unread"), Arg.number("count", mails.stream().filter(m -> !m.isRead()).count()));
-                inbox.at(54, 9, Node.hover(owner, owner, ART.label(owner, longName ? 107 : 52, BODY, MUTED, false, START)));
-                inbox.at(161, 9, Node.hover(unread, unread, ART.label(unread, 41, SMALL, ACCENT, false, CENTER)));
-            }
+        Arg amount = Arg.number("count", mails.size());
+        if (sent) {
+            boolean compact = mails.size() > 1;
+            Text owner = msg(messages.key("mail.panel.sent.owner"), name, amount);
+            ART.sentHeader(inbox, msg(messages.key("mail.panel.sent.title")), owner, compact, player.getName().length() > 9);
+        } else {
+            boolean longName = player.getName().length() > 7;
+            ART.header(inbox, msg(messages.key("mail.panel.inbox")), null, true, longName);
+            Text owner = msg(messages.key("mail.panel.owner"), name, amount);
+            Text unread = msg(messages.key("mail.panel.unread"), Arg.number("count", mails.stream().filter(m -> !m.isRead()).count()));
+            inbox.at(54, 9, Node.hover(owner, owner, ART.label(owner, longName ? 107 : 52, BODY, MUTED, false, START)));
+            inbox.at(161, 9, Node.hover(unread, unread, ART.label(unread, 41, SMALL, ACCENT, false, CENTER)));
         }
+        if (feedback != null) inbox.at(0, strip, outcome(panel(feedback), success));
         Text compose = Text.of(messages.key("mail.compose.title"));
         if (write) inbox.at(0, height - 18, ART.button(288, panel(compose), new Write(), "write", false));
         if (mails.isEmpty()) {
             Text empty = Text.of(messages.key("mail.gui.empty"));
             inbox.at(136, 29, Node.icon(UiIcon.item(Material.PAPER), 16));
             inbox.at(0, 54, ART.label(panel(empty), 288, BODY, WHITE, false, CENTER));
-            if (feedback != null) inbox.at(1, 66, result(panel(feedback), 285, 2, GOLD));
             return new Screen(1, layout.root(inbox.build()).build());
         }
-        int total = Math.ceilDiv(mails.size(), perPage);
-        int page = Math.clamp(requested, 1, total);
-        int start = (page - 1) * perPage;
         var plain = Choice.<Action>builder(title).theme(Theme.DARK);
         Text count = Text.of(mails.size() == 1 ? messages.key("mail.gui.total_one") : messages.key("mail.gui.total"), Arg.number("count", mails.size()));
         plain.addBody(feedback == null ? count : feedback);
@@ -248,7 +257,7 @@ public class MailboxGUI {
                 inbox.at(0, 31, Node.target(playerText(literal(mail.getSubject())), read, sentCard(mail)).key("read-" + mail.getId()).hint(tip));
                 continue;
             }
-            int h = index == 7 ? 13 : 16;
+            int h = feedback != null || index == 7 ? 13 : 16;
             var row = Canvas.<Action>builder(288, h);
             boolean seen = mail.isRead();
             ART.rect(row, 0, 0, 288, h, seen ? 0x1d2335 : index % 2 == 0 ? 0x2a3146 : Harbor.CARD);
@@ -268,9 +277,6 @@ public class MailboxGUI {
         }
         navigation(plain, page, total, Browse::new);
         pages(inbox, 9, page, total, Browse::new);
-        if (feedback != null) {
-            inbox.at(1, 1, result(panel(feedback), total > 1 ? 199 : 285, 2, GOLD));
-        }
         return new Screen(page, layout.root(inbox.build()).fallback(plain.build()).build());
     }
 
@@ -363,41 +369,51 @@ public class MailboxGUI {
 
     private record Line(Text text, ItemStack item) {}
 
-    // Native dialogs add spacing between bodies. Let the client wrap each paragraph.
-    private List<List<Text>> plainPages(List<String> paragraphs, List<Line> attachments) {
-        final int budget = 170;
+    /**
+     * The text of a native dialog, in pages that leave its buttons in view. A dialog puts 18 pixels between two
+     * texts, so a page is one text whose lines are broken here.
+     */
+    private List<List<Text>> plainPages(List<String> paragraphs, List<Line> attachments, int rows) {
+        var lines = new ArrayList<Text>();
+        for (String paragraph : paragraphs) {
+            for (String line : PlainLines.wrap(paragraph)) {
+                lines.add(Text.of(messages.key("mail.detail.content"), Arg.string("content", line)));
+            }
+        }
         var pages = new ArrayList<List<Text>>();
         pages.add(new ArrayList<>());
-        int room = budget;
-        for (String paragraph : paragraphs) {
-            int start = 0;
-            int remaining = paragraph.codePointCount(0, paragraph.length());
-            do {
-                if (room == 0 || pages.getLast().size() == 5) {
-                    pages.add(new ArrayList<>());
-                    room = budget;
-                }
-                int length = Math.min(room, remaining);
-                int end = paragraph.offsetByCodePoints(start, length);
-                pages.getLast().add(Text.of(messages.key("mail.detail.content"),
-                        Arg.string("content", paragraph.substring(start, end))));
-                room -= length;
-                remaining -= length;
-                start = end;
-            } while (remaining > 0);
+        int room = rows;
+        for (Text line : lines) {
+            if (room == 0) {
+                pages.add(new ArrayList<>());
+                room = rows;
+            }
+            pages.getLast().add(line);
+            room--;
         }
         for (Line item : attachments) {
-            if (pages.getLast().size() == 5) pages.add(new ArrayList<>());
+            // The client breaks these, because it also translates them.
+            int needed = Math.min(rows, PlainLines.wrap(plain(item.text())).size());
+            if (room < needed) {
+                pages.add(new ArrayList<>());
+                room = rows;
+            }
             pages.getLast().add(item.text());
+            room -= needed;
         }
         return pages;
+    }
+
+    private Text joined(List<Text> lines) {
+        return Text.literal(Component.join(net.kyori.adventure.text.JoinConfiguration.newlines(),
+                lines.stream().map(line -> messages.render(line, player)).toList()));
     }
 
     private Screen detail(MailData mail, int listPage, int requested, Text feedback, boolean received) {
         String full = Objects.toString(mail.getSubject(), "");
         String title = subjectTitle(full);
         var layout = Layout.<Action>builder(playerText(literal(title))).theme(Theme.DARK).appearance(Layout.Appearance.PANEL);
-        var plain = Choice.<Action>builder(literal(title)).theme(Theme.DARK);
+        var plain = Choice.<Action>builder(literal(title)).theme(Theme.DARK).columns(2);
         var attachments = new ArrayList<Line>();
         if (mail.hasItems()) {
             for (var item : mailService.attachmentPreview(mail)) {
@@ -411,17 +427,21 @@ public class MailboxGUI {
         var paragraphs = new ArrayList<String>();
         if (!title.equals(full)) paragraphs.add(full);
         Objects.toString(mail.getContent(), "").lines().forEach(paragraphs::add);
-        var bodies = plainPages(paragraphs, attachments);
+        // Ten lines stay above three rows of buttons. The header takes two or three, a notice about commands up to five.
+        // The size of a page does not depend on the notice, or turning the page would skip lines.
+        var bodies = plainPages(paragraphs, attachments, !sent && mail.hasCommands() ? 5 : mail.hasItems() ? 7 : 8);
         int total = bodies.size();
         int page = Math.clamp(requested, 1, total);
         var header = new ArrayList<Text>();
         if (feedback != null) header.add(feedback);
         header.add(sent ? Text.of(messages.key("mail.lore.to"), Arg.string("receiver", person(mail)))
                 : Text.of(messages.key("mail.lore.from"), Arg.string("sender", person(mail))));
-        header.add(time(mail));
-        if (mail.hasItems()) header.add(attachmentStatus(mail));
-        for (Text text : header) plain.addBody(text);
-        bodies.get(page - 1).forEach(plain::addBody);
+        if (feedback == null) {
+            header.add(time(mail));
+            if (mail.hasItems()) header.add(attachmentStatus(mail));
+        }
+        header.addAll(bodies.get(page - 1));
+        plain.addBody(joined(header));
         String id = mail.getId();
         Text back = Text.of(messages.key("mail.gui.back"));
         if (!sent && mail.hasItems() && !mail.isClaimed()) {
@@ -582,23 +602,27 @@ public class MailboxGUI {
         Text from = Text.of(messages.key("mail.lore.from"), Arg.string("sender", person(mail)));
         Text cancel = Text.of(messages.key("mail.delete.cancel"));
         Text delete = Text.of(messages.key("mail.gui.delete"));
-        var plain = Choice.<Action>builder(title).theme(Theme.DARK).addBody(literal(mail.getSubject())).addBody(from)
-                .addBody(time(mail)).addBody(consequence).cancel(Text.of(messages.key("mail.gui.leave")))
+        var lines = new ArrayList<Text>();
+        for (String line : PlainLines.wrap(plain(literal(mail.getSubject())))) lines.add(Text.plain(line));
+        lines.addAll(List.of(from, time(mail), consequence));
+        var plain = Choice.<Action>builder(title).theme(Theme.DARK).columns(2).addBody(joined(lines))
                 .option(new Turn(id, 1), cancel);
         if (!blocked) {
             plain.option(ChoiceOption.<Action>builder(new Erase(id), delete).tone(Tone.DANGER).build());
         }
-        var c = Canvas.<Action>builder(288, 108);
-        ART.header(c, panel(title), null, false, false);
-        c.at(207, 9, ART.label(Text.plain(formatTime(mail.getSentTime())), 78, SMALL, MUTED, false, END));
-        c.at(0, 30, ART.tile(288, 32, CARD, 2));
-        c.at(8, 38, Node.icon(UiIcon.item(mail.hasItems() ? Material.BUNDLE : Material.PAPER), 16));
+        var c = Canvas.<Action>builder(288, 117);
+        var head = Canvas.<Action>builder(288, 26);
+        ART.header(head, panel(title), null, false, false);
+        c.at(0, 3, head.build());
+        c.at(207, 12, ART.label(Text.plain(formatTime(mail.getSentTime())), 78, SMALL, MUTED, false, END));
+        c.at(0, 33, ART.tile(288, 32, CARD, 2));
+        c.at(8, 41, Node.icon(UiIcon.item(mail.hasItems() ? Material.BUNDLE : Material.PAPER), 16));
         Text subject = playerText(literal(mail.getSubject()));
-        c.at(32, 35, Node.hover(subject, literal(mail.getSubject()), ART.label(subject, 250, TITLE, WHITE, true, START)));
-        c.at(32, 49, ART.label(playerText(from), 250, BODY, MUTED, false, START));
-        c.at(6, 67, result(panel(consequence), 276, 2, blocked ? DANGER : MUTED));
-        c.at(0, 90, ART.button(141, panel(cancel), new Turn(id, 1), "cancel-" + id, false));
-        c.at(147, 90, ART.danger(141, panel(delete), blocked ? null : new Erase(id), "erase-" + id, true));
+        c.at(32, 38, Node.hover(subject, literal(mail.getSubject()), ART.label(subject, 250, TITLE, WHITE, true, START)));
+        c.at(32, 52, ART.label(playerText(from), 250, BODY, MUTED, false, START));
+        c.at(6, 70, result(panel(consequence), 276, 2, blocked ? DANGER : MUTED));
+        c.at(0, 93, ART.button(141, panel(cancel), new Turn(id, 1), "cancel-" + id, false));
+        c.at(147, 93, ART.danger(141, panel(delete), blocked ? null : new Erase(id), "erase-" + id, true));
         return new Screen(listPage, stationery(Layout.<Action>builder(panel(title)).theme(Theme.DARK)
                 .appearance(Layout.Appearance.PANEL)).root(c.build()).fallback(plain.build()).build());
     }
@@ -610,13 +634,24 @@ public class MailboxGUI {
             return list(mails, page, Text.of(messages.key("mail.delete.not_recorded")));
         }
         return list(mails.stream().filter(other -> other != mail).toList(), page,
-                Text.of(messages.key("mail.delete.success")));
+                Text.of(messages.key("mail.delete.success")), true);
     }
 
     // Each visible line is measured at the same font size as the label. Extra-long
     // catalogue overrides can continue without repeating a claim or read action.
     private UiComponent<Action> result(Text message, int width, int rows, int color) {
         return scope -> resultLines(scope, message, 0, width, rows, color);
+    }
+
+    /** One or two lines on a strip. The page keeps 20 pixels for it. */
+    private UiComponent<Action> outcome(Text message, boolean success) {
+        return scope -> {
+            boolean two = scope.width(message, SMALL, false) > 276;
+            var c = Canvas.<Action>builder(288, 20);
+            c.at(0, 0, ART.strip(two ? 20 : 14, success));
+            c.at(6, two ? 1 : 4, resultLines(scope, message, 0, 276, two ? 2 : 1, success ? GREEN : DANGER));
+            return c.build();
+        };
     }
 
     private Node<Action> resultLines(BuildScope scope, Text message, int start, int width, int rows,

@@ -238,7 +238,7 @@ class FreeTextTrailingFlagTest {
         @Test
         @DisplayName("an empty subject: nothing starts and the sendmail help is shown")
         void emptySubject() {
-            command.sendMailFreeText(sender, "Alex", new String[0]);
+            command.sendMailFreeText(sender, "Alex", new String[]{"attach"});
             command.sendMailFreeText(sender, "--chat", new String[]{"Alex"});
             verify(command, never()).sendMail(any(), anyString(), anyString());
             verify(command, never()).sendMailWithItems(any(), anyString(), anyString());
