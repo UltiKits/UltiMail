@@ -56,7 +56,7 @@ class UltiMailTest {
         void shouldReturnTrue() {
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.15.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.17.0");
             PluginLogger logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
             withEnglishText(plugin);
@@ -72,7 +72,7 @@ class UltiMailTest {
         void shouldLogEnableMessage() {
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.15.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.17.0");
             PluginLogger logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
             withEnglishText(plugin);
@@ -178,7 +178,7 @@ class UltiMailTest {
 
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.15.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.17.0");
             logger = mock(PluginLogger.class);
             lenient().when(plugin.getLogger()).thenReturn(logger);
             // The warnings render through the module's message service; backed by the real en catalogue.
@@ -229,7 +229,7 @@ class UltiMailTest {
             // @ConfigEntity value and the constructor argument.
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.15.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.17.0");
             when(plugin.operatorConfigPath()).thenCallRealMethod();
 
             String declared = MailConfig.class.getAnnotation(ConfigEntity.class).value();
@@ -246,7 +246,7 @@ class UltiMailTest {
             // server its whole mail module. Simulated with the file lookup itself failing.
             UltiMail plugin = mock(UltiMail.class);
             lenient().when(plugin.runningMinecraftVersion()).thenReturn("1.21.11");
-            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.15.0");
+            lenient().when(plugin.runningFrameworkVersion()).thenReturn("7.17.0");
             logger = mock(PluginLogger.class);
             when(plugin.getLogger()).thenReturn(logger);
             withEnglishText(plugin);

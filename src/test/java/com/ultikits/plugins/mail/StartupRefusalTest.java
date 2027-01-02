@@ -25,8 +25,8 @@ import static org.mockito.Mockito.*;
 class StartupRefusalTest {
 
     @ParameterizedTest
-    @CsvSource({"en,UltiMail needs UltiTools 7.15.0,server: 1.21.11, UltiTools: 7.7.4",
-                "zh,UltiMail 需要 UltiTools 7.15.0,server：1.21.11，UltiTools：7.7.4"})
+    @CsvSource({"en,UltiMail needs UltiTools 7.17.0,server: 1.21.11, UltiTools: 7.7.4",
+                "zh,UltiMail 需要 UltiTools 7.17.0,server：1.21.11，UltiTools：7.7.4"})
     void refusesBeforeEnableWork(String language, String text, String versionPair) {
         UltiMail module = module(language);
         when(module.runningMinecraftVersion()).thenReturn("1.21.11");
@@ -63,9 +63,9 @@ class StartupRefusalTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"garbage,7.15.0", "1.20.6,7.15.0", ",7.15"})
+    @CsvSource({"garbage,7.17.0", "1.20.6,7.17.0", ",7.17"})
     void unparseableServerWithCurrentFrameworkIsAllowedSilently(String minecraft, String framework) {
-        // The framework alone decides; an odd server string never blocks a 7.15 core.
+        // The framework alone decides; an odd server string never blocks a 7.17 core.
         UltiMail module = module("en");
         when(module.runningMinecraftVersion()).thenReturn(minecraft);
         when(module.runningFrameworkVersion()).thenReturn(framework);
@@ -89,7 +89,7 @@ class StartupRefusalTest {
     void currentFrameworkIsAllowed() {
         UltiMail module = module("en");
         when(module.runningMinecraftVersion()).thenReturn("26.3");
-        when(module.runningFrameworkVersion()).thenReturn("7.15.0");
+        when(module.runningFrameworkVersion()).thenReturn("7.17.0");
         assertThat(module.registerSelf()).isTrue();
         verify(module.getLogger()).info(contains("UltiMail"));
         verify(module.getLogger(), never()).warn(anyString());

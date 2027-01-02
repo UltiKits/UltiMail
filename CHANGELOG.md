@@ -5,6 +5,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 本文件记录本项目的所有重要更改，格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [Unreleased]
+
+Requires UltiTools-API 7.17.0 or later. Update UltiTools-API first, then stop the server, replace the UltiMail JAR and restart. Settings and stored mail need no migration.
+
+### 中文
+
+需要 UltiTools-API 7.17.0 或更高版本。先更新 UltiTools-API，再停服替换 UltiMail JAR 并启动。配置和已存邮件无需迁移。
+
 ## [5.1.1] - 2027-01-01
 
 Requires UltiTools-API 7.15.0 or later. To upgrade from 5.1.0, stop the server, replace the UltiMail JAR and restart. Settings, translations and stored mail need no migration.

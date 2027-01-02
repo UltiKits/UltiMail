@@ -13,14 +13,14 @@ final class StartupCompatibility {
     private StartupCompatibility() { }
 
     static Decision evaluate(String minecraft, String framework) {
-        // 7.x module: the only floor checked here is the framework's (7.15); the server floor is
+        // 7.x module: the only floor checked here is the framework's (7.17); the server floor is
         // enforced by plugin.yml's api-version, so the Minecraft version no longer gates the
         // decision (it is kept in the signature because the refusal log line names both).
         int[] core = parse(framework);
         if (core == null) {
             return Decision.UNKNOWN;
         }
-        return below(core, 7, 15) ? Decision.REFUSE : Decision.ALLOW;
+        return below(core, 7, 17) ? Decision.REFUSE : Decision.ALLOW;
     }
 
     private static boolean below(int[] version, int major, int minor) {
