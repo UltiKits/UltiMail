@@ -20,7 +20,7 @@ import static com.ultikits.ultitools.ui.layout.Node.Alignment.*;
 /** Immutable scenery and drawing primitives for the harbor stationery. */
 final class Harbor<A> {
     static final int INK = 0x151929, CARD = 0x252c41, MUTED = 0xc0c9df, WHITE = 0xfff9ee,
-            ACCENT = 0xffca80, GOLD = 0xffdb87, GREEN = 0x91edb4, LOW = 0xafbcd4;
+            ACCENT = 0xffca80, GOLD = 0xffdb87, GREEN = 0x91edb4, LOW = 0xafbcd4, DANGER = 0xffa39b;
     private static final int SKY = 0x463444, FAR = 0x82505a, SUN = 0xffba78;
     private final Node<A> compact = vista(55, 21);
     private final Node<A> full = vista(66, 25);
@@ -94,6 +94,28 @@ final class Harbor<A> {
                 Node.<A>text(text).size(size).color(color).bold(bold).overflow(Node.Overflow.ELLIPSIS));
     }
 
+    /**
+     * A sheet of paper, or a bundle for a mail with a gift, in 8 by 8 pixels. The framework can only draw an item this
+     * small on a text line, and no row height that fits a full page puts every row on one.
+     */
+    Node<A> rowIcon(boolean gift) {
+        var c = Canvas.<A>builder(8, 8);
+        if (gift) {
+            rect(c, 3, 0, 3, 1, 0xa85b3a);
+            rect(c, 2, 1, 4, 1, GOLD);
+            rect(c, 1, 2, 6, 6, 0xa85b3a);
+            rect(c, 2, 3, 2, 2, 0xd48a5f);
+            rect(c, 1, 7, 6, 1, 0x6e3626);
+        } else {
+            rect(c, 2, 1, 6, 4, WHITE);
+            rect(c, 1, 2, 6, 4, WHITE);
+            rect(c, 0, 4, 6, 3, WHITE);
+            rect(c, 3, 3, 3, 1, LOW);
+            rect(c, 2, 5, 3, 1, LOW);
+        }
+        return c.build();
+    }
+
     void header(Canvas.Builder<A> c, Text title, Text tip, boolean inbox, boolean wide) {
         int h = inbox ? 22 : 26;
         c.at(0, 0, tile(288, h, SKY, 2));
@@ -118,6 +140,29 @@ final class Harbor<A> {
                 compact ? FontSize.SMALL : FontSize.BODY, ACCENT, false, END)));
     }
 
+    /** The face of a secondary button in the 278 by 15 pixels that a form leaves for it. */
+    Node<A> formButton(Text title, A action) {
+        var c = Canvas.<A>builder(278, 15);
+        c.at(0, 0, tile(278, 15, 0x0d1120, 1)).at(0, 0, tile(278, 14, 0x38435c, 1));
+        rect(c, 2, 0, 274, 1, 0x57647d);
+        rect(c, 1, 13, 276, 1, 0x283041);
+        c.at(3, 4, label(title, 272, FontSize.BODY, WHITE, false, CENTER));
+        return Node.target(title, action, c.build());
+    }
+
+    /** A header that only has room for its title. */
+    Node<A> titleBar(int height) {
+        var c = Canvas.<A>builder(288, height);
+        c.at(0, 0, tile(288, height, SKY, 1));
+        rect(c, 1, height - 1, 286, 1, ACCENT);
+        return c.build();
+    }
+
+    /** The strip that says how an action ended. */
+    Node<A> strip(int width, int height, boolean success) {
+        return tile(width, height, success ? SKY : 0x4a2a35, 1);
+    }
+
     Node<A> button(int width, Text title, A action, String key, boolean primary) {
         int bg = action == null ? 0x242b40 : primary ? ACCENT : 0x38435c;
         var c = Canvas.<A>builder(width, 18);
@@ -128,6 +173,17 @@ final class Harbor<A> {
         return action == null ? c.build() : Node.target(title, action, c.build()).key(key);
     }
 
+    /** Opens a question about something that cannot be undone, or with {@code confirm} answers it. */
+    Node<A> danger(int width, Text title, A action, String key, boolean confirm) {
+        if (action == null) return button(width, title, null, key, false);
+        var c = Canvas.<A>builder(width, 18);
+        c.at(0, 0, tile(width, 18, 0x0d1120, 1)).at(0, 0, tile(width, 16, confirm ? 0x60333f : 0x4a2a38, 1));
+        rect(c, 2, 0, width - 4, 1, confirm ? DANGER : 0x6b3d4c);
+        rect(c, 1, 15, width - 2, 1, 0x35202a);
+        c.at(3, 5, label(title, width - 6, FontSize.BODY, confirm ? 0xffcbc4 : DANGER, false, CENTER));
+        return Node.target(title, action, c.build()).key(key);
+    }
+
     Node<A> arrow(boolean next, A action, Text title) {
         return arrow(next, action, title, next ? "next" : "previous");
     }
@@ -135,10 +191,9 @@ final class Harbor<A> {
     Node<A> arrow(boolean next, A action, Text title, String key) {
         var c = Canvas.<A>builder(27, 16);
         c.at(0, 0, tile(27, 16, action == null ? CARD : 0x30394f, 1));
-        for (int i = 0; i < 5; i++) {
-            int w = i == 0 || i == 4 ? 1 : 2;
-            int dx = i == 2 ? 1 : 0;
-            rect(c, 12 + (next ? dx : 3 - w - dx), 6 + i, w, 1, action == null ? LOW : ACCENT);
+        for (int i = 0; i < 7; i++) {
+            int tip = Math.min(i, 6 - i);
+            rect(c, 11 + (next ? tip : 3 - tip), 4 + i, 2, 1, action == null ? LOW : ACCENT);
         }
         return action == null ? c.build() : Node.target(title, action, c.build()).key(key);
     }

@@ -71,6 +71,8 @@ class AttachmentSelectorQuitTest {
         if (replace) {
             new AttachmentSelectorPage(ui, scheduler, messages, player, 27,
                     items -> { }, () -> { }, service::giveBack).open();
+            // The replacement is registered but waits for the next tick, so the first page closes after the quit.
+            assertThat(countType(player, Material.STONE)).isZero();
         }
 
         // PlayerMock.disconnect() dispatches PlayerQuitEvent synchronously, like

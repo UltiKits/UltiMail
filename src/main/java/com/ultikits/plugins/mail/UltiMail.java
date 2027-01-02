@@ -2,6 +2,7 @@ package com.ultikits.plugins.mail;
 
 import com.ultikits.plugins.mail.config.RemovedConfigKeys;
 import com.ultikits.plugins.mail.entity.MailData;
+import com.ultikits.plugins.mail.gui.ComposePage;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.ultitools.abstracts.UltiToolsPlugin;
 import com.ultikits.ultitools.annotations.Autowired;
@@ -122,6 +123,7 @@ public class UltiMail extends UltiToolsPlugin {
      * commands that are recorded as executed but have not run (UltiKits/UltiMail#131); ends the sends that
      * still wait for their receiver's name to be looked up (UltiKits/UltiMail#136); and ends the broadcasts that
      * still store mails, whose attachment is in a mail already (UltiKits/UltiMail#143).
+     * A page that writes a mail has returned its items when its session ended, unless it was between two sessions.
      * <p>
      * Open attachment selectors need no sweep: on 7.x the framework ends this module's UI
      * sessions BEFORE {@code onUnregister()} runs, and the attachment selector's container commits
@@ -129,6 +131,7 @@ public class UltiMail extends UltiToolsPlugin {
      */
     @Override
     protected void onUnregister() {
+        ComposePage.settleAll();
         if (mailService != null) {
             mailService.cancelOpenSends();
             mailService.cancelWaitingCommands();

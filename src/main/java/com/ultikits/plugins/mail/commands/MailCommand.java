@@ -15,6 +15,7 @@ import com.ultikits.ultitools.text.Messages;
 import com.ultikits.ultitools.text.Text;
 import com.ultikits.ultitools.ui.UiService;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -110,8 +111,9 @@ public class MailCommand extends BaseCommandExecutor {
                     ? "mail.inbox.status.read" : "mail.inbox.status.unread"))),
                 Arg.string("subject", mail.getSubject()),
                 Arg.text("has_items", mail.hasItems()
-                    ? Text.of(messages.key(mail.isClaimed()
-                        ? "mail.inbox.status.claimed" : "mail.inbox.status.has_items"))
+                    ? Text.literal(messages.render(messages.key(mail.isClaimed()
+                        ? "mail.inbox.status.claimed" : "mail.inbox.status.has_items"), player)
+                        .append(Component.space()))
                     : Text.plain("")),
                 Arg.string("sender", mail.getSenderName()));
         }
@@ -236,7 +238,8 @@ public class MailCommand extends BaseCommandExecutor {
         int emptySlots = countEmptySlots(player);
 
         if (emptySlots < requiredSlots) {
-            messages.send(player, messages.key("mail.claim.inventory_full"),
+            messages.send(player, requiredSlots == 1 ? messages.key("mail.claim.inventory_full_one")
+                    : messages.key("mail.claim.inventory_full"),
                 Arg.number("slots", requiredSlots));
             return;
         }
@@ -244,7 +247,8 @@ public class MailCommand extends BaseCommandExecutor {
         MailService.ClaimResult result = mailService.claimAttachment(mail, player);
         switch (result.getStatus()) {
             case CLAIMED:
-                messages.send(player, messages.key("mail.claim.success"),
+                messages.send(player, result.getItems().length == 1 ? messages.key("mail.claim.success_one")
+                        : messages.key("mail.claim.success"),
                     Arg.number("count", result.getItems().length));
                 break;
             case NOT_RECORDED:
@@ -293,9 +297,10 @@ public class MailCommand extends BaseCommandExecutor {
     @CmdMapping(format = "delall", permission = "ultimail.use")
     public void deleteAll(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteAllFromInbox(player.getUniqueId());
-        messages.send(player, messages.key("mail.delete.all_success"),
+        messages.send(player, result.getKept() > 0 ? messages.key("mail.delete.deleted")
+                : messages.key("mail.delete.all_success"),
             Arg.number("count", result.getDeleted()));
-        reportNotRecorded(player, result);
+        reportRemaining(player, result);
     }
 
     /**
@@ -305,16 +310,20 @@ public class MailCommand extends BaseCommandExecutor {
     @CmdMapping(format = "delread", permission = "ultimail.use")
     public void deleteRead(@CmdSender Player player) {
         MailService.DeleteResult result = mailService.deleteReadFromInbox(player.getUniqueId());
-        messages.send(player, messages.key("mail.delete.read_success"),
+        messages.send(player, result.getKept() > 0 ? messages.key("mail.delete.deleted")
+                : messages.key("mail.delete.read_success"),
             Arg.number("count", result.getDeleted()));
-        reportNotRecorded(player, result);
+        reportRemaining(player, result);
     }
 
     /**
-     * Tells the player how many mails of a batch delete the storage could not record; those mails
-     * are still in the inbox (UltiKits/UltiMail#38).
+     * Tells the player how many mails are still in the inbox after a batch delete, because their
+     * attachments are unclaimed or the storage could not record the deletion (UltiKits/UltiMail#38).
      */
-    private void reportNotRecorded(Player player, MailService.DeleteResult result) {
+    private void reportRemaining(Player player, MailService.DeleteResult result) {
+        if (result.getKept() > 0) {
+            messages.send(player, messages.key("mail.delete.kept"), Arg.number("count", result.getKept()));
+        }
         if (result.getNotRecorded() > 0) {
             messages.send(player, messages.key("mail.delete.batch_not_recorded"),
                     Arg.number("count", result.getNotRecorded()));

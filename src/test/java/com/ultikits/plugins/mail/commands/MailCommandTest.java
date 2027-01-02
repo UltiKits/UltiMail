@@ -539,7 +539,7 @@ class MailCommandTest {
             listInbox();
             mailCommand.claim(player, 1);
 
-            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.success]")));
+            verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("[mail.claim.success_one]")));
         }
 
         /** An attachment that cannot be read has nothing to hand over, and says so. */
@@ -562,7 +562,7 @@ class MailCommandTest {
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
             verify(player, atLeastOnce()).sendMessage(told.capture());
             assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.no_items]"));
-            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
+            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success"));
         }
 
         /** An earlier claim can be recorded while this one waits; the service then marks the mail as claimed. */
@@ -611,7 +611,7 @@ class MailCommandTest {
             ArgumentCaptor<String> told = ArgumentCaptor.forClass(String.class);
             verify(player, atLeastOnce()).sendMessage(told.capture());
             assertThat(told.getAllValues()).anyMatch(m -> m.contains("[mail.claim.not_recorded]"));
-            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success]"));
+            assertThat(told.getAllValues()).noneMatch(m -> m.contains("[mail.claim.success"));
         }
     }
 
@@ -852,6 +852,77 @@ class MailCommandTest {
             mailCommand.deleteAll(player);
 
             verify(player).sendMessage(ArgumentMatchers.<String>argThat(msg -> msg.contains("0")));
+        }
+    }
+
+    @Nested
+    @DisplayName("English command texts")
+    class EnglishTexts {
+        private List<String> told() {
+            ArgumentCaptor<String> lines = ArgumentCaptor.forClass(String.class);
+            verify(player, atLeastOnce()).sendMessage(lines.capture());
+            return lines.getAllValues();
+        }
+
+        @BeforeEach
+        void english() throws Exception {
+            TestHelper.injectField(mailCommand, "messages", com.ultikits.plugins.mail.utils.TestMessages.forCode("en"));
+        }
+
+        private MailData gift() {
+            MailData mail = createTestMail("sender", false, false);
+            mail.setItems("base64data");
+            when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(mail));
+            when(mockMailService.getItemCount(mail)).thenReturn(1);
+            return mail;
+        }
+
+        @Test
+        void claimingOneItemUsesTheSingular() {
+            MailData mail = gift();
+            when(playerInventory.getStorageContents()).thenReturn(new ItemStack[]{null});
+            when(mockMailService.claimAttachment(mail, player))
+                    .thenReturn(MailService.ClaimResult.claimed(new ItemStack[]{mock(ItemStack.class)}));
+            listInbox();
+            mailCommand.claim(player, 1);
+            assertThat(told()).contains("Successfully claimed 1 item!");
+        }
+
+        @Test
+        void oneMissingSlotUsesTheSingular() {
+            gift();
+            when(playerInventory.getStorageContents()).thenReturn(new ItemStack[0]);
+            listInbox();
+            mailCommand.claim(player, 1);
+            assertThat(told()).contains("Inventory full! Need 1 empty slot");
+        }
+
+        @Test
+        void attachmentMarkerIsFollowedByOneSpace() {
+            MailData plain = createTestMail("Steve", true, false);
+            plain.setSubject("Hello");
+            MailData gift = createTestMail("Alex", false, false);
+            gift.setSubject("Gift");
+            gift.setItems("base64data");
+            when(mockMailService.getInbox(playerUuid)).thenReturn(List.of(plain, gift));
+            mailCommand.inbox(player);
+            assertThat(told()).contains("1. [Read] Hello - Steve", "2. [Unread] Gift [Has Items] - Alex");
+        }
+
+        @Test
+        void deletingAllSaysHowManyMailsWithAttachmentsStay() {
+            when(mockMailService.deleteAllFromInbox(playerUuid)).thenReturn(new MailService.DeleteResult(2, 0, 3));
+            mailCommand.deleteAll(player);
+            assertThat(told()).containsExactly("Mails deleted: 2",
+                    "Mails kept because their attachments are unclaimed: 3");
+        }
+
+        @Test
+        void deletingReadSaysHowManyMailsWithAttachmentsStay() {
+            when(mockMailService.deleteReadFromInbox(playerUuid)).thenReturn(new MailService.DeleteResult(0, 0, 1));
+            mailCommand.deleteRead(player);
+            assertThat(told()).containsExactly("Mails deleted: 0",
+                    "Mails kept because their attachments are unclaimed: 1");
         }
     }
 

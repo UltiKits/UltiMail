@@ -283,7 +283,7 @@ class SendMailCommandTest {
                     com.ultikits.plugins.mail.utils.TestMessages.forCode("en");
             TestHelper.injectField(command, "messages", en);
 
-            command.help(sender);
+            command.handleHelp(sender);
 
             org.mockito.ArgumentCaptor<String> lines = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(sender, atLeast(1)).sendMessage(lines.capture());
@@ -300,7 +300,7 @@ class SendMailCommandTest {
         @Test
         @DisplayName("帮助命令应该显示信息")
         void shouldShowHelpInfo() {
-            command.help(sender);
+            command.handleHelp(sender);
 
             verify(sender, atLeast(3)).sendMessage(any(String.class));
         }
@@ -308,7 +308,7 @@ class SendMailCommandTest {
         @Test
         @DisplayName("帮助应包含 sendmail 命令")
         void shouldContainSendmailCommand() {
-            command.help(sender);
+            command.handleHelp(sender);
 
             // keys-only doubles print the key, not the command line; the /sendmail usage lines are
             // mail.help.sendmail.header/.text/.attach.
@@ -320,7 +320,7 @@ class SendMailCommandTest {
         @Test
         @DisplayName("帮助应包含 attach 关键字")
         void shouldContainAttachKeyword() {
-            command.help(sender);
+            command.handleHelp(sender);
 
             verify(sender, atLeast(1)).sendMessage(ArgumentMatchers.<String>argThat(msg ->
                 msg.contains("attach")
@@ -590,8 +590,8 @@ class SendMailCommandTest {
         }
 
         @Test
-        @DisplayName("handleHelp 应该显示4条消息")
-        void shouldShowFourMessages() {
+        @DisplayName("handleHelp 应该显示6条消息")
+        void shouldShowSixMessages() {
             CommandSender cmdSender = mock(CommandSender.class);
 
             try {
@@ -602,7 +602,7 @@ class SendMailCommandTest {
                 throw new RuntimeException(e);
             }
 
-            verify(cmdSender, times(4)).sendMessage(any(String.class));
+            verify(cmdSender, times(6)).sendMessage(any(String.class));
         }
     }
 

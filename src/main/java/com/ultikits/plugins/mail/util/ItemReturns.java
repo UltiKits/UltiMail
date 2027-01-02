@@ -4,6 +4,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -46,6 +47,19 @@ public final class ItemReturns {
             return List.of();
         }
         return List.copyOf(player.getInventory().addItem(real.toArray(new ItemStack[0])).values());
+    }
+
+    /**
+     * Puts the first stack into the player's main hand if that is empty.
+     *
+     * @return the other items, or all of them
+     */
+    public static ItemStack[] toMainHand(Player player, ItemStack... items) {
+        if (items.length == 0 || !player.getInventory().getItemInMainHand().getType().isAir()) {
+            return items;
+        }
+        player.getInventory().setItemInMainHand(items[0]);
+        return Arrays.copyOfRange(items, 1, items.length);
     }
 
     /**

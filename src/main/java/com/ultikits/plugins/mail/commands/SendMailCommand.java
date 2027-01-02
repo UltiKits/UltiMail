@@ -1,6 +1,7 @@
 package com.ultikits.plugins.mail.commands;
 
 import com.ultikits.plugins.mail.gui.AttachmentSelectorPage;
+import com.ultikits.plugins.mail.gui.ComposePage;
 import com.ultikits.plugins.mail.service.MailService;
 import com.ultikits.ultitools.abstracts.command.BaseCommandExecutor;
 import com.ultikits.ultitools.annotations.Autowired;
@@ -12,6 +13,7 @@ import com.ultikits.ultitools.text.Messages;
 import com.ultikits.ultitools.ui.UiService;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.conversations.*;
@@ -85,24 +87,70 @@ public class SendMailCommand extends BaseCommandExecutor {
         this.plugin = plugin;
     }
 
+    /** In place of the receiver: asks for the text in chat, for a client that cannot show the page. */
+    private static final String CHAT = "--chat";
+
     /**
-     * {@code /sendmail <player> <subject> [attach]}: the subject may hold several words. A final word
+     * {@code /sendmail <player> [<subject> [attach]]} opens the page that writes a mail, with these values filled in.
+     * {@code /sendmail --chat <player> <subject> [attach]} asks for the text in chat. The subject may hold several words. A final word
      * {@code attach} takes the attachment path and the words before it are the subject (see
      * {@link TrailingFlag}); an empty subject starts nothing and shows the help.
      */
     @CmdMapping(format = "<player> <subject...>")
     public void sendMailFreeText(@CmdSender Player sender, @CmdParam("player") String receiver,
                                  @CmdParam("subject") String[] words) {
+        boolean chat = CHAT.equalsIgnoreCase(receiver);
+        if (chat) {
+            if (words == null || words.length < 2) {
+                handleHelp(sender);
+                return;
+            }
+            receiver = words[0];
+            words = Arrays.copyOfRange(words, 1, words.length);
+        }
+        if (!chat && (words == null || words.length == 0)) {
+            compose(sender, new ComposePage.Draft(receiver, "", ""), false);
+            return;
+        }
         TrailingFlag parsed = TrailingFlag.split(words, "attach");
         if (parsed.getText().isEmpty()) {
             handleHelp(sender);
             return;
         }
+        if (!chat) {
+            compose(sender, new ComposePage.Draft(receiver, parsed.getText(), ""), parsed.isFlagged());
+            return;
+        }
+        // A client that cannot show the page may still have one open on the server, with an item in it.
+        ComposePage.cancel(sender);
         if (parsed.isFlagged()) {
             sendMailWithItems(sender, receiver, parsed.getText());
         } else {
             sendMail(sender, receiver, parsed.getText());
         }
+    }
+
+    private void compose(Player sender, ComposePage.Draft draft, boolean attach) {
+        var page = new ComposePage(ui, scheduler, messages, sender, mailService);
+        if (attach && sender.hasPermission(ADMIN_PERMISSION)) {
+            page.openSelector(draft);
+        } else if (attach) {
+            ItemStack held = sender.getInventory().getItemInMainHand();
+            if (held == null || held.getType().isAir()) {
+                messages.send(sender, messages.key("mail.send.no_item_in_hand"));
+                return;
+            }
+            ItemStack attachment = held.clone();
+            sender.getInventory().setItemInMainHand(null);
+            page.open(draft, attachment);
+        } else {
+            page.open(draft);
+        }
+        // The server cannot tell whether a client shows dialogs when a proxy or plugin translates its version.
+        String command = "/sendmail " + CHAT + " " + (draft.receiver().isEmpty() ? ""
+            : draft.receiver() + " " + (draft.subject().isEmpty() ? "" : draft.subject() + (attach ? " attach" : "")));
+        sender.sendMessage(messages.render(messages.key("mail.compose.chat_hint"), sender)
+            .clickEvent(ClickEvent.suggestCommand(command)));
     }
 
     /** A text mail; reached through {@link #sendMailFreeText}. */
@@ -252,15 +300,17 @@ public class SendMailCommand extends BaseCommandExecutor {
     }
 
     @CmdMapping(format = "")
-    public void help(@CmdSender Player player) {
-        handleHelp(player);
+    public void compose(@CmdSender Player player) {
+        compose(player, ComposePage.Draft.BLANK, false);
     }
 
     @Override
     protected void handleHelp(CommandSender sender) {
         messages.send(sender, messages.key("mail.help.sendmail.header"));
+        messages.send(sender, messages.key("mail.help.sendmail.compose"));
         messages.send(sender, messages.key("mail.help.sendmail.text"));
         messages.send(sender, messages.key("mail.help.sendmail.attach"));
+        messages.send(sender, messages.key("mail.help.sendmail.chat"));
         messages.send(sender, messages.key("mail.help.cancel_hint"));
     }
 

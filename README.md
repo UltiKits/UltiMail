@@ -1,6 +1,6 @@
 # UltiMail
 
-[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-7.15.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
+[![UltiTools-API](https://img.shields.io/badge/UltiTools--API-7.17.0%2B-blue)](https://github.com/UltiKits/UltiTools-Reborn)
 
 UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模块，支持玩家之间发送邮件、附带物品，以及管理员群发功能。
 
@@ -10,7 +10,7 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 - 📦 **物品附件支持** - 可以将物品作为附件发送给其他玩家
 - 🖥️ **图形化界面** - 分页式收件箱/发件箱 GUI
 - 📢 **群发邮件** - 管理员可向全服玩家群发邮件（支持多物品附件）
-- 🔔 **登录通知** - 玩家上线时提示未读邮件数量（可点击打开收件箱）
+- 🔔 **登录通知** - 玩家进服并能走动后提示未读邮件数量（可点击打开收件箱）；有登录插件时在登录之后提示
 - 🗑️ **批量删除** - 一键删除所有邮件或已读邮件
 - ⚙️ **命令执行 API** - 支持邮件携带命令（收件人阅读邮件时触发）
 - 🌐 **多语言支持** - 内置中英文语言包
@@ -30,8 +30,10 @@ UltiMail 是基于 UltiTools-API 框架开发的游戏内邮件系统插件模�
 | `/mail delete <编号>` | `ultimail.use` | 删除指定邮件 |
 | `/mail delall` | `ultimail.use` | 删除所有邮件 |
 | `/mail delread` | `ultimail.use` | 删除所有已读邮件 |
-| `/sendmail <玩家> <标题>` | `ultimail.send` | 发送邮件（进入内容输入模式） |
-| `/sendmail <玩家> <标题> attach` | `ultimail.send` | 发送带附件的邮件 |
+| `/sendmail [<玩家>]` | `ultimail.send` | 打开写信页，可先填好收件人 |
+| `/sendmail <玩家> <标题>` | `ultimail.send` | 填好收件人和标题，直接写正文 |
+| `/sendmail <玩家> <标题> attach` | `ultimail.send` | 同上，并附上手中的物品（有 `ultimail.admin.multiattach` 时先打开选择界面） |
+| `/sendmail --chat <玩家> <标题> [attach]` | `ultimail.send` | 在聊天里输入正文，适合打不开窗口的客户端 |
 
 ### 管理员命令
 
@@ -71,7 +73,7 @@ This lets each help page show its own route if another plugin owns the other com
 
 ## 📦 安装
 
-1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.15.0 或更高版本（UltiTools-API 7.15.0 or later；本模块声明 `api-version: 71500`，更早的框架会拒绝加载它）
+1. 确保服务器已安装 [UltiTools-API](https://github.com/UltiKits/UltiTools-Reborn) 7.17.0 或更高版本（UltiTools-API 7.17.0 or later；本模块声明 `api-version: 71700`，更早的框架会拒绝加载它）
 2. 将 `UltiMail.jar` 放入 `plugins/UltiTools/plugins/` 目录
 3. 重启服务器（`/ul reload` 只重载配置，不会加载新的模块 JAR）
 
@@ -79,6 +81,18 @@ This lets each help page show its own route if another plugin owns the other com
 ```
 /upm install UltiMail
 ```
+
+### Upgrading from 5.1.x / 从 5.1.x 升级
+
+- Update UltiTools-API to 7.17.0 or later first, then stop the server, replace the UltiMail JAR and start it. Settings and stored mail need no migration.
+- `/sendmail <player> <subject>` now opens a window. Scripts, macros and bots that answer the chat prompt need `/sendmail --chat <player> <subject> [attach]`, which asks for the message in chat as before.
+- Bare `/sendmail` opens an empty page. `/sendmail help` shows the help.
+- Broadcast mail takes its subject from `mail.sendall.subject`. If you changed `mail.sendall.sent` to set the subject, set the new key.
+
+- 先把 UltiTools-API 更新到 7.17.0 或更高版本，再停服替换 UltiMail JAR 并启动。配置和已存邮件无需迁移。
+- `/sendmail <玩家> <标题>` 现在会打开窗口。靠聊天输入正文的脚本、宏和机器人要改用 `/sendmail --chat <玩家> <标题> [attach]`，之后的聊天输入和以前一样。
+- 单独输入 `/sendmail` 会打开空白的写信页，查看帮助用 `/sendmail help`。
+- 群发邮件的标题改由 `mail.sendall.subject` 决定。如果用 `mail.sendall.sent` 改过标题，请改设新键。
 
 ## ⚙️ 配置文件
 
@@ -88,7 +102,7 @@ This lets each help page show its own route if another plugin owns the other com
 # 是否在玩家登录时通知未读邮件
 notify-on-join: true
 
-# 登录通知延迟（秒，0-60）
+# 登录通知最短延迟（秒，0-60）；玩家走出第一步后才提示
 notify-delay: 3
 
 # 新邮件通知消息模板
@@ -134,6 +148,13 @@ claim pending value from expiry because such mail is never eligible for deletion
 不能恢复已删邮件，正在运行的一轮仍按原设置完成。这里的天数从发送时间计算，每天为 24 小时。
 
 ## ⚠️ Known limitations / 已知限制
+
+**Writing a mail without the panel pack.** On a small screen, such as 1280x720 at GUI scale 3, the page for the
+message has to be scrolled to reach Send, and the button covers about two pixels of the character count below the
+text. The client draws this page itself and gives the text field a fixed height.
+
+**不装面板资源包时写信。** 小屏幕（如 1280x720、界面尺寸 3）上，正文页要往下滚动才能看到「发送」，按钮还会盖住正文下方字数约 2 像素。
+这一页由客户端绘制，输入框高度固定。
 
 **Shared database: older UltiMail versions can undo a sender's deletion.** UltiMail 3.0.0 and earlier store a
 whole mail when its receiver reads it, claims its items or runs its commands. If such a server shares a database
@@ -234,16 +255,23 @@ subject that should itself end with that word cannot be sent as written; reword 
 
 ### 收件箱和发件箱
 
-- 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封。面板中同一页的玩家名字左对齐，有长名字时整列加宽。悬停可看完整名字、时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，列表按钮使用白字，用 ✉ 标记待领附件。
+- 用 `/mail read` 打开收件箱，或用 `/mail sentgui` 打开发件箱。每页最多 8 封，有「写信」按钮时 7 封。面板中同一页的玩家名字左对齐，有长名字时整列加宽。悬停可看完整名字、时间和预览，收纳袋图标表示附件待领取。没有面板材质包时显示普通对话框，列表按钮使用白字，用 ✉ 标记待领附件。
 - 选中邮件可在对话框中分页查看全文和附件明细，点「返回列表」回到原页。发件箱只供查看。
 - 打开收件箱中的邮件会标为已读并触发待执行的命令。需要物品时另点「领取附件」，请预留背包空位。
-- 客户端无法显示对话框时，先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
+- 有 `ultimail.send` 权限时，收件箱有「写信」，玩家来信有「回复」。「删除」会先确认；附件没领取的信要先领取才能删除。
 
-### 附件选择 GUI（管理员）
+### 写信页
 
-- 管理员发送邮件时可打开多物品选择界面
+- 第一页填收件人和标题，也可以点「添加附件」放入物品；点「下一步」写正文。「改标题和附件」回到第一页，已写的内容都会保留。
+- 没有 `ultimail.admin.multiattach` 时可附 1 组物品，有则最多 `max-items` 组。
+- 发送被拒时页面会说明原因，文字和附件都还在。关闭页面、断线或死亡会退回附件，但不保留文字。
+- 客户端无法显示对话框时，写信用 `/sendmail --chat`；收信先用 `/mail inbox` 查看收件箱编号，再用 `/mail read <编号>` 阅读正文或 `/mail claim <编号>` 领取附件。`/mail sent` 可查看发件列表，阅读已发邮件全文需要客户端支持对话框。
+
+### 附件选择 GUI
+
+- 从写信页点「添加附件」打开，确定或取消后都回到写信页。有 `ultimail.admin.multiattach` 时，`/sendmail <玩家> <标题> attach` 会先打开它。
 - 上方 45 格都能放物品。底栏中央的纸张显示已选组数和实际可放上限（最多 45 组），每个非空格算一组。
-- 用普通左键或右键点击左侧屏障取消并退回物品，点击右侧绿宝石确定选择。Shift 点击、数字键等操作不会触发这两个按钮。单人邮件接着输入正文，群发则继续处理已输入的内容。
+- 用普通左键或右键点击左侧屏障取消并退回物品，点击右侧绿宝石确定选择。Shift 点击、数字键等操作不会触发这两个按钮。用 `--chat` 写信时接着输入正文，群发则继续处理已输入的内容。
 - 如果新窗口替换了旧窗口，紧接着断线，两个窗口里尚未确认的物品都会退回一次。
 
 ## 🔌 API 使用
@@ -429,10 +457,12 @@ UltiMail/
 │   ├── entity/
 │   │   └── MailData.java          # 邮件数据实体
 │   ├── gui/
-│   │   ├── MailboxGUI.java        # 收件箱 GUI
+│   │   ├── MailboxGUI.java        # 收件箱 GUI（含回复和删除）
+│   │   ├── ComposePage.java       # 写信页
 │   │   ├── SentboxGUI.java        # 发件箱 GUI
 │   │   └── AttachmentSelectorPage.java # 附件选择 GUI
 │   ├── listener/
+│   │   ├── ItemNameListener.java          # 提前加载玩家语言的物品名
 │   │   ├── MailNotifyListener.java        # 登录通知
 │   │   └── AttachmentSelectorQuitListener.java # 退出时结算附件选择页
 │   └── service/
@@ -449,16 +479,16 @@ UltiMail/
 <dependency>
     <groupId>com.ultikits</groupId>
     <artifactId>UltiTools-API</artifactId>
-    <version>7.15.0</version>
+    <version>7.17.0</version>
     <scope>provided</scope>
 </dependency>
 ```
 
 ### Compatibility verification / 兼容性核查
 
-The dependency above is a build input; `plugin.yml`'s `api-version: 71500` is the framework level
+The dependency above is a build input; `plugin.yml`'s `api-version: 71700` is the framework level
 checked at module load. Matching those declarations is not, by itself, a complete binary-compatibility proof.
-UltiTools-API [7.15.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/7.15.0/),
+UltiTools-API [7.17.0 is available on Maven Central](https://repo.maven.apache.org/maven2/com/ultikits/UltiTools-API/7.17.0/),
 so the example uses the released dependency, not a snapshot.
 
 The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull/50) compared only
@@ -467,8 +497,8 @@ The historical check recorded in [#50](https://github.com/UltiKits/UltiMail/pull
 it did **not** check class or field references, or establish that every reference resolves against the
 released 6.3.0 JAR. [#51](https://github.com/UltiKits/UltiMail/issues/51) records that limitation.
 
-上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 71500`，两者一致并不等于
-完整的二进制兼容性证明。7.15.0 正式版已在 Maven Central 上可用，示例用的是正式版依赖而不是快照。旧检查只比较方法引用，6.3.0 一栏使用的是本地
+上面的依赖是构建输入；模块加载时检查的框架级别来自 `plugin.yml` 的 `api-version: 71700`，两者一致并不等于
+完整的二进制兼容性证明。7.17.0 正式版已在 Maven Central 上可用，示例用的是正式版依赖而不是快照。旧检查只比较方法引用，6.3.0 一栏使用的是本地
 SNAPSHOT；它证明旧框架缺少 `DataOperator.updateCounted`，但未核查类和字段引用，也未证明正式版能解析所有引用。
 
 **2.1.0 reference audit.** The 2.1.0 JAR was checked with the framework's `LinkageAudit` (shipped in

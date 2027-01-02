@@ -10,11 +10,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StartupCompatibilityTest {
     @ParameterizedTest
     @CsvSource({
-        "1.21.11,7.15.0,ALLOW",
-        "1.21.11,7.15.0-SNAPSHOT,ALLOW",
-        "1.21.11,7.15,ALLOW",
+        "1.21.11,7.17.0,ALLOW",
+        "1.21.11,7.17.0-SNAPSHOT,ALLOW",
+        "1.21.11,7.17,ALLOW",
         "1.21.11,7.9.0,REFUSE",
-        "1.21.11,7.14.1,REFUSE",
+        "1.21.11,7.16.9,REFUSE",
         "1.21.11,8.0.0,ALLOW",
         "1.21.11,7.7.4,REFUSE",
         "1.21.11,7.1.0,REFUSE",
@@ -22,8 +22,8 @@ class StartupCompatibilityTest {
         "1.21.11,6.4.0,REFUSE",
         "1.21.11,6.3.0-SNAPSHOT,REFUSE",
         "1.21.11,5.9.9,REFUSE",
-        "1.20.6,7.15.0,ALLOW",
-        "2.0,7.15.0,ALLOW"
+        "1.20.6,7.17.0,ALLOW",
+        "2.0,7.17.0,ALLOW"
     })
     void versionMatrix(String minecraft, String framework, StartupCompatibility.Decision expected) {
         assertThat(StartupCompatibility.evaluate(minecraft, framework)).isEqualTo(expected);
@@ -36,7 +36,7 @@ class StartupCompatibilityTest {
         // An unparseable Minecraft version alongside an OLD framework still refuses: the framework
         // alone decides. With a new framework it is ALLOW, so this checks the UNKNOWN only via
         // invalidFrameworkIsUnknown below; here it asserts the decision never guesses from server.
-        assertThat(StartupCompatibility.evaluate(version, "7.15.0"))
+        assertThat(StartupCompatibility.evaluate(version, "7.17.0"))
                 .isEqualTo(StartupCompatibility.Decision.ALLOW);
         assertThat(StartupCompatibility.evaluate(version, "7.7.4"))
                 .isEqualTo(StartupCompatibility.Decision.REFUSE);

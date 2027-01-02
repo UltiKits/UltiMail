@@ -1,6 +1,7 @@
 package com.ultikits.plugins.mail.listener;
 
 import com.ultikits.plugins.mail.gui.AttachmentSelectorPage;
+import com.ultikits.plugins.mail.gui.ComposePage;
 
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -10,7 +11,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import com.ultikits.ultitools.annotations.EventListener;
 
 /**
- * Settles every pending attachment selector when its viewer quits, WITHIN the quit event (75 review
+ * Settles every pending attachment selector and the page that writes a mail when its viewer quits, WITHIN the quit event (75 review
  * P1-2; replaces the role 6.x's {@code AttachmentGUIListener#onPlayerQuit} played).
  * <p>
  * <b>Why the return cannot wait for the GUI close callback.</b> On 7.8.0 the framework completes
@@ -28,6 +29,10 @@ public class AttachmentSelectorQuitListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        AttachmentSelectorPage.settleOnQuit(event.getPlayer().getUniqueId());
+        try {
+            AttachmentSelectorPage.settleOnQuit(event.getPlayer().getUniqueId());
+        } finally {
+            ComposePage.settleOnQuit(event.getPlayer().getUniqueId());
+        }
     }
 }

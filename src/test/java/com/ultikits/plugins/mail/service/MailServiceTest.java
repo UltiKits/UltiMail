@@ -1398,6 +1398,20 @@ class MailServiceTest {
         }
 
         @Test
+        void deletingAllCountsTheMailsItKeeps() {
+            MailData plain = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
+            MailData gift = createTestMail("s2", "sender2", receiverUuid.toString(), "ReceiverPlayer");
+            gift.setItems("payload");
+            when(mockQueryBuilder.list()).thenReturn(new ArrayList<>(java.util.Arrays.asList(plain, gift)));
+
+            MailService.DeleteResult result = mailService.deleteAllFromInbox(receiverUuid);
+
+            assertThat(result.getDeleted()).isOne();
+            assertThat(result.getKept()).isOne();
+            assertThat(gift.isDeletedByReceiver()).isFalse();
+        }
+
+        @Test
         @DisplayName("delread carries on past a failed mail and counts it as not recorded")
         void deleteReadCountsFailuresAndCarriesOn() throws Exception {
             MailData first = createTestMail("s1", "sender1", receiverUuid.toString(), "ReceiverPlayer");
@@ -2403,6 +2417,19 @@ class MailServiceTest {
             mailService.sendToAll(sender, "广播内容", null);
 
             verify(receiver).sendMessage(any(String.class));
+        }
+
+        @Test
+        void broadcastSubjectIsNotTheSendersConfirmation() {
+            OfflinePlayer other = mock(OfflinePlayer.class);
+            when(other.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(other.getName()).thenReturn("OtherPlayer");
+            mockedBukkit.when(Bukkit::getOfflinePlayers).thenReturn(new OfflinePlayer[]{other});
+
+            mailService.sendToAll(sender, "广播内容", null);
+
+            verify(mockDataOperator).insert(ArgumentMatchers.<MailData>argThat(mail ->
+                    mail.getSubject().equals("[mail.sendall.subject]")));
         }
 
         @Test

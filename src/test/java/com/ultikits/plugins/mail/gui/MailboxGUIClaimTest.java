@@ -110,18 +110,37 @@ class MailboxGUIClaimTest {
                 .serialize(messages.render(messages.key(key), (java.util.Locale) null, args));
     }
 
+    private String body() {
+        assertThat(dialogs.choice.body()).hasSize(1);
+        return TestMessages.plainOf(dialogs.choice.body().getFirst(), messages);
+    }
+
+    /**
+     * A native dialog shows 174 pixels at 1280x720 and GUI scale 3: 9 for each line, 18 around the text and 22 for
+     * each row of two buttons.
+     */
+    static void assertPlainFits(com.ultikits.ultitools.ui.Choice<?> choice, String body) {
+        int lines = body.lines().mapToInt(line -> PlainLines.wrap(line).size()).sum();
+        assertThat(choice.columns()).isEqualTo(2);
+        assertThat(lines * 9 + 18 + 22 * Math.ceilDiv(choice.options().size(), 2)).as(body).isLessThanOrEqualTo(174);
+    }
+
     private String pages() {
         StringBuilder content = new StringBuilder();
         while (true) {
             boolean attachment = TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)
                     .equals(text("mail.gui.claim"));
-            dialogs.choice.body().stream().skip(attachment ? 3 : 2)
-                    .forEach(line -> content.append(TestMessages.plainOf(line, messages)));
-            int last = dialogs.choice.options().size() - 1;
-            if (!TestMessages.plainOf(dialogs.choice.options().get(last).label(), messages)
-                    .equals(text("mail.gui.next_page"))) return content.toString();
-            dialogs.select(last);
+            body().lines().skip(attachment ? 3 : 2).forEach(content::append);
+            assertPlainFits(dialogs.choice, body());
+            if (!turned()) return content.toString();
         }
+    }
+
+    private boolean turned() {
+        var next = dialogs.choice.options().stream()
+                .filter(option -> TestMessages.plainOf(option.label(), messages).equals(text("mail.gui.next_page"))).findFirst();
+        next.ifPresent(option -> dialogs.selectAction(option.value()));
+        return next.isPresent();
     }
 
     @Test
@@ -132,14 +151,38 @@ class MailboxGUIClaimTest {
         click(mail);
         var content = new StringBuilder();
         for (int page = 1; ; page++) {
-            assertThat(page).isLessThanOrEqualTo(5);
-            assertThat(dialogs.choice.body()).hasSize(3);
-            content.append(TestMessages.plainOf(dialogs.choice.body().getLast(), messages));
-            int last = dialogs.choice.options().size() - 1;
-            if (!TestMessages.plainOf(dialogs.choice.options().get(last).label(), messages)
-                    .equals(text("mail.gui.next_page"))) break;
-            dialogs.select(last);
+            assertThat(page).isLessThanOrEqualTo(4);
+            body().lines().skip(2).forEach(content::append);
+            if (!turned()) break;
         }
+        assertThat(content.toString()).isEqualTo(mail.getContent());
+    }
+
+    /** Claim, reply, back, both page buttons and delete take three rows, and the notice about commands up to four lines. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void plainLetterKeepsItsButtonsInView(boolean commands) {
+        var mail = unclaimedMailWithItems();
+        mail.setSenderUuid(java.util.UUID.randomUUID().toString());
+        mail.setSenderName("W".repeat(16));
+        mail.setContent("字".repeat(500));
+        if (commands) {
+            mail.setCommands("[\"reward\"]");
+            org.mockito.Mockito.doAnswer(call -> {
+                call.<Runnable>getArgument(2).run();
+                return null;
+            }).when(mailService).executeMailCommandsDeferred(any(), any(), any());
+        }
+        click(mail);
+        if (commands) assertFeedback(text("mail.commands.not_recorded"));
+        var content = new StringBuilder();
+        int most = 0;
+        do {
+            assertPlainFits(dialogs.choice, body());
+            most = Math.max(most, dialogs.choice.options().size());
+            body().lines().filter(line -> line.startsWith("字")).forEach(content::append);
+        } while (turned());
+        assertThat(most).isEqualTo(6);
         assertThat(content.toString()).isEqualTo(mail.getContent());
     }
 
@@ -170,7 +213,7 @@ class MailboxGUIClaimTest {
         new SentboxGUI(ui, new TestScheduler(), messages, player, mailService).open();
         assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).contains("Alex");
         dialogs.select(0);
-        assertThat(dialogs.choice.body()).extracting(line -> TestMessages.plainOf(line, messages)).contains("Sent body");
+        assertThat(body().lines()).contains("Sent body");
         assertThat(dialogs.choice.options()).hasSize(1);
         dialogs.select(0);
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
@@ -190,16 +233,16 @@ class MailboxGUIClaimTest {
         }
         when(mailService.getInbox(any())).thenReturn(mails);
         gui.open();
-        assertThat(dialogs.choice.options()).hasSize(9);
-        dialogs.select(8);
-        dialogs.select(0);
+        assertThat(dialogs.options()).hasSize(8);
+        dialogs.select(7);
+        dialogs.select(1);
         assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("subject-8");
         dialogs.select(0);
-        assertThat(dialogs.choice.options()).hasSize(2);
+        assertThat(dialogs.options()).hasSize(3);
         mails.removeLast();
-        dialogs.select(0);
+        dialogs.select(1);
         assertThat(messages()).anyMatch(line -> line.contains(text("mail.gui.gone")));
-        assertThat(dialogs.choice.options()).hasSize(8);
+        assertThat(dialogs.options()).hasSize(2);
         assertFeedback(text("mail.gui.gone"));
     }
 
@@ -272,7 +315,7 @@ class MailboxGUIClaimTest {
             attempts.add(task);
             throw new java.util.concurrent.RejectedExecutionException();
         };
-        assertThat(dialogs.choice.options()).hasSize(2);
+        assertThat(dialogs.choice.options()).hasSize(3);
         dialogs.select(0);
         assertThat(attempts).hasSize(1);
         org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never()).claimAttachment(any(), any());
@@ -301,7 +344,7 @@ class MailboxGUIClaimTest {
     }
 
     private void assertFeedback(String expected) {
-        assertThat(TestMessages.plainOf(dialogs.choice.body().getFirst(), messages)).isEqualTo(expected);
+        assertThat(body().lines().findFirst()).contains(expected);
     }
 
     @Test
@@ -396,8 +439,8 @@ class MailboxGUIClaimTest {
 
         assertFeedback(text("mail.claim.success_one", Arg.number("count", 1)));
         assertThat(TestMessages.plainOf(dialogs.choice.title(), messages)).isEqualTo("Gift");
-        assertThat(dialogs.choice.options()).hasSize(1);
-        assertThat(TestMessages.plainOf(dialogs.choice.options().getFirst().label(), messages)).isEqualTo(text("mail.gui.back"));
+        assertThat(dialogs.choice.options()).extracting(option -> TestMessages.plainOf(option.label(), messages))
+                .containsExactly(text("mail.gui.back"), text("mail.gui.delete"));
         dialogs.select(0);
         assertFeedback(text("mail.gui.total_one", Arg.number("count", 1)));
         org.mockito.Mockito.verify(mailService).markAsRead(mail);

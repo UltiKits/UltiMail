@@ -13,12 +13,19 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Listener for mail notifications with clickable messages.
@@ -41,6 +48,13 @@ public class MailNotifyListener implements Listener {
     @Autowired
     private Scheduler scheduler;
 
+    private final Map<UUID, Reminder> waiting = new ConcurrentHashMap<>();
+
+    private static final class Reminder {
+        boolean due;
+        boolean walked;
+    }
+
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         if (!config.isNotifyOnJoin()) {
@@ -48,19 +62,55 @@ public class MailNotifyListener implements Listener {
         }
 
         Player player = event.getPlayer();
+        Reminder reminder = new Reminder();
+        waiting.put(player.getUniqueId(), reminder);
 
         // Delayed notification on the player's own scheduling context; the module scheduler owns
         // the task and cancels it on unload.
         scheduler.entity(player).runLater(Duration.ofSeconds(config.getNotifyDelay()), () -> {
-            if (!player.isOnline()) {
-                return;
-            }
-
-            int unreadCount = mailService.getUnreadCount(player.getUniqueId());
-            if (unreadCount > 0) {
-                sendClickableNotification(player, unreadCount);
-            }
+            reminder.due = true;
+            remind(player, reminder);
         });
+    }
+
+    /**
+     * Login plugins share no event for a finished login, but they all keep a player who has not logged in from
+     * walking, by cancelling the step or by sending the player back. So the first step to another block that is
+     * left alone means that the player can read the reminder.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerMove(PlayerMoveEvent event) {
+        if (waiting.isEmpty()) {
+            return;
+        }
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        // A fall or a climb does not count: some login plugins let a player who joined in the air land.
+        if (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        Reminder reminder = waiting.get(player.getUniqueId());
+        if (reminder != null && !reminder.walked) {
+            reminder.walked = true;
+            remind(player, reminder);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        waiting.remove(event.getPlayer().getUniqueId());
+    }
+
+    private void remind(Player player, Reminder reminder) {
+        if (!reminder.due || !reminder.walked || !player.isOnline()
+                || !waiting.remove(player.getUniqueId(), reminder)) {
+            return;
+        }
+        int unreadCount = mailService.getUnreadCount(player.getUniqueId());
+        if (unreadCount > 0) {
+            sendClickableNotification(player, unreadCount);
+        }
     }
 
     /**
